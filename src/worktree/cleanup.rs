@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::idle::{Allow, Cwds, blocker};
 use super::landed::{Finding, Scene, Verdict, recent};
 use super::remove::{Untracked, refuse, removal};
-use super::{info, roots};
+use super::{info, nested, roots};
 use crate::core::clock;
 use crate::core::config::Config;
 use crate::core::error::Result;
@@ -264,7 +264,7 @@ impl Sweep<'_> {
         if !self.cli.only.is_empty() && named.is_empty() {
             return Ok(());
         }
-        if !entry.path.exists() || self.scene.holds_cwd(&entry.path) {
+        if entry.unborn() || !entry.path.exists() || self.scene.holds_cwd(&entry.path) {
             return Ok(());
         }
         let real = info::real(&entry.path)?;
@@ -280,7 +280,12 @@ impl Sweep<'_> {
         {
             return Ok(());
         }
-        let caches = info::caches(&real)?;
+        let mut caches = info::caches(&real)?;
+        // Deleting a folder that holds a linked worktree would delete that worktree unbacked.
+        for inner in nested::linked_inside(&self.main, &real)? {
+            let inner = info::real(&inner.path)?;
+            caches.retain(|cache| !inner.starts_with(real.join(cache)));
+        }
         if caches.is_empty() {
             return Ok(());
         }
@@ -302,14 +307,10 @@ impl Sweep<'_> {
             report.caches.push(row);
             return Ok(());
         }
-        eprintln!(
-            "agt: clearing {} cache directories of {}",
-            caches.len(),
-            real.display()
-        );
         let (mut cleared, mut freed) = (Vec::new(), 0);
         for (cache, size) in caches.iter().zip(&sizes) {
             let dir = real.join(cache);
+            eprintln!("agt: removing {}", dir.display());
             match fs::remove_dir_all(&dir) {
                 Ok(()) => {
                     cleared.push(cache.clone());
@@ -385,7 +386,15 @@ impl Sweep<'_> {
         }
         report.hit.extend(named);
         let judged = scene.judge(self.repo, &self.sources, branch, tip)?;
-        let finding = scene.with_matches(self.repo, tip, judged)?;
+        let finding = match scene.with_matches(self.repo, tip, &judged) {
+            Ok(matched) => matched.unwrap_or(judged),
+            Err(error) => {
+                report
+                    .warnings
+                    .push(format!("{branch}: commit facts: {error}"));
+                judged
+            }
+        };
         let subject = Subject {
             branch: Some(branch),
             tip,

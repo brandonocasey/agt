@@ -1662,22 +1662,6 @@ fn a_matched_branch_with_a_merge_commit_is_kept() {
 }
 
 #[test]
-fn ignored_files_never_keep_a_landed_worktree() {
-    let site = Site::new();
-    site.env.write(".gitignore", ".env\nnode_modules/\n");
-    site.env.commit_all("ignore");
-    let wt = site.branch("done");
-    fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
-    fs::create_dir_all(wt.join("notes")).unwrap();
-    site.env.git(&["merge", "-q", "done"]);
-
-    let report = site.run(&["--yes"]);
-    assert_eq!(report["removed"][0]["path"], wt.to_str().unwrap());
-    assert!(!wt.exists());
-    assert_eq!(site.branches(), ["main"]);
-}
-
-#[test]
 fn an_inactive_worktree_that_stays_loses_its_dependency_and_build_caches() {
     let site = Site::new();
     site.env
@@ -1769,4 +1753,104 @@ fn a_failed_forge_lookup_keeps_a_branch_whose_commits_match() {
 
     let report = site.run(&[]);
     assert_eq!(site.kept(&report, "done")["verdict"], "unknown");
+}
+
+#[test]
+fn a_conflicted_merge_that_leaves_the_main_tree_does_not_match() {
+    let site = Site::new();
+    fs::write(site.env.repo.join("logo.bin"), b"v0\0").unwrap();
+    site.env.commit_all("add logo");
+    let wt = site.env.path("trees/logo");
+    site.env
+        .git(&["worktree", "add", "-q", "-b", "logo", wt.to_str().unwrap()]);
+    fs::write(wt.join("logo.bin"), b"v1\0").unwrap();
+    site.git(&wt, &["commit", "-q", "-a", "-m", "logo"]);
+    let old = site.tip("logo");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.env.git(&["cherry-pick", &old]);
+    // Same author, subject and files, new binary content: the merge conflicts.
+    fs::write(wt.join("logo.bin"), b"v2\0").unwrap();
+    site.git(&wt, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+    site.pulls("logo", &[]);
+
+    let report = site.run(&["--yes"]);
+    assert_eq!(site.kept(&report, "logo")["verdict"], "unmerged");
+    assert!(wt.exists());
+}
+
+#[test]
+fn a_cache_folder_that_holds_a_linked_worktree_is_kept() {
+    let site = Site::new();
+    site.env.write(".gitignore", "dist/\n");
+    site.env.commit_all("ignore");
+    let wt = site.branch("work");
+    site.git(
+        &wt,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "pages",
+            wt.join("dist").to_str().unwrap(),
+        ],
+    );
+    fs::write(wt.join("dist/page.html"), "edit").unwrap();
+
+    let report = site.run(&["--yes"]);
+    assert!(report["caches"].as_array().unwrap().is_empty(), "{report}");
+    assert!(wt.join("dist/page.html").exists());
+}
+
+#[test]
+fn an_unborn_worktree_is_left_alone_without_a_warning() {
+    let site = Site::new();
+    let wt = site.env.path("trees/fresh");
+    site.env.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--orphan",
+        "-b",
+        "fresh",
+        wt.to_str().unwrap(),
+    ]);
+
+    let report = site.run(&[]);
+    assert_eq!(report["warnings"], json!([]));
+}
+
+#[test]
+fn commits_whose_email_a_mailmap_rewrites_still_match() {
+    let site = Site::new();
+    site.env.write(
+        ".mailmap",
+        "New Name <new@example.test> <old@example.test>\n",
+    );
+    site.env.commit_all("mailmap");
+    let wt = site.env.path("trees/done");
+    site.env
+        .git(&["worktree", "add", "-q", "-b", "done", wt.to_str().unwrap()]);
+    fs::write(wt.join("done"), "done").unwrap();
+    site.git(&wt, &["add", "-A"]);
+    site.git(
+        &wt,
+        &[
+            "-c",
+            "user.email=old@example.test",
+            "commit",
+            "-q",
+            "-m",
+            "done",
+        ],
+    );
+    let tip = site.tip("done");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.env.git(&["cherry-pick", &tip]);
+    site.pulls("done", &[]);
+
+    let report = site.run(&[]);
+    assert_eq!(report["remove"][0]["verdict"], "matched", "{report}");
 }

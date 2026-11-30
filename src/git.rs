@@ -1009,6 +1009,7 @@ impl Repo {
             "--reverse",
             "--no-merges",
             "--no-renames",
+            "--no-mailmap",
             "--name-only",
             "--format=%x01%ae%x00%s",
         ];

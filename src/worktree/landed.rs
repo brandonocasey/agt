@@ -190,7 +190,9 @@ impl Scene {
         }
         let reader = Repo::at(repo.root()).read_only()?;
         let merged = reader.merge_tree(&self.reference, tip)?;
-        if merged.as_deref() != Some(reader.tree_of(&self.reference)?.as_str()) {
+        let unchanged = merged.as_deref() == Some(reader.tree_of(&self.reference)?.as_str());
+        // A conflict can still leave the default branch's own tree as the result.
+        if !unchanged || !reader.merge_conflicts(&self.reference, tip)?.is_empty() {
             return Ok(None);
         }
         let authors: Vec<&str> = local.iter().map(|facts| facts.author.as_str()).collect();
@@ -217,16 +219,16 @@ impl Scene {
         )))
     }
 
-    /// `found`, the verdict of [`Scene::judge`], replaced by `Matched` when [`Scene::matched`]
-    /// holds. An open PR/MR keeps the branch, and so does a failed lookup, which may hide one.
-    pub fn with_matches(&self, repo: &Repo, tip: &str, found: Finding) -> Result<Finding> {
+    /// The `Matched` verdict that replaces `found`, the verdict of [`Scene::judge`], when
+    /// [`Scene::matched`] holds. An open PR/MR keeps the branch, and so does a failed lookup,
+    /// which may hide one.
+    pub fn with_matches(&self, repo: &Repo, tip: &str, found: &Finding) -> Result<Option<Finding>> {
         if found.verdict.landed() || matches!(found.verdict, Verdict::Open | Verdict::Unknown) {
-            return Ok(found);
+            return Ok(None);
         }
-        Ok(match self.matched(repo, tip)? {
-            Some(evidence) => finding(Verdict::Matched, evidence),
-            None => found,
-        })
+        Ok(self
+            .matched(repo, tip)?
+            .map(|evidence| finding(Verdict::Matched, evidence)))
     }
 
     /// The verdict for a detached HEAD at `head`, from local ancestry alone.
