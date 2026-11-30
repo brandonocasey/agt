@@ -9,7 +9,7 @@ use crate::core::clock;
 use crate::core::cwd;
 use crate::core::error::Result;
 use crate::forge::landed::Source;
-use crate::git::{Repo, Worktree, nul_fields};
+use crate::git::{Facts, Repo, Worktree, nul_fields};
 use crate::store::model::ReviewState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,9 @@ pub enum Verdict {
     Merged,
     /// A merged PR/MR holds the tip.
     SquashMerged,
+    /// Each branch commit has a default-branch commit with the same author, subject and files.
+    /// Ids may differ.
+    Matched,
     Open,
     Closed,
     Diverged,
@@ -29,7 +32,7 @@ impl Verdict {
     /// How strongly the verdict keeps a branch: lower keeps it more.
     fn rank(self) -> u8 {
         match self {
-            Self::Merged | Self::SquashMerged => 0,
+            Self::Merged | Self::SquashMerged | Self::Matched => 0,
             Self::Open => 1,
             Self::Unknown => 2,
             Self::Diverged => 3,
@@ -42,6 +45,7 @@ impl Verdict {
         match self {
             Self::Merged => "merged",
             Self::SquashMerged => "squash-merged",
+            Self::Matched => "matched",
             Self::Open => "open",
             Self::Closed => "closed",
             Self::Diverged => "diverged",
@@ -52,7 +56,7 @@ impl Verdict {
 
     /// Whether the work is safe to delete.
     pub fn landed(self) -> bool {
-        matches!(self, Self::Merged | Self::SquashMerged)
+        matches!(self, Self::Merged | Self::SquashMerged | Self::Matched)
     }
 }
 
@@ -170,19 +174,74 @@ impl Scene {
         repo.is_ancestor(commit, &self.reference)
     }
 
+    /// Whether merging `tip` into the default branch changes nothing and each non-merge commit
+    /// of `tip` has its own match there. A match has the same author, subject and files. A merge
+    /// commit on the branch may hold edits no match repeats, so it rules this out. Returns the
+    /// evidence.
+    pub fn matched(&self, repo: &Repo, tip: &str) -> Result<Option<String>> {
+        let base = repo.merge_base(tip, &self.reference)?;
+        if !repo.merges(base.as_deref(), tip)?.is_empty() {
+            return Ok(None);
+        }
+        let local = repo.facts(base.as_deref(), tip, &[])?;
+        if local.is_empty() {
+            return Ok(None);
+        }
+        let reader = Repo::at(repo.root()).read_only()?;
+        let merged = reader.merge_tree(&self.reference, tip)?;
+        let unchanged = merged.as_deref() == Some(reader.tree_of(&self.reference)?.as_str());
+        // A conflict can still leave the default branch's own tree as the result.
+        if !unchanged || !reader.merge_conflicts(&self.reference, tip)?.is_empty() {
+            return Ok(None);
+        }
+        let authors: Vec<&str> = local.iter().map(|facts| facts.author.as_str()).collect();
+        let mut pool: Vec<Option<Facts>> = repo
+            .facts(base.as_deref(), &self.reference, &authors)?
+            .into_iter()
+            .map(Some)
+            .collect();
+        for facts in &local {
+            let Some(slot) = pool.iter_mut().find(|slot| slot.as_ref() == Some(facts)) else {
+                return Ok(None);
+            };
+            *slot = None;
+        }
+        let count = local.len();
+        let each = if count == 1 {
+            "its commit has".to_owned()
+        } else {
+            format!("each of its {count} commits has")
+        };
+        Ok(Some(format!(
+            "{each} the same author, subject and files on {}, and merging it into {} changes nothing",
+            self.name, self.name
+        )))
+    }
+
+    /// The `Matched` verdict that replaces `found`, the verdict of [`Scene::judge`], when
+    /// [`Scene::matched`] holds. An open PR/MR or a failed lookup keeps the branch; the lookup
+    /// may hide an open PR.
+    pub fn with_matches(&self, repo: &Repo, tip: &str, found: &Finding) -> Result<Option<Finding>> {
+        if found.verdict.landed() || matches!(found.verdict, Verdict::Open | Verdict::Unknown) {
+            return Ok(None);
+        }
+        Ok(self
+            .matched(repo, tip)?
+            .map(|evidence| finding(Verdict::Matched, evidence)))
+    }
+
     /// The verdict for a detached HEAD at `head`, from local ancestry alone.
     pub fn detached(&self, repo: &Repo, head: &str) -> Result<Finding> {
-        Ok(if self.contains(repo, head)? {
-            finding(
+        if self.contains(repo, head)? {
+            return Ok(finding(
                 Verdict::Merged,
                 format!("detached HEAD is an ancestor of {}", self.name),
-            )
-        } else {
-            finding(
-                Verdict::Unmerged,
-                format!("detached HEAD is not an ancestor of {}", self.name),
-            )
-        })
+            ));
+        }
+        Ok(finding(
+            Verdict::Unmerged,
+            format!("detached HEAD is not an ancestor of {}", self.name),
+        ))
     }
 
     /// What local ancestry alone says about every linked worktree and every branch without

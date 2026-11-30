@@ -36,6 +36,15 @@ pub struct CommitInfo {
     pub patch_id: Option<String>,
 }
 
+/// A commit's author email, subject and sorted changed paths, not its id. A rebase or a squash
+/// merge gives a commit a new id but keeps these.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub author: String,
+    pub subject: String,
+    pub files: Vec<String>,
+}
+
 pub struct LogEntry {
     pub sha: String,
     pub tree: String,
@@ -983,6 +992,48 @@ impl Repo {
             {
                 found.insert(sha.to_owned(), (author.to_owned(), subject.to_owned()));
             }
+        }
+        Ok(found)
+    }
+
+    /// The facts of each non-merge commit in `from..to`, oldest first. With `authors`, only
+    /// those by these author emails.
+    pub fn facts(&self, from: Option<&str>, to: &str, authors: &[&str]) -> Result<Vec<Facts>> {
+        let range = range(from, to);
+        let filters: Vec<String> = authors
+            .iter()
+            .map(|email| format!("--author=<{email}>"))
+            .collect();
+        let mut args = vec![
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--no-renames",
+            "--no-mailmap",
+            "--name-only",
+            "--format=%x01%ae%x00%s",
+        ];
+        if !filters.is_empty() {
+            args.push("--fixed-strings");
+            args.extend(filters.iter().map(String::as_str));
+        }
+        args.extend(["--end-of-options", &range, "--"]);
+        let listing = self.git(&args)?;
+        let mut found: Vec<Facts> = Vec::new();
+        for line in listing.lines().filter(|line| !line.is_empty()) {
+            if let Some(head) = line.strip_prefix('\u{1}') {
+                let (author, subject) = head.split_once('\0').unwrap_or((head, ""));
+                found.push(Facts {
+                    author: author.to_owned(),
+                    subject: subject.to_owned(),
+                    files: Vec::new(),
+                });
+            } else if let Some(last) = found.last_mut() {
+                last.files.push(line.to_owned());
+            }
+        }
+        for facts in &mut found {
+            facts.files.sort();
         }
         Ok(found)
     }

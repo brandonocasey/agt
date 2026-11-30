@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::disposable::{is_disposable, is_os_junk};
+use super::disposable::{is_cache_dir, is_disposable, is_os_junk};
 use super::nested;
 use crate::core::agents::{Live, inside};
 use crate::core::error::{Error, Result, ctx};
@@ -74,6 +74,15 @@ pub fn lost(root: &Path) -> Result<Vec<String>> {
         })
         .cloned()
         .collect())
+}
+
+/// Sorted ignored dependency and build-cache directories (`node_modules/`, `target/`) of the
+/// work tree at `root`. Clearing a worktree deletes these. Git lists an ignored directory whole,
+/// so none holds another.
+pub fn caches(root: &Path) -> Result<Vec<String>> {
+    let mut found = listing(root, false)?.paths;
+    found.retain(|path| is_cache_dir(path));
+    Ok(found)
 }
 
 /// Ignored paths relative to a worktree root, sorted, and those among them a build or install

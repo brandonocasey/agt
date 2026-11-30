@@ -21,7 +21,7 @@ pub struct Allow {
     /// Pass a worktree where something changed in the last 3 days.
     pub recent: bool,
     /// Pass a worktree with uncommitted work (a snapshot backup keeps tracked edits), or with
-    /// untracked or ignored files that are lost.
+    /// untracked files that are lost. Ignored files never block.
     pub dirty: bool,
 }
 
@@ -90,15 +90,6 @@ pub fn blocker(
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(", ")
-        ));
-    }
-    // No backup keeps ignored files, so a `.env` or notes go with the worktree.
-    let lost = info::lost(&real)?;
-    if !lost.is_empty() && !allow.dirty {
-        return blocked(format!(
-            "dirty: {} ignored paths no backup keeps ({}); pass --dirty to delete them with it",
-            lost.len(),
-            lost.join(", ")
         ));
     }
     Ok(None)

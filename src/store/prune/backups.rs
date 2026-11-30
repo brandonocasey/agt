@@ -120,7 +120,8 @@ pub(super) fn parse_backup_name(name: &str) -> Option<(Namespace, (i64, u32))> {
     Some((namespace, (clock::parse(&iso).ok()?, attempt)))
 }
 
-fn tree_size(path: &Path) -> u64 {
+/// The bytes of the files under `path`, links not followed.
+pub fn tree_size(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
     };
