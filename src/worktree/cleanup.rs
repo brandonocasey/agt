@@ -21,6 +21,7 @@ use crate::core::error::Result;
 use crate::forge::auto::Offline;
 use crate::forge::landed::Source;
 use crate::git::{Repo, Worktree};
+use crate::store::prune::backups::tree_size;
 
 /// The `agt cleanup` flags of the `worktrees` kind; each needs `--only worktrees`.
 #[derive(Args)]
@@ -245,9 +246,15 @@ impl Sweep<'_> {
     fn clear_caches(&self, cwds: &mut Cwds, report: &mut Report) {
         for entry in self.scene.entries.iter().skip(1) {
             if let Err(error) = self.clear_cache(entry, cwds, report) {
-                report
-                    .warnings
-                    .push(format!("{}: {error}", entry.path.display()));
+                let name = entry
+                    .branch
+                    .clone()
+                    .unwrap_or_else(|| entry.path.display().to_string());
+                let warning = format!("{name}: {error}");
+                // The sweep of the same row may have reported the same failure.
+                if !report.warnings.contains(&warning) {
+                    report.warnings.push(warning);
+                }
             }
         }
     }
@@ -266,13 +273,10 @@ impl Sweep<'_> {
             .iter()
             .filter_map(|row| row["path"].as_str())
             .any(|path| real.starts_with(path));
-        // A failed check means the worktree cannot be called inactive; the rows above
-        // already warned about the same failure.
-        let active = || -> Result<bool> { recent(&real, clock::now_secs()?) };
         if gone
             || refuse(&self.scene.entries, &real, &self.main).is_err()
             || cwds.busy(&real).is_some()
-            || active().unwrap_or(true)
+            || recent(&real, clock::now_secs()?)?
         {
             return Ok(());
         }
@@ -281,10 +285,11 @@ impl Sweep<'_> {
             return Ok(());
         }
         report.hit.extend(named);
-        let bytes: u64 = caches
+        let sizes: Vec<u64> = caches
             .iter()
-            .map(|cache| info::disk_bytes(&real.join(cache)))
-            .sum();
+            .map(|cache| tree_size(&real.join(cache)))
+            .collect();
+        let bytes: u64 = sizes.iter().sum();
         let mut row = json!({
             "path": real,
             "branch": entry.branch,
@@ -302,16 +307,19 @@ impl Sweep<'_> {
             caches.len(),
             real.display()
         );
-        let mut cleared = Vec::new();
-        for cache in &caches {
-            match fs::remove_dir_all(real.join(cache)) {
-                Ok(()) => cleared.push(cache.clone()),
-                Err(error) => report
-                    .warnings
-                    .push(format!("{}{cache}: {error}", real.display())),
+        let (mut cleared, mut freed) = (Vec::new(), 0);
+        for (cache, size) in caches.iter().zip(&sizes) {
+            let dir = real.join(cache);
+            match fs::remove_dir_all(&dir) {
+                Ok(()) => {
+                    cleared.push(cache.clone());
+                    freed += size;
+                }
+                Err(error) => report.warnings.push(format!("{}: {error}", dir.display())),
             }
         }
         row["caches"] = json!(cleared);
+        row["bytes"] = json!(freed);
         report.caches.push(row);
         Ok(())
     }
@@ -376,7 +384,8 @@ impl Sweep<'_> {
             return Ok(());
         }
         report.hit.extend(named);
-        let finding = scene.judge(self.repo, &self.sources, branch, tip)?;
+        let judged = scene.judge(self.repo, &self.sources, branch, tip)?;
+        let finding = scene.with_matches(self.repo, tip, judged)?;
         let subject = Subject {
             branch: Some(branch),
             tip,

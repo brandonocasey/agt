@@ -1622,7 +1622,7 @@ fn a_branch_whose_commits_were_rebased_onto_main_is_matched_by_author_subject_an
     assert_eq!(report["removed"][0]["verdict"], "matched");
     assert_eq!(
         report["removed"][0]["evidence"],
-        "1 commits have the same author, subject and files on main"
+        "its commit has the same author, subject and files on main, and merging it into main changes nothing"
     );
     assert_eq!(report["deleted"][0]["branch"], "done");
     assert_eq!(
@@ -1737,4 +1737,36 @@ fn an_open_pull_request_keeps_a_branch_whose_commits_match() {
 
     let report = site.run(&[]);
     assert_eq!(site.kept(&report, "done")["verdict"], "open");
+}
+
+#[test]
+fn an_amended_branch_whose_old_commit_reached_main_is_not_matched() {
+    let site = Site::new();
+    let wt = site.branch("done");
+    let old = site.tip("done");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.env.git(&["cherry-pick", &old]);
+    // Same author, subject and files, new content.
+    fs::write(wt.join("done"), "amended").unwrap();
+    site.git(&wt, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+    site.pulls("done", &[merged(4, "done", &old)]);
+
+    let report = site.run(&["--yes"]);
+    assert_eq!(site.kept(&report, "done")["verdict"], "diverged");
+    assert!(wt.exists());
+    assert_eq!(site.branches(), ["done", "main"]);
+}
+
+#[test]
+fn a_failed_forge_lookup_keeps_a_branch_whose_commits_match() {
+    let site = Site::new();
+    site.branch("done");
+    let tip = site.tip("done");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.env.git(&["cherry-pick", &tip]);
+
+    let report = site.run(&[]);
+    assert_eq!(site.kept(&report, "done")["verdict"], "unknown");
 }

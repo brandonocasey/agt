@@ -996,22 +996,28 @@ impl Repo {
         Ok(found)
     }
 
-    /// The facts of every non-merge commit in `from..to`, oldest first.
-    pub fn facts(&self, from: Option<&str>, to: &str) -> Result<Vec<Facts>> {
+    /// The facts of every non-merge commit in `from..to`, oldest first; with `authors`, only
+    /// those whose author email is one of them.
+    pub fn facts(&self, from: Option<&str>, to: &str, authors: &[&str]) -> Result<Vec<Facts>> {
         let range = range(from, to);
-        let listing = self.git(&[
-            "-c",
-            "core.quotePath=false",
+        let filters: Vec<String> = authors
+            .iter()
+            .map(|email| format!("--author=<{email}>"))
+            .collect();
+        let mut args = vec![
             "log",
             "--reverse",
             "--no-merges",
             "--no-renames",
             "--name-only",
             "--format=%x01%ae%x00%s",
-            "--end-of-options",
-            &range,
-            "--",
-        ])?;
+        ];
+        if !filters.is_empty() {
+            args.push("--fixed-strings");
+            args.extend(filters.iter().map(String::as_str));
+        }
+        args.extend(["--end-of-options", &range, "--"]);
+        let listing = self.git(&args)?;
         let mut found: Vec<Facts> = Vec::new();
         for line in listing.lines().filter(|line| !line.is_empty()) {
             if let Some(head) = line.strip_prefix('\u{1}') {

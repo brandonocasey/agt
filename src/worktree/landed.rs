@@ -174,21 +174,28 @@ impl Scene {
         repo.is_ancestor(commit, &self.reference)
     }
 
-    /// Whether the default branch holds every commit of `tip` under another id: for each
-    /// non-merge commit the branch has and the default branch lacks, a commit there with the
-    /// same author, subject and changed files, each used once. A merge commit on the branch may
-    /// hold edits no commit there repeats, so it rules this out. Returns the evidence.
+    /// Whether the default branch holds the work of `tip` under other commit ids: merging `tip`
+    /// into it changes nothing, and each non-merge commit the branch has and the default branch
+    /// lacks has a commit there with the same author, subject and changed files, each used
+    /// once. A merge commit on the branch may hold edits no commit there repeats, so it rules
+    /// this out. Returns the evidence.
     pub fn matched(&self, repo: &Repo, tip: &str) -> Result<Option<String>> {
         let base = repo.merge_base(tip, &self.reference)?;
         if !repo.merges(base.as_deref(), tip)?.is_empty() {
             return Ok(None);
         }
-        let local = repo.facts(base.as_deref(), tip)?;
+        let local = repo.facts(base.as_deref(), tip, &[])?;
         if local.is_empty() {
             return Ok(None);
         }
+        let reader = Repo::at(repo.root()).read_only()?;
+        let merged = reader.merge_tree(&self.reference, tip)?;
+        if merged.as_deref() != Some(reader.tree_of(&self.reference)?.as_str()) {
+            return Ok(None);
+        }
+        let authors: Vec<&str> = local.iter().map(|facts| facts.author.as_str()).collect();
         let mut pool: Vec<Option<Facts>> = repo
-            .facts(base.as_deref(), &self.reference)?
+            .facts(base.as_deref(), &self.reference, &authors)?
             .into_iter()
             .map(Some)
             .collect();
@@ -198,14 +205,31 @@ impl Scene {
             };
             *slot = None;
         }
+        let count = local.len();
+        let each = if count == 1 {
+            "its commit has".to_owned()
+        } else {
+            format!("each of its {count} commits has")
+        };
         Ok(Some(format!(
-            "{} commits have the same author, subject and files on {}",
-            local.len(),
-            self.name
+            "{each} the same author, subject and files on {}, and merging it into {} changes nothing",
+            self.name, self.name
         )))
     }
 
-    /// The verdict for a detached HEAD at `head`, from local ancestry and commit facts.
+    /// `found`, the verdict of [`Scene::judge`], replaced by `Matched` when [`Scene::matched`]
+    /// holds. An open PR/MR keeps the branch, and so does a failed lookup, which may hide one.
+    pub fn with_matches(&self, repo: &Repo, tip: &str, found: Finding) -> Result<Finding> {
+        if found.verdict.landed() || matches!(found.verdict, Verdict::Open | Verdict::Unknown) {
+            return Ok(found);
+        }
+        Ok(match self.matched(repo, tip)? {
+            Some(evidence) => finding(Verdict::Matched, evidence),
+            None => found,
+        })
+    }
+
+    /// The verdict for a detached HEAD at `head`, from local ancestry alone.
     pub fn detached(&self, repo: &Repo, head: &str) -> Result<Finding> {
         if self.contains(repo, head)? {
             return Ok(finding(
@@ -213,13 +237,10 @@ impl Scene {
                 format!("detached HEAD is an ancestor of {}", self.name),
             ));
         }
-        Ok(match self.matched(repo, head)? {
-            Some(evidence) => finding(Verdict::Matched, format!("detached HEAD: {evidence}")),
-            None => finding(
-                Verdict::Unmerged,
-                format!("detached HEAD is not an ancestor of {}", self.name),
-            ),
-        })
+        Ok(finding(
+            Verdict::Unmerged,
+            format!("detached HEAD is not an ancestor of {}", self.name),
+        ))
     }
 
     /// What local ancestry alone says about every linked worktree and every branch without
@@ -281,14 +302,6 @@ impl Scene {
             {
                 best = Some(found);
             }
-        }
-        // An open PR/MR keeps the branch; any other verdict yields to matching commits.
-        if best
-            .as_ref()
-            .is_none_or(|kept| kept.verdict != Verdict::Open)
-            && let Some(evidence) = self.matched(repo, tip)?
-        {
-            return Ok(finding(Verdict::Matched, evidence));
         }
         Ok(best.unwrap_or_else(|| {
             finding(

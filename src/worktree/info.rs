@@ -85,25 +85,6 @@ pub fn caches(root: &Path) -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// The disk space `path` takes, links not followed.
-pub fn disk_bytes(path: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    let own = meta.blocks() * 512;
-    if !meta.is_dir() {
-        return own;
-    }
-    let Ok(entries) = fs::read_dir(path) else {
-        return own;
-    };
-    own + entries
-        .flatten()
-        .map(|entry| disk_bytes(&entry.path()))
-        .sum::<u64>()
-}
-
 /// Ignored paths relative to a worktree root, sorted, and those among them a build or install
 /// recreates, judged inside their own repository so a submodule at `vendor/lib` keeps its
 /// `.env`; everything under a spare directory is spare too.

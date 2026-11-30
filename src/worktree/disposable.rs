@@ -36,7 +36,11 @@ pub fn is_os_junk(name: &str) -> bool {
 pub fn is_cache_dir(path: &str) -> bool {
     path.strip_suffix('/')
         .and_then(|dir| dir.rsplit('/').next())
-        .is_some_and(|name| DIRS.contains(&name) || name.ends_with(".egg-info"))
+        .is_some_and(is_cache_name)
+}
+
+fn is_cache_name(name: &str) -> bool {
+    DIRS.contains(&name) || name.ends_with(".egg-info")
 }
 
 /// Whether `path` (relative, `/`-separated; a trailing `/` marks a directory) is disposable.
@@ -49,10 +53,7 @@ pub fn is_disposable(path: &str) -> bool {
     } else {
         parts[parts.len() - 1]
     };
-    if dirs
-        .iter()
-        .any(|dir| DIRS.contains(dir) || dir.ends_with(".egg-info"))
-    {
+    if dirs.iter().any(|dir| is_cache_name(dir)) {
         return true;
     }
     let scratch: Vec<&str> = harness::SCRATCH_DIR.split('/').collect();
