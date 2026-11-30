@@ -928,7 +928,7 @@ fn a_dirty_worktree_stays_unless_dirty_is_passed() {
 }
 
 #[test]
-fn an_ignored_secret_keeps_the_worktree_unless_dirty_is_passed() {
+fn an_ignored_secret_never_keeps_the_worktree_and_is_reported() {
     let site = Site::new();
     let wt = site.branch("env");
     site.env.git(&["merge", "-q", "env"]);
@@ -937,17 +937,11 @@ fn an_ignored_secret_keeps_the_worktree_unless_dirty_is_passed() {
     fs::create_dir_all(wt.join("target")).unwrap();
     fs::write(wt.join("target/out"), "built").unwrap();
 
-    let report = site.run(&["--yes"]);
-    let row = site.kept(&report, "env");
-    assert_eq!(row["verdict"], "merged");
-    assert_eq!(
-        row["reason"],
-        "dirty: 1 ignored paths no backup keeps (.env); pass --dirty to delete them with it"
-    );
-    assert!(wt.join(".env").exists());
-    assert_eq!(site.branches(), ["env", "main"]);
+    let plan = site.run(&[]);
+    assert_eq!(plan["remove"][0]["ignored_lost"], json!([".env"]));
+    assert!(plan["kept"].as_array().unwrap().is_empty());
 
-    let report = site.run(&["--yes", "--dirty"]);
+    let report = site.run(&["--yes"]);
     assert!(!wt.exists());
     assert_eq!(report["removed"][0]["ignored_lost"], json!([".env"]));
     assert_eq!(site.branches(), ["main"]);
@@ -999,26 +993,6 @@ fn an_untracked_file_a_remove_hook_writes_keeps_the_worktree() {
         "{row}"
     );
     assert!(wt.join("notes.md").exists());
-    assert_eq!(site.env.git(&["for-each-ref", "refs/agt/backups"]), "");
-}
-
-#[test]
-fn an_ignored_secret_a_remove_hook_writes_keeps_the_worktree() {
-    let site = Site::new();
-    let wt = site.branch("hooked");
-    site.env.git(&["merge", "-q", "hooked"]);
-    fs::write(site.env.repo.join(".git/info/exclude"), ".env\n").unwrap();
-    site.env
-        .write_config("[worktree.hooks]\nremove = [\"touch .env\"]\n");
-
-    let report = site.run(&["--yes"]);
-    let row = site.kept(&report, "hooked");
-    assert_eq!(
-        row["reason"],
-        "removal failed: dirty: 1 ignored paths no backup keeps (.env); nothing was backed up or removed"
-    );
-    assert!(wt.join(".env").exists());
-    assert_eq!(site.branches(), ["hooked", "main"]);
     assert_eq!(site.env.git(&["for-each-ref", "refs/agt/backups"]), "");
 }
 
@@ -1630,4 +1604,137 @@ fn a_repository_whose_git_config_does_not_parse_reports_gits_error() {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("bad config line 1"), "{stderr}");
     assert!(!stderr.contains("not inside a git work tree"), "{stderr}");
+}
+
+#[test]
+fn a_branch_whose_commits_were_rebased_onto_main_is_matched_by_author_subject_and_files() {
+    let site = Site::new();
+    let wt = site.branch("done");
+    let tip = site.tip("done");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.env.git(&["cherry-pick", &tip]);
+    assert_ne!(site.tip("main"), tip);
+    site.pulls("done", &[]);
+
+    let report = site.run(&["--yes"]);
+    assert_eq!(report["removed"][0]["path"], wt.to_str().unwrap());
+    assert_eq!(report["removed"][0]["verdict"], "matched");
+    assert_eq!(
+        report["removed"][0]["evidence"],
+        "1 commits have the same author, subject and files on main"
+    );
+    assert_eq!(report["deleted"][0]["branch"], "done");
+    assert_eq!(
+        report["deleted"][0]["restore"],
+        format!("git branch done {tip}")
+    );
+    assert_eq!(site.branches(), ["main"]);
+}
+
+#[test]
+fn a_commit_on_main_with_the_same_subject_but_other_files_does_not_match() {
+    let site = Site::new();
+    site.branch("done");
+    site.env.write("elsewhere.txt", "x\n");
+    site.env.git(&["add", "-A"]);
+    site.env.git(&["commit", "-q", "-m", "done"]);
+    site.pulls("done", &[]);
+
+    let report = site.run(&[]);
+    assert_eq!(site.kept(&report, "done")["verdict"], "unmerged");
+    assert!(report["remove"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_matched_branch_with_a_merge_commit_is_kept() {
+    let site = Site::new();
+    let wt = site.branch("done");
+    let tip = site.tip("done");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.git(&wt, &["merge", "-q", "--no-ff", "-m", "sync", "main"]);
+    site.env.git(&["cherry-pick", &tip]);
+    site.pulls("done", &[]);
+
+    let report = site.run(&[]);
+    assert_eq!(site.kept(&report, "done")["verdict"], "unmerged");
+}
+
+#[test]
+fn ignored_files_never_keep_a_landed_worktree() {
+    let site = Site::new();
+    site.env.write(".gitignore", ".env\nnode_modules/\n");
+    site.env.commit_all("ignore");
+    let wt = site.branch("done");
+    fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
+    fs::create_dir_all(wt.join("notes")).unwrap();
+    site.env.git(&["merge", "-q", "done"]);
+
+    let report = site.run(&["--yes"]);
+    assert_eq!(report["removed"][0]["path"], wt.to_str().unwrap());
+    assert!(!wt.exists());
+    assert_eq!(site.branches(), ["main"]);
+}
+
+#[test]
+fn an_inactive_worktree_that_stays_loses_its_dependency_and_build_caches() {
+    let site = Site::new();
+    site.env
+        .write(".gitignore", ".env\nnode_modules/\ntarget/\n");
+    site.env.commit_all("ignore");
+    let wt = site.branch("work");
+    fs::create_dir_all(wt.join("node_modules/pkg")).unwrap();
+    fs::write(wt.join("node_modules/pkg/index.js"), "x".repeat(10_000)).unwrap();
+    fs::create_dir_all(wt.join("target/debug")).unwrap();
+    fs::write(wt.join("target/debug/bin"), "y".repeat(10_000)).unwrap();
+    fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
+
+    let plan = site.run(&[]);
+    let row = &plan["caches"][0];
+    assert_eq!(row["path"], wt.to_str().unwrap());
+    assert_eq!(row["caches"], json!(["node_modules/", "target/"]));
+    assert!(row["bytes"].as_u64().unwrap() >= 20_000);
+    assert!(wt.join("node_modules").exists());
+
+    let done = site.run(&["--yes"]);
+    assert_eq!(
+        done["caches"][0]["caches"],
+        json!(["node_modules/", "target/"])
+    );
+    assert!(!wt.join("node_modules").exists());
+    assert!(!wt.join("target").exists());
+    // Only the caches go: the worktree, its branch, its tracked and its other ignored files stay.
+    assert!(wt.join("work").exists());
+    assert!(wt.join(".env").exists());
+    assert_eq!(site.branches(), ["main", "work"]);
+}
+
+#[test]
+fn a_recently_touched_worktree_keeps_its_caches_even_with_recent() {
+    let mut site = Site::new();
+    site.days_on = 0;
+    site.env.write(".gitignore", "node_modules/\n");
+    site.env.commit_all("ignore");
+    let wt = site.branch("work");
+    fs::create_dir_all(wt.join("node_modules")).unwrap();
+    fs::write(wt.join("node_modules/a.js"), "x").unwrap();
+
+    let report = site.run(&["--yes", "--recent", "--dirty"]);
+    assert!(report["caches"].as_array().unwrap().is_empty());
+    assert!(wt.join("node_modules/a.js").exists());
+}
+
+#[test]
+fn an_open_pull_request_keeps_a_branch_whose_commits_match() {
+    let site = Site::new();
+    site.branch("done");
+    let tip = site.tip("done");
+    site.env.write("other.txt", "other\n");
+    site.env.commit_all("other");
+    site.env.git(&["cherry-pick", &tip]);
+    site.pulls("done", &[pull(5, "OPEN", "main", "done", &tip, false)]);
+
+    let report = site.run(&[]);
+    assert_eq!(site.kept(&report, "done")["verdict"], "open");
 }

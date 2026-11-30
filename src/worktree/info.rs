@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::disposable::{is_disposable, is_os_junk};
+use super::disposable::{is_cache_dir, is_disposable, is_os_junk};
 use super::nested;
 use crate::core::agents::{Live, inside};
 use crate::core::error::{Error, Result, ctx};
@@ -74,6 +74,34 @@ pub fn lost(root: &Path) -> Result<Vec<String>> {
         })
         .cloned()
         .collect())
+}
+
+/// The ignored dependency and build-cache directories (`node_modules/`, `target/`) of the work
+/// tree at `root`, sorted: what clearing a worktree's disk space deletes. Git lists an ignored
+/// directory whole, so none holds another.
+pub fn caches(root: &Path) -> Result<Vec<String>> {
+    let mut found = listing(root, false)?.paths;
+    found.retain(|path| is_cache_dir(path));
+    Ok(found)
+}
+
+/// The disk space `path` takes, links not followed.
+pub fn disk_bytes(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    let own = meta.blocks() * 512;
+    if !meta.is_dir() {
+        return own;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return own;
+    };
+    own + entries
+        .flatten()
+        .map(|entry| disk_bytes(&entry.path()))
+        .sum::<u64>()
 }
 
 /// Ignored paths relative to a worktree root, sorted, and those among them a build or install

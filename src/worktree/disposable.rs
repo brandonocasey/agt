@@ -31,6 +31,14 @@ pub fn is_os_junk(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
 }
 
+/// Whether `path` (relative, `/`-separated, ending in `/`) is a dependency or build-cache
+/// directory such as `node_modules/` or `target/`, which an install or a build recreates.
+pub fn is_cache_dir(path: &str) -> bool {
+    path.strip_suffix('/')
+        .and_then(|dir| dir.rsplit('/').next())
+        .is_some_and(|name| DIRS.contains(&name) || name.ends_with(".egg-info"))
+}
+
 /// Whether `path` (relative, `/`-separated; a trailing `/` marks a directory) is disposable.
 /// Files such as `.env*`, credentials, notes and source are never disposable.
 pub fn is_disposable(path: &str) -> bool {

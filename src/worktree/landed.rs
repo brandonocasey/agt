@@ -9,7 +9,7 @@ use crate::core::clock;
 use crate::core::cwd;
 use crate::core::error::Result;
 use crate::forge::landed::Source;
-use crate::git::{Repo, Worktree, nul_fields};
+use crate::git::{Facts, Repo, Worktree, nul_fields};
 use crate::store::model::ReviewState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,9 @@ pub enum Verdict {
     Merged,
     /// A merged PR/MR holds the tip.
     SquashMerged,
+    /// Every commit of the branch has a commit on the default branch with the same author,
+    /// subject and changed files, whatever its id.
+    Matched,
     Open,
     Closed,
     Diverged,
@@ -29,7 +32,7 @@ impl Verdict {
     /// How strongly the verdict keeps a branch: lower keeps it more.
     fn rank(self) -> u8 {
         match self {
-            Self::Merged | Self::SquashMerged => 0,
+            Self::Merged | Self::SquashMerged | Self::Matched => 0,
             Self::Open => 1,
             Self::Unknown => 2,
             Self::Diverged => 3,
@@ -42,6 +45,7 @@ impl Verdict {
         match self {
             Self::Merged => "merged",
             Self::SquashMerged => "squash-merged",
+            Self::Matched => "matched",
             Self::Open => "open",
             Self::Closed => "closed",
             Self::Diverged => "diverged",
@@ -52,7 +56,7 @@ impl Verdict {
 
     /// Whether the work is safe to delete.
     pub fn landed(self) -> bool {
-        matches!(self, Self::Merged | Self::SquashMerged)
+        matches!(self, Self::Merged | Self::SquashMerged | Self::Matched)
     }
 }
 
@@ -170,18 +174,51 @@ impl Scene {
         repo.is_ancestor(commit, &self.reference)
     }
 
-    /// The verdict for a detached HEAD at `head`, from local ancestry alone.
+    /// Whether the default branch holds every commit of `tip` under another id: for each
+    /// non-merge commit the branch has and the default branch lacks, a commit there with the
+    /// same author, subject and changed files, each used once. A merge commit on the branch may
+    /// hold edits no commit there repeats, so it rules this out. Returns the evidence.
+    pub fn matched(&self, repo: &Repo, tip: &str) -> Result<Option<String>> {
+        let base = repo.merge_base(tip, &self.reference)?;
+        if !repo.merges(base.as_deref(), tip)?.is_empty() {
+            return Ok(None);
+        }
+        let local = repo.facts(base.as_deref(), tip)?;
+        if local.is_empty() {
+            return Ok(None);
+        }
+        let mut pool: Vec<Option<Facts>> = repo
+            .facts(base.as_deref(), &self.reference)?
+            .into_iter()
+            .map(Some)
+            .collect();
+        for facts in &local {
+            let Some(slot) = pool.iter_mut().find(|slot| slot.as_ref() == Some(facts)) else {
+                return Ok(None);
+            };
+            *slot = None;
+        }
+        Ok(Some(format!(
+            "{} commits have the same author, subject and files on {}",
+            local.len(),
+            self.name
+        )))
+    }
+
+    /// The verdict for a detached HEAD at `head`, from local ancestry and commit facts.
     pub fn detached(&self, repo: &Repo, head: &str) -> Result<Finding> {
-        Ok(if self.contains(repo, head)? {
-            finding(
+        if self.contains(repo, head)? {
+            return Ok(finding(
                 Verdict::Merged,
                 format!("detached HEAD is an ancestor of {}", self.name),
-            )
-        } else {
-            finding(
+            ));
+        }
+        Ok(match self.matched(repo, head)? {
+            Some(evidence) => finding(Verdict::Matched, format!("detached HEAD: {evidence}")),
+            None => finding(
                 Verdict::Unmerged,
                 format!("detached HEAD is not an ancestor of {}", self.name),
-            )
+            ),
         })
     }
 
@@ -244,6 +281,14 @@ impl Scene {
             {
                 best = Some(found);
             }
+        }
+        // An open PR/MR keeps the branch; any other verdict yields to matching commits.
+        if best
+            .as_ref()
+            .is_none_or(|kept| kept.verdict != Verdict::Open)
+            && let Some(evidence) = self.matched(repo, tip)?
+        {
+            return Ok(finding(Verdict::Matched, evidence));
         }
         Ok(best.unwrap_or_else(|| {
             finding(

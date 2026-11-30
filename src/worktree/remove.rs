@@ -90,7 +90,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         return Ok(Output::Json(plan));
     }
 
-    let mut done = removal(&main, &path, entry, !cli.no_hooks, true, mode)?;
+    let mut done = removal(&main, &path, entry, !cli.no_hooks, mode)?;
     done["warnings"] = json!(warnings);
     Ok(Output::Json(done))
 }
@@ -151,14 +151,13 @@ fn unpinned_head(
 }
 
 /// Runs the remove hooks when `run_hooks`, backs `entry` up, then removes its worktree; the
-/// caller has checked that it may go. A failing hook is an error before anything is touched,
-/// and so, unless `allow_lost`, is an ignored file no backup keeps.
+/// caller has checked that it may go. A failing hook is an error before anything is touched.
+/// Ignored files go with the worktree and are reported as `ignored_lost`.
 pub(super) fn removal(
     main: &Path,
     path: &Path,
     entry: &Worktree,
     run_hooks: bool,
-    allow_lost: bool,
     untracked: Untracked,
 ) -> Result<Value> {
     gate::check(path, main)?;
@@ -183,14 +182,6 @@ pub(super) fn removal(
         gate::check(path, main)?;
     }
     let lost = info::lost(path)?;
-    // A hook may have written one since the caller checked.
-    if !allow_lost && !lost.is_empty() {
-        return fail(format!(
-            "dirty: {} ignored paths no backup keeps ({}); nothing was backed up or removed",
-            lost.len(),
-            lost.join(", ")
-        ));
-    }
     // A hook may have written an untracked file since the caller checked.
     let dropped = match untracked {
         Untracked::Refuse => {

@@ -1,17 +1,21 @@
 //! `agt cleanup --only worktrees`: remove worktrees and delete local branches whose work
 //! already landed in the default branch. Never touches a remote, a PR, uncommitted work
-//! (tracked edits go to a snapshot backup; untracked and ignored files only with `--dirty`) or a
-//! branch whose merge cannot be proven.
+//! (tracked edits go to a snapshot backup; untracked files only with `--dirty`; ignored files are
+//! never a reason to keep a worktree) or a branch whose merge cannot be proven. It also clears
+//! the ignored dependency and build-cache directories (`node_modules/`, `target/`) of every
+//! inactive worktree it keeps, to free disk space; the worktree and its branch stay.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
 use serde_json::{Value, json};
 
 use super::idle::{Allow, Cwds, blocker};
-use super::landed::{Finding, Scene, Verdict};
-use super::remove::{Untracked, removal};
+use super::landed::{Finding, Scene, Verdict, recent};
+use super::remove::{Untracked, refuse, removal};
 use super::{info, roots};
+use crate::core::clock;
 use crate::core::config::Config;
 use crate::core::error::Result;
 use crate::forge::auto::Offline;
@@ -30,7 +34,7 @@ pub struct Options {
     #[arg(skip)]
     pub yes: bool,
     /// Also remove worktrees with uncommitted work: tracked edits stay in the snapshot backup,
-    /// but untracked files and ignored files no build recreates, such as `.env`, are lost.
+    /// but untracked files are lost. Ignored files never keep a worktree.
     #[arg(long)]
     dirty: bool,
     /// Also remove worktrees where something changed in the last 3 days.
@@ -94,6 +98,8 @@ struct Report {
     remove: Vec<Value>,
     delete: Vec<Value>,
     kept: Vec<Value>,
+    /// Inactive worktrees whose cache directories are cleared (or would be).
+    caches: Vec<Value>,
     warnings: Vec<String>,
     /// The indexes of the `--only` names that matched a row of this repository.
     hit: Vec<usize>,
@@ -137,6 +143,7 @@ pub fn run(cli: &Options) -> Result<Value> {
             deleted: report.delete,
             // A named row that does not qualify is skipped; without `--only` it is kept.
             if cli.only.is_empty() { "kept" } else { "skipped" }: report.kept,
+            "caches": report.caches,
             "warnings": report.warnings,
         }));
     }
@@ -226,10 +233,89 @@ fn sweep(repo: &Repo, cli: &Options, only: &Only, cwds: &mut Cwds) -> Result<Rep
             report.warnings.push(format!("{branch}: {error}"));
         }
     }
+    sweep.clear_caches(cwds, &mut report);
     Ok(report)
 }
 
 impl Sweep<'_> {
+    /// Deletes (or plans to delete) the ignored dependency and build-cache directories of each
+    /// linked worktree that stayed and is inactive: nothing in it changed in the last 3 days
+    /// (`--recent` does not lift this) and no process or Claude Code session is in it. Tracked,
+    /// untracked and other ignored files, the worktree and its branch are untouched.
+    fn clear_caches(&self, cwds: &mut Cwds, report: &mut Report) {
+        for entry in self.scene.entries.iter().skip(1) {
+            if let Err(error) = self.clear_cache(entry, cwds, report) {
+                report
+                    .warnings
+                    .push(format!("{}: {error}", entry.path.display()));
+            }
+        }
+    }
+
+    fn clear_cache(&self, entry: &Worktree, cwds: &mut Cwds, report: &mut Report) -> Result<()> {
+        let named = self.only.hits(entry.branch.as_deref(), Some(&entry.path));
+        if !self.cli.only.is_empty() && named.is_empty() {
+            return Ok(());
+        }
+        if !entry.path.exists() || self.scene.holds_cwd(&entry.path) {
+            return Ok(());
+        }
+        let real = info::real(&entry.path)?;
+        let gone = report
+            .remove
+            .iter()
+            .filter_map(|row| row["path"].as_str())
+            .any(|path| real.starts_with(path));
+        // A failed check means the worktree cannot be called inactive; the rows above
+        // already warned about the same failure.
+        let active = || -> Result<bool> { recent(&real, clock::now_secs()?) };
+        if gone
+            || refuse(&self.scene.entries, &real, &self.main).is_err()
+            || cwds.busy(&real).is_some()
+            || active().unwrap_or(true)
+        {
+            return Ok(());
+        }
+        let caches = info::caches(&real)?;
+        if caches.is_empty() {
+            return Ok(());
+        }
+        report.hit.extend(named);
+        let bytes: u64 = caches
+            .iter()
+            .map(|cache| info::disk_bytes(&real.join(cache)))
+            .sum();
+        let mut row = json!({
+            "path": real,
+            "branch": entry.branch,
+            "caches": caches,
+            "bytes": bytes,
+        });
+        if !self.cli.yes {
+            row["action"] =
+                json!("delete these ignored cache directories; the worktree and its branch stay");
+            report.caches.push(row);
+            return Ok(());
+        }
+        eprintln!(
+            "agt: clearing {} cache directories of {}",
+            caches.len(),
+            real.display()
+        );
+        let mut cleared = Vec::new();
+        for cache in &caches {
+            match fs::remove_dir_all(real.join(cache)) {
+                Ok(()) => cleared.push(cache.clone()),
+                Err(error) => report
+                    .warnings
+                    .push(format!("{}{cache}: {error}", real.display())),
+            }
+        }
+        row["caches"] = json!(cleared);
+        report.caches.push(row);
+        Ok(())
+    }
+
     /// A linked worktree on a detached HEAD.
     fn sweep_detached(&self, entry: &Worktree, cwds: &mut Cwds, report: &mut Report) -> Result<()> {
         let named = self.only.hits(None, Some(&entry.path));
@@ -416,7 +502,7 @@ fn remove_worktree(
     } else {
         Untracked::Refuse
     };
-    match removal(main, &real, entry, true, cli.dirty, untracked) {
+    match removal(main, &real, entry, true, untracked) {
         Ok(done) => {
             let mut row = json!({
                 "path": real,
