@@ -1854,3 +1854,31 @@ fn commits_whose_email_a_mailmap_rewrites_still_match() {
     let report = site.run(&[]);
     assert_eq!(report["remove"][0]["verdict"], "matched", "{report}");
 }
+
+#[test]
+fn a_locked_nested_worktree_whose_folder_is_gone_does_not_stop_the_cache_pass() {
+    let site = Site::new();
+    site.env.write(".gitignore", "dist/\nnode_modules/\n");
+    site.env.commit_all("ignore");
+    let wt = site.branch("work");
+    let inner = wt.join("dist");
+    site.git(
+        &wt,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "pages",
+            inner.to_str().unwrap(),
+        ],
+    );
+    site.git(&wt, &["worktree", "lock", inner.to_str().unwrap()]);
+    fs::remove_dir_all(&inner).unwrap();
+    fs::create_dir_all(wt.join("node_modules")).unwrap();
+    fs::write(wt.join("node_modules/a.js"), "x").unwrap();
+
+    let report = site.run(&[]);
+    assert_eq!(report["warnings"], json!([]));
+    assert_eq!(report["caches"][0]["caches"], json!(["node_modules/"]));
+}

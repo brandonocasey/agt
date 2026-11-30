@@ -283,8 +283,7 @@ impl Sweep<'_> {
         let mut caches = info::caches(&real)?;
         // Deleting a folder that holds a linked worktree would delete that worktree unbacked.
         for inner in nested::linked_inside(&self.main, &real)? {
-            let inner = info::real(&inner.path)?;
-            caches.retain(|cache| !inner.starts_with(real.join(cache)));
+            caches.retain(|cache| !inner.path.starts_with(real.join(cache)));
         }
         if caches.is_empty() {
             return Ok(());
