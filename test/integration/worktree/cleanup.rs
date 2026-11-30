@@ -1688,7 +1688,6 @@ fn an_inactive_worktree_that_stays_loses_its_dependency_and_build_caches() {
     );
     assert!(!wt.join("node_modules").exists());
     assert!(!wt.join("target").exists());
-    // Only the caches go: the worktree, its branch, its tracked and its other ignored files stay.
     assert!(wt.join("work").exists());
     assert!(wt.join(".env").exists());
     assert_eq!(site.branches(), ["main", "work"]);

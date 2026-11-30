@@ -31,8 +31,8 @@ pub fn is_os_junk(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
 }
 
-/// Whether `path` (relative, `/`-separated, ending in `/`) is a dependency or build-cache
-/// directory such as `node_modules/` or `target/`, which an install or a build recreates.
+/// Whether `path` (`/`-separated, ending in `/`) is a dependency or build-cache directory, such
+/// as `node_modules/`. An install or build recreates these.
 pub fn is_cache_dir(path: &str) -> bool {
     path.strip_suffix('/')
         .and_then(|dir| dir.rsplit('/').next())

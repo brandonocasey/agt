@@ -36,8 +36,8 @@ pub struct CommitInfo {
     pub patch_id: Option<String>,
 }
 
-/// What a commit says and touches, apart from its id: its author's email, its subject and the
-/// sorted paths it changes. A rebase or a squash merge gives a commit a new id but keeps these.
+/// A commit's author email, subject and sorted changed paths, not its id. A rebase or a squash
+/// merge gives a commit a new id but keeps these.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Facts {
     pub author: String,
@@ -996,8 +996,8 @@ impl Repo {
         Ok(found)
     }
 
-    /// The facts of every non-merge commit in `from..to`, oldest first; with `authors`, only
-    /// those whose author email is one of them.
+    /// The facts of each non-merge commit in `from..to`, oldest first. With `authors`, only
+    /// those by these author emails.
     pub fn facts(&self, from: Option<&str>, to: &str, authors: &[&str]) -> Result<Vec<Facts>> {
         let range = range(from, to);
         let filters: Vec<String> = authors

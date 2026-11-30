@@ -18,8 +18,8 @@ pub enum Verdict {
     Merged,
     /// A merged PR/MR holds the tip.
     SquashMerged,
-    /// Every commit of the branch has a commit on the default branch with the same author,
-    /// subject and changed files, whatever its id.
+    /// Each branch commit has a default-branch commit with the same author, subject and files.
+    /// Ids may differ.
     Matched,
     Open,
     Closed,
@@ -174,11 +174,10 @@ impl Scene {
         repo.is_ancestor(commit, &self.reference)
     }
 
-    /// Whether the default branch holds the work of `tip` under other commit ids: merging `tip`
-    /// into it changes nothing, and each non-merge commit the branch has and the default branch
-    /// lacks has a commit there with the same author, subject and changed files, each used
-    /// once. A merge commit on the branch may hold edits no commit there repeats, so it rules
-    /// this out. Returns the evidence.
+    /// Whether merging `tip` into the default branch changes nothing and each non-merge commit
+    /// of `tip` has its own match there. A match has the same author, subject and files. A merge
+    /// commit on the branch may hold edits no match repeats, so it rules this out. Returns the
+    /// evidence.
     pub fn matched(&self, repo: &Repo, tip: &str) -> Result<Option<String>> {
         let base = repo.merge_base(tip, &self.reference)?;
         if !repo.merges(base.as_deref(), tip)?.is_empty() {
@@ -220,8 +219,8 @@ impl Scene {
     }
 
     /// The `Matched` verdict that replaces `found`, the verdict of [`Scene::judge`], when
-    /// [`Scene::matched`] holds. An open PR/MR keeps the branch, and so does a failed lookup,
-    /// which may hide one.
+    /// [`Scene::matched`] holds. An open PR/MR or a failed lookup keeps the branch; the lookup
+    /// may hide an open PR.
     pub fn with_matches(&self, repo: &Repo, tip: &str, found: &Finding) -> Result<Option<Finding>> {
         if found.verdict.landed() || matches!(found.verdict, Verdict::Open | Verdict::Unknown) {
             return Ok(None);

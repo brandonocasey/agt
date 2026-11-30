@@ -76,9 +76,9 @@ pub fn lost(root: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The ignored dependency and build-cache directories (`node_modules/`, `target/`) of the work
-/// tree at `root`, sorted: what clearing a worktree's disk space deletes. Git lists an ignored
-/// directory whole, so none holds another.
+/// Sorted ignored dependency and build-cache directories (`node_modules/`, `target/`) of the
+/// work tree at `root`. Clearing a worktree deletes these. Git lists an ignored directory whole,
+/// so none holds another.
 pub fn caches(root: &Path) -> Result<Vec<String>> {
     let mut found = listing(root, false)?.paths;
     found.retain(|path| is_cache_dir(path));

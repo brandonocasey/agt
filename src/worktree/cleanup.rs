@@ -1,9 +1,9 @@
 //! `agt cleanup --only worktrees`: remove worktrees and delete local branches whose work
-//! already landed in the default branch. Never touches a remote, a PR, uncommitted work
-//! (tracked edits go to a snapshot backup; untracked files only with `--dirty`; ignored files are
-//! never a reason to keep a worktree) or a branch whose merge cannot be proven. It also clears
-//! the ignored dependency and build-cache directories (`node_modules/`, `target/`) of every
-//! inactive worktree it keeps, to free disk space; the worktree and its branch stay.
+//! already landed in the default branch. Never touches a remote or a PR. Tracked edits go to a
+//! snapshot backup, untracked files go only with `--dirty`, and ignored files never keep a
+//! worktree. A branch whose merge cannot be proven stays. It also clears ignored dependency and
+//! build-cache directories (`node_modules/`, `target/`) from inactive kept worktrees. The
+//! worktree and its branch stay.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -239,10 +239,9 @@ fn sweep(repo: &Repo, cli: &Options, only: &Only, cwds: &mut Cwds) -> Result<Rep
 }
 
 impl Sweep<'_> {
-    /// Deletes (or plans to delete) the ignored dependency and build-cache directories of each
-    /// linked worktree that stayed and is inactive: nothing in it changed in the last 3 days
-    /// (`--recent` does not lift this) and no process or Claude Code session is in it. Tracked,
-    /// untracked and other ignored files, the worktree and its branch are untouched.
+    /// Deletes, or plans to delete, ignored dependency and build-cache directories of each kept,
+    /// inactive worktree. Tracked, untracked and other ignored files, the worktree and its branch
+    /// are untouched.
     fn clear_caches(&self, cwds: &mut Cwds, report: &mut Report) {
         for entry in self.scene.entries.iter().skip(1) {
             if let Err(error) = self.clear_cache(entry, cwds, report) {
