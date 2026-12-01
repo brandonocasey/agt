@@ -415,7 +415,7 @@ fn a_user_family_key_overrides_a_more_specific_built_in_key() {
     command.arg(&root).env("AGT_PRICES", &prices);
     let json: serde_json::Value = serde_json::from_str(&stdout(command)).unwrap();
     let text = json.to_string();
-    // 1M input at 100 plus 0.5M output at 200 is 200 USD; the built-in rates would give 10.5.
+    // 1M input at 100 plus 0.5M output at 200 is 200 USD. The built-in rates would give 10.5.
     assert!(text.contains("\"usd\":200.0"), "{text}");
 }
 

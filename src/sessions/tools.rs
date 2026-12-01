@@ -135,9 +135,8 @@ pub(super) fn tool_key(name: &str, input: &Value, home: &Path) -> String {
     name.to_owned()
 }
 
-/// What a cache write, a cache read and an output token are taken to cost relative to an
-/// input token when estimating the share of cost that tool traffic carries; the per-model
-/// prices are not used.
+/// Cost of a cache write, a cache read and an output token, relative to an input token.
+/// These estimate tool traffic's share of cost; per-model prices are not used.
 const WRITE_WEIGHT: f64 = 2.0;
 const READ_WEIGHT: f64 = 0.1;
 const OUTPUT_WEIGHT: f64 = 5.0;

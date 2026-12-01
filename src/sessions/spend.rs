@@ -29,7 +29,8 @@ struct Group {
 }
 
 impl Group {
-    /// Counts `call` and prices it; `None` for a model neither the built-in prices nor the user's file list.
+    /// Counts `call` and prices it. Returns `None` for a model that neither the built-in
+    /// prices nor the user's file lists.
     fn add(&mut self, call: &Call, prices: &Prices) -> Option<Parts> {
         self.calls += 1;
         self.tools += call.tools as i64;

@@ -57,7 +57,8 @@ impl Parts {
 /// The built-in table, from the file next to this one.
 const BUILT_IN: &str = include_str!("model-prices.json");
 
-/// The file `AGT_PRICES` names, which must exist; else the optional one in agt's config directory.
+/// The file `AGT_PRICES` names, else the optional one in agt's config directory.
+/// The flag is true for the named file, which has to exist.
 fn path() -> Result<(PathBuf, bool)> {
     if let Some(path) = std::env::var_os("AGT_PRICES").filter(|path| !path.is_empty()) {
         return Ok((PathBuf::from(path), true));
@@ -86,9 +87,9 @@ fn rate(rates: &Value, key: &str) -> f64 {
 }
 
 impl Prices {
-    /// The built-in table and the user's file (see [`path`]), which a model is looked up in
-    /// first. A missing default file leaves the built-in table; an unreadable or invalid file, or
-    /// a missing `AGT_PRICES` one, is an error.
+    /// Loads the built-in table and the user's file (see [`path`]), which is searched first.
+    /// A missing default file leaves only the built-in table. An unreadable or invalid file,
+    /// or a missing `AGT_PRICES` one, is an error.
     pub fn load() -> Result<Self> {
         let built_in =
             models_of(BUILT_IN).map_err(|reason| Error(format!("built-in prices: {reason}")))?;
@@ -122,8 +123,8 @@ impl Prices {
         best.map(|(_, rates)| rates)
     }
 
-    /// The user's rates for `model`, else the built-in ones, so a user key for a model family
-    /// wins over a more specific built-in key.
+    /// Uses the user's rates for `model` when a key matches, else the built-in ones.
+    /// A user key for a model family beats a more specific built-in key.
     fn rates(&self, model: &str) -> Option<&Value> {
         Self::longest(&self.user, model).or_else(|| Self::longest(&self.built_in, model))
     }
