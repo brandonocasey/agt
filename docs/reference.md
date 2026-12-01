@@ -548,7 +548,7 @@ agt cleanup --only backups             # plan for one kind
 agt cleanup --yes                      # delete; processes and worktrees are left alone
 agt cleanup --only processes --yes     # stop orphan processes
 agt cleanup --only worktrees [--all-repos] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]... [--yes]
-agt cleanup --only worktree-backups [--yes]   # old worktree backups whose head landed
+agt cleanup --only worktree-backups [--yes]   # old worktree backups that hold nothing beyond a landed head
 agt cleanup --count                    # leftovers the last --yes run listed
 ```
 
@@ -645,7 +645,7 @@ A repository git cannot read adds a `warnings` entry. The rest are still listed.
 Merged worktrees are not listed: `agt cleanup --only worktrees --all-repos --offline` plans their
 removal.
 
-`backups` (worktree backups as `agt worktree backups rm <id> --yes` (`--only worktree-backups` deletes the ones that landed), then everything in
+`backups` (worktree backups as `agt worktree backups rm <id> --yes` (`--only worktree-backups` deletes the old ones that hold nothing beyond a landed head), then everything in
 the backups directory but agt's own, largest first); `codex_releases` (all but the current
 and the one before it); and `playwright` (superseded browser builds, in
 `$PLAYWRIGHT_BROWSERS_PATH`, else `~/Library/Caches/ms-playwright` and the cache root's
@@ -655,12 +655,25 @@ to `$XDG_STATE_HOME/agents/reports/cleanup-candidates.md` (`manual_report`), and
 reads it back without scanning: `agt: <n> cleanup candidates in <path>`, or nothing.
 
 `worktree-backups` deletes each worktree backup (an archive, or an older directory backup with its
-ref) that is at least 30 days old, by its record's creation time, and whose recorded head is in
-the default branch or a remote branch of its repository, in every repository. Without `--yes` the
+ref) that is at least 30 days old, by its record's creation time, whose recorded head is in
+the default branch or a remote branch of its repository, and that holds nothing beyond that head,
+in every repository. A backup exists to keep what the worktree held beyond its head commit, so
+age and a landed head are not enough: agt reads the backup itself, without unpacking it. An
+archive qualifies when every file and symlink under `files/` has the mode and content of the
+head's file at that path (an archive with none qualifies), and its record lists no `deleted` path
+and no `copied` file. A directory backup qualifies when its snapshot commit has the head's tree
+and its record lists no `deleted` path and no `copied` file. A tracked edit (a file the head
+lacks, or has with other content or mode), a deleted path, a copied ignored file, or a file whose
+bytes differ from the head's because a filter such as `autocrlf` or LFS rewrites them on
+commit all make the backup stay. Untracked and ignored files are not kept by a backup, so
+they are never what decides. Without `--yes` the
 output's `worktree_backups` has `remove` (each with its `evidence`) and `kept`; with `--yes` it
-has `removed` and `kept`. A backup older than 30 days stays, with a `reason` under `kept`, when
-its head is in neither, or its repository is gone or its head cannot be checked. A younger one
-is not listed. The kind is never part of the default pass, and `--yes` deletes only when it is named.
+has `removed` and `kept`. A backup older than 30 days stays, with a `reason` under `kept` (for
+example `holds uncommitted changes to a.txt`, `holds deleted paths`, or `holds a file its head
+lacks: new.txt`), when it holds more than its head, its head is in neither branch, or its
+repository is gone or the backup or its head cannot be checked. A younger one
+is not listed. The kind is never part of the default pass, and `--yes` deletes only the backups
+it lists under `removed`, and only when the kind is named.
 
 Each item is deleted under its own lock without waiting; one that another agt process
 holds is skipped. The output has `plan` (per category a list of `path`, `key`, `reason`

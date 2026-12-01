@@ -64,8 +64,9 @@ enum Only {
     /// backup and deletes its branch.
     Worktrees,
     /// Worktree backups (archives and older directory backups) 30 days old or more whose
-    /// recorded head is in the default branch or a remote branch. Only when named: `--yes` then
-    /// deletes them. A backup whose repository or head cannot be checked stays.
+    /// recorded head is in the default branch or a remote branch and that hold nothing beyond
+    /// that head: no changed, extra, copied or deleted file. Only when named: `--yes` then
+    /// deletes them. Any other backup stays, listed with its reason.
     WorktreeBackups,
 }
 
@@ -153,21 +154,32 @@ pub fn run(cli: Cli) -> Result<Output> {
             map.insert("worktree_backups".into(), backups);
         }
         if let Some(candidates) = &candidates {
-            map.insert("manual".into(), manual::json(candidates));
-            // What was already deleted must still be reported, so a failed save only warns.
-            if cli.yes {
-                match manual::save(candidates, now) {
-                    Ok(path) => {
-                        map.insert("manual_report".into(), json!(path));
-                    }
-                    Err(error) => {
-                        if let Some(Value::Array(warnings)) = map.get_mut("warnings") {
-                            warnings.push(json!(format!("manual report not saved: {error}")));
-                        }
-                    }
-                }
-            }
+            add_manual(map, candidates, now, cli.yes);
         }
     }
     Ok(Output::Json(report))
+}
+
+/// Adds the manual list to the report; with `--yes` it also saves the list. What was already
+/// deleted must still be reported, so a failed save only warns.
+fn add_manual(
+    map: &mut serde_json::Map<String, Value>,
+    candidates: &[manual::Candidate],
+    now: i64,
+    yes: bool,
+) {
+    map.insert("manual".into(), manual::json(candidates));
+    if !yes {
+        return;
+    }
+    match manual::save(candidates, now) {
+        Ok(path) => {
+            map.insert("manual_report".into(), json!(path));
+        }
+        Err(error) => {
+            if let Some(Value::Array(warnings)) = map.get_mut("warnings") {
+                warnings.push(json!(format!("manual report not saved: {error}")));
+            }
+        }
+    }
 }

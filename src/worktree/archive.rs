@@ -172,6 +172,67 @@ pub fn read_record(path: &Path) -> Result<Record> {
     serde_json::from_reader(&mut first).map_err(reading(path))
 }
 
+/// A worktree file of an archive, read in place.
+pub struct Stored<'a> {
+    pub path: &'a [u8],
+    /// The mode git would give the file in a tree; `None` for an entry git stores as no file.
+    pub mode: Option<&'static str>,
+    /// The size of `contents` in bytes.
+    pub size: u64,
+    /// The file's bytes, or a symlink's target.
+    pub contents: Box<dyn Read + 'a>,
+}
+
+/// Calls `check` on each file or symlink under `files/` in file order, without unpacking the
+/// archive, and returns the first `Some` it answers. Directory entries are skipped, as restore
+/// skips them.
+pub fn find_file<F>(path: &Path, mut check: F) -> Result<Option<String>>
+where
+    F: FnMut(Stored) -> Result<Option<String>>,
+{
+    let mut archive = open(path)?;
+    for entry in archive.entries().map_err(reading(path))? {
+        let mut entry = entry.map_err(reading(path))?;
+        let name = entry.path_bytes().into_owned();
+        let Some(relative) = name.strip_prefix(format!("{FILES}/").as_bytes()) else {
+            continue;
+        };
+        let kind = entry.header().entry_type();
+        let (mode, size, contents): (_, _, Box<dyn Read>) = match kind {
+            EntryType::Directory => continue,
+            EntryType::Symlink => {
+                let target = entry.link_name_bytes().map(|link| link.into_owned());
+                let target = target.unwrap_or_default();
+                (
+                    Some("120000"),
+                    target.len() as u64,
+                    Box::new(io::Cursor::new(target)),
+                )
+            }
+            EntryType::Regular | EntryType::Continuous => {
+                let mode = entry.header().mode().map_err(reading(path))?;
+                let mode = if mode & 0o100 == 0 {
+                    "100644"
+                } else {
+                    "100755"
+                };
+                (Some(mode), entry.size(), Box::new(&mut entry))
+            }
+            _ => (None, 0, Box::new(io::empty())),
+        };
+        let stored = Stored {
+            path: relative,
+            mode,
+            size,
+            contents,
+        };
+        if let Some(found) = check(stored)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 /// Writes the archive's files under `target` and its per-worktree git files under `git_to`.
 /// A path that leaves its root or runs through a symlink is an error.
 pub fn unpack(path: &Path, target: &Path, git_to: &Path) -> Result<()> {
