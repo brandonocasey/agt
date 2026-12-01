@@ -3,7 +3,7 @@ use std::path::Path;
 use clap::Args;
 use serde_json::{Value, json};
 
-use super::idle::{Cwds, listed};
+use super::idle::{Cwds, note_listed};
 use super::info;
 use super::{gate, hooks, nested, snapshot};
 use crate::core::cwd;
@@ -92,9 +92,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         if let Some(untrusted) = untrusted {
             plan["hooks"]["untrusted"] = untrusted;
         }
-        if !daemons.is_empty() {
-            plan["stop"] = json!(listed(&daemons));
-        }
+        note_listed(&mut plan, "stop", &daemons);
         return Ok(Output::Json(plan));
     }
 
@@ -102,9 +100,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         return fail(format!("{} is in use: {why}", path.display()));
     }
     let mut done = removal(&main, &path, entry, !cli.no_hooks, mode)?;
-    if !daemons.is_empty() {
-        done["stopped"] = json!(listed(&daemons));
-    }
+    note_listed(&mut done, "stopped", &daemons);
     done["warnings"] = json!(warnings);
     Ok(Output::Json(done))
 }

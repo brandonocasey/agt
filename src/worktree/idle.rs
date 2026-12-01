@@ -262,6 +262,13 @@ impl Cwds {
 }
 
 /// How a hold is named in a plan: `pid` and `command`.
+/// Sets `row[key]` to the listed processes; a row with none gets no key.
+pub fn note_listed(row: &mut Value, key: &str, procs: &[Proc]) {
+    if !procs.is_empty() {
+        row[key] = json!(listed(procs));
+    }
+}
+
 pub fn listed(procs: &[Proc]) -> Vec<Value> {
     procs
         .iter()

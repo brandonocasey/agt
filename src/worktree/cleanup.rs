@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use serde_json::{Value, json};
 
-use super::idle::{Allow, Cwds, blocker, listed};
+use super::idle::{Allow, Cwds, blocker, note_listed};
 use super::landed::{Finding, Scene, Verdict, recent};
 use super::remove::{Untracked, refuse, removal};
 use super::{info, nested, roots};
@@ -501,9 +501,7 @@ fn remove_worktree(
             "ignored_lost": info::lost(&real)?,
             "untracked_lost": info::capped(info::untracked(&real)?),
         });
-        if !daemons.is_empty() {
-            row["stop"] = json!(listed(&daemons));
-        }
+        note_listed(&mut row, "stop", &daemons);
         match super::hooks::resolve(main) {
             Ok(resolved) => {
                 if let Some(untrusted) = resolved.untrusted {
@@ -548,9 +546,7 @@ fn remove_worktree(
                 "ignored_lost": done["ignored_lost"],
                 "untracked_lost": done["untracked_lost"],
             });
-            if !daemons.is_empty() {
-                row["stopped"] = json!(listed(&daemons));
-            }
+            note_listed(&mut row, "stopped", &daemons);
             if done.get("hooks").is_some() {
                 row["hooks"] = done["hooks"].clone();
             }
