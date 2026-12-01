@@ -371,6 +371,22 @@ fn update_replaces_the_label_set() {
 }
 
 #[test]
+fn update_changes_the_base_before_the_other_fields() {
+    let env = github();
+    gh_view(&env, 7, &json!({"baseRefName": "dev"}));
+    for route in ["repos/o/r/pulls/7", "repos/o/r/issues/7"] {
+        env.respond(&["api", "--method", "PATCH", route, "--input", "-"], "{}");
+    }
+    let shown = ok(&env, &["update", "7", "--base", "dev", "--title", "New"]);
+    assert_eq!(shown["base_branch"], "dev");
+    let sent = inputs(&env);
+    assert!(sent[0].0.contains("pulls/7"), "{}", sent[0].0);
+    assert_eq!(sent[0].1, json!({"base": "dev"}));
+    assert!(sent[1].0.contains("issues/7"), "{}", sent[1].0);
+    assert_eq!(sent[1].1, json!({"title": "New"}));
+}
+
+#[test]
 fn merge_refuses_a_head_that_is_not_the_sha() {
     let env = github();
     gh_view(&env, 7, &json!({}));
@@ -903,6 +919,21 @@ fn gitlab_update_sets_fields_labels_and_draft_state() {
 }
 
 #[test]
+fn gitlab_update_sets_the_target_branch() {
+    let env = gitlab();
+    let path = format!("{GL_MRS}/3");
+    gl_get(
+        &env,
+        &path,
+        &gl_mr(&json!({"target_branch": "dev", "merge_when_pipeline_succeeds": false})),
+    );
+    gl_put(&env, &path);
+    let shown = ok(&env, &["update", "3", "--base", "dev"]);
+    assert_eq!(shown["base_branch"], "dev");
+    assert_eq!(inputs(&env)[0].1, json!({"target_branch": "dev"}));
+}
+
+#[test]
 fn gitlab_list_mine_asks_for_created_by_me() {
     let env = gitlab();
     let mr = gl_mr(&json!({"merge_when_pipeline_succeeds": false}));
@@ -1343,6 +1374,24 @@ fn forgejo_update_marks_and_unmarks_a_draft_in_the_title() {
     let sent = inputs(&env);
     assert_eq!(sent[0].1, json!({"title": "WIP: Add a"}));
     assert_eq!(sent[1].1, json!({"title": "Add a"}));
+}
+
+#[test]
+fn forgejo_update_sets_the_base_and_fails_when_the_host_keeps_the_old_one() {
+    let env = forgejo();
+    let dev = json!({"base": {"ref": "dev", "repo": {"full_name": "o/r"}}});
+    fj_view(&env, 7, &dev);
+    fj_write(&env, "PATCH", &format!("{FJ_PULLS}/7"), &json!({}));
+    let shown = ok(&env, &["update", "7", "--base", "dev"]);
+    assert_eq!(shown["base_branch"], "dev");
+    assert_eq!(inputs(&env)[0].1, json!({"base": "dev"}));
+    // Forgejo answers success for a merged PR but leaves its base alone.
+    fj_view(&env, 7, &json!({"state": "closed", "merged": true}));
+    let message = err(&env, &["update", "7", "--base", "dev"]);
+    assert!(
+        message.contains("the base of #7 is still main after the change, not dev"),
+        "{message}"
+    );
 }
 
 #[test]

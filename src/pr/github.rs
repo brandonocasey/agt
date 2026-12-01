@@ -233,6 +233,15 @@ fn refused(error: TransportError) -> Error {
 }
 
 pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) -> Result<()> {
+    // The issue route below cannot change the base. The base goes first: it is the change GitHub
+    // most often refuses, and then nothing else lands.
+    if let Some(base) = &changes.base {
+        t.send(&Request::rest(
+            Method::Patch,
+            format!("repos/{repo}/pulls/{}", current.forge_number()),
+            Some(json!({ "base": base })),
+        ))?;
+    }
     let mut body = serde_json::Map::new();
     if let Some(title) = &changes.title {
         body.insert("title".into(), json!(title));

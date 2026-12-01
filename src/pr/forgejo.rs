@@ -135,6 +135,9 @@ pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) ->
     if let Some(text) = &changes.body {
         body.insert("body".into(), json!(text));
     }
+    if let Some(target) = &changes.base {
+        body.insert("base".into(), json!(target));
+    }
     if !body.is_empty() {
         t.send(&Request::rest(
             Method::Patch,

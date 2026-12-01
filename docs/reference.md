@@ -1463,7 +1463,7 @@ automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Outp
 agt pr [--remote R | --local] view [<n>|<url>] [--branch B]
 agt pr list [--mine] [--branch B] [--state open|merged|all]
 agt pr create --title T [--body B] [--base BRANCH] [--draft]
-agt pr update <n> [--title T] [--body B] [--add-label L] [--remove-label L] [--draft[=false]]
+agt pr update <n> [--title T] [--body B] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]]
 agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto]
 agt pr auto-merge off|on <n> [--sha HEAD]
 agt pr upload <file>...
@@ -1480,7 +1480,7 @@ open PR/MR. `merge` fails unless the PR/MR is open, not a draft and its head sta
 `sha`); `--auto` merges when checks pass (GitHub needs `--method` unless auto-merge was on, and merges a
 PR that can merge now at once, as gh does, unless its base branch requires a merge queue, where
 auto-merge queues it; `auto-merge on` does the same; plain `merge` without `--auto` on such a PR also adds it to the queue this way (so it needs `--method`); GitLab
-cannot rebase, and refuses `--method merge` on an MR with squash on, which GitLab would squash). `update --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found. `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
+cannot rebase, and refuses `--method merge` on an MR with squash on, which GitLab would squash). `update --draft` converts to a draft and `--draft=false` marks it ready for review. `update --base` retargets the PR/MR and fails when the forge still reports the old base afterwards (Forgejo keeps the base of a merged PR). Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found. `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
 
 `auto-merge off` records the method it disables in `$XDG_STATE_HOME/agents/pr/auto-merge.json`
 (keyed by host, repository and number) and reads the state back; `auto-merge on` re-enables it with
