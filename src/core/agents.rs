@@ -287,21 +287,59 @@ mod os {
                 0,
             )
         };
-        if ok != 0 || size < 4 {
+        if ok != 0 {
             return (Vec::new(), Vec::new());
         }
-        buffer.truncate(size);
-        let argc = usize::try_from(i32::from_ne_bytes([
-            buffer[0], buffer[1], buffer[2], buffer[3],
-        ]))
-        .unwrap_or(0);
-        let mut parts = buffer[4..]
+        split_procargs(&buffer[..size])
+    }
+
+    /// argv and environment from a `KERN_PROCARGS2` buffer. A process that rewrote its title
+    /// leaves empty argv strings, which MUST NOT pull environment entries into argv.
+    fn split_procargs(buffer: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let Some((count, rest)) = buffer.split_first_chunk::<4>() else {
+            return (Vec::new(), Vec::new());
+        };
+        let argc = usize::try_from(i32::from_ne_bytes(*count)).unwrap_or(0);
+        let exec_end = rest
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(rest.len());
+        let argv_start = rest[exec_end..]
+            .iter()
+            .position(|byte| *byte != 0)
+            .map_or(rest.len(), |padding| exec_end + padding);
+        let mut parts = rest[argv_start..]
             .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
             .map(<[u8]>::to_vec);
-        let _exec_path = parts.next();
-        let argv: Vec<Vec<u8>> = parts.by_ref().take(argc).collect();
-        (argv, parts.collect())
+        let argv = parts.by_ref().take(argc).collect();
+        (argv, parts.filter(|part| !part.is_empty()).collect())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_retitled_process_keeps_its_environment_out_of_argv() {
+            let procargs = |argc: i32, body: &[u8]| [&argc.to_ne_bytes()[..], body].concat();
+            let strings = |parts: Vec<Vec<u8>>| -> Vec<String> {
+                parts
+                    .into_iter()
+                    .map(|part| String::from_utf8(part).unwrap())
+                    .collect()
+            };
+            // `node -e x` after `process.title = 'prettierd'`: the title, then NULs where argv was.
+            let (argv, env) = split_procargs(&procargs(
+                3,
+                b"/usr/bin/node\0\0\0prettierd\0\0\0\0\0\0TOKEN=secret\0HOME=/h\0",
+            ));
+            assert_eq!(strings(argv), ["prettierd", "", ""]);
+            assert_eq!(strings(env), ["TOKEN=secret", "HOME=/h"]);
+            let (argv, env) = split_procargs(&procargs(2, b"/bin/sleep\0\0sleep\0600\0A=1\0"));
+            assert_eq!(strings(argv), ["sleep", "600"]);
+            assert_eq!(strings(env), ["A=1"]);
+            assert_eq!(split_procargs(b"\x01\0"), (Vec::new(), Vec::new()));
+        }
     }
 
     pub fn cwd(pid: i32) -> Option<std::path::PathBuf> {
