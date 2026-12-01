@@ -1996,7 +1996,7 @@ defaults `pull = "manual"` and `push = "off"`.
 | `auto` | Explicit commands, plus automatic stale reads (`pull`) and automatic sending after a change (`push`). |
 
 `pull` has no `off`: pulling is always allowed on an explicit command, and `pull = "off"` is a
-configuration error naming the key. The old `[sync] auto_pull = false` means `manual`.
+configuration error naming the key.
 
 `agt issue sync` and `agt review sync` always pull, then push the local changes of every tracker
 whose `push` is `manual` or `auto`, with the same sending code and safety rules as `issue push`
@@ -2032,18 +2032,14 @@ where both files set the same `push`, the higher of `off`, `manual`, `auto` wins
 `[[tracker]]` in the repository file whose host and repository match no remote of that
 repository is ignored, with a warning.
 
-The older keys still load and are rewritten, with one `agt: config: ... is deprecated; use ...`
-line on stderr per key and file:
+These old keys were removed. A file that still has one fails with an error that names the file,
+the key and its replacement:
 
-| Old | New |
-| --- | --- |
-| `[forge] post = false` | nothing; remove it, since `push` is off by default (an explicit `push = "off"` would also refuse `agt pr` writes) |
-| `post = true` | `[sync] push = "manual"`, or `"auto"` with `[sync] auto_push = true` |
-| `[sync] auto_pull = true` or `false` | `[sync] pull = "auto"` or `"manual"` |
-| `[[issues.tracker]]` | `[[tracker]]` for issues only; `scope` and `since_days` move into `issues = { ... }`. A remote it names stays a pull request tracker |
-| `push = false` on an issue tracker | `issues = { push = "off" }` |
-
-An old key and its new key in one file are an error that names both.
+- `[forge] post`: `[sync] push = "manual"` or `"auto"`.
+- `[sync] auto_push`: `[sync] push = "auto"`.
+- `[sync] auto_pull`: `[sync] pull = "auto"` or `"manual"`.
+- `[[issues.tracker]]`: `[[tracker]]`, with `scope` and `since_days` in `issues = { ... }` and
+  `push = false` as `issues = { push = "off" }`.
 
 `involved` includes issues you created, are assigned or (GitHub and Forgejo) are mentioned in.
 GitLab has no mentions filter. Credentials come from `gh`, `glab` and `tea`.

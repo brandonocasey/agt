@@ -8,7 +8,7 @@
 //! One `[[tracker]]` list serves issues and pull requests. `[sync]` sets the pull and push
 //! modes once, `[issues]` and `[pull_requests]` override them per kind, and a tracker overrides
 //! both. The older `[forge] post`, `[sync] auto_pull`, `[sync] auto_push` and
-//! `[[issues.tracker]]` keys still load: they are rewritten to the new keys and named on stderr.
+//! `[[issues.tracker]]` keys are refused with the key that replaces them.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -171,10 +171,6 @@ pub struct TrackerEntry {
     pub issues: KindSetting,
     #[serde(default)]
     pub pull_requests: KindSetting,
-    /// Set by the `[[issues.tracker]]` migration: the entry configures issues only, so it never
-    /// adds a tracker to the pull request list nor changes a remote's entry there.
-    #[serde(default)]
-    pub legacy_issues_only: bool,
 }
 
 fn enabled() -> bool {
@@ -304,13 +300,6 @@ pub fn repo_file(main: &Path) -> PathBuf {
     main.join(".config").join("agt.toml")
 }
 
-/// The old keys of one file that a newer key replaces.
-#[derive(Default)]
-struct Legacy {
-    post: Option<bool>,
-    auto_push: Option<bool>,
-}
-
 static WARNED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
 /// Prints `line` to stderr unless this process printed it already.
@@ -321,13 +310,6 @@ fn warn_once(line: String) {
     if fresh {
         eprintln!("{line}");
     }
-}
-
-fn deprecated(path: &Path, old: &str, new: &str) {
-    warn_once(format!(
-        "agt: config: {old} in {} is deprecated; use {new}",
-        path.display()
-    ));
 }
 
 impl Config {
@@ -343,18 +325,18 @@ impl Config {
     }
 
     fn load_paths(global: &Path, local: &Path) -> Result<Self> {
-        let (mut merged, global_legacy) = read_value(global)?;
-        let (overrides, local_legacy) = read_value(local)?;
+        let mut merged = read_value(global)?;
+        let overrides = read_value(local)?;
         let repo_trackers = overrides.get("tracker").is_some();
         let global_value = merged.clone();
-        let mut floor_value = global_value.clone();
-        apply_legacy_push(&mut floor_value, &global_legacy, &Legacy::default());
-        let floor: Self = floor_value.try_into().map_err(|error: toml::de::Error| {
-            Error(format!("parse {}: {}", global.display(), error.message()))
-        })?;
+        let floor: Self = global_value
+            .clone()
+            .try_into()
+            .map_err(|error: toml::de::Error| {
+                Error(format!("parse {}: {}", global.display(), error.message()))
+            })?;
         merge_values(&mut merged, overrides);
         raise_push(&mut merged, &global_value);
-        apply_legacy_push(&mut merged, &global_legacy, &local_legacy);
         let mut config: Self = merged.try_into().map_err(|error: toml::de::Error| {
             Error(format!("parse {}: {}", local.display(), error.message()))
         })?;
@@ -364,11 +346,11 @@ impl Config {
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
-        let (mut value, legacy) = read_value(path)?;
-        apply_legacy_push(&mut value, &legacy, &Legacy::default());
-        value.try_into().map_err(|error: toml::de::Error| {
-            Error(format!("parse {}: {}", path.display(), error.message()))
-        })
+        read_value(path)?
+            .try_into()
+            .map_err(|error: toml::de::Error| {
+                Error(format!("parse {}: {}", path.display(), error.message()))
+            })
     }
 
     fn validate(&self, path: &Path) -> Result<()> {
@@ -523,9 +505,6 @@ impl Config {
             });
         }
         for entry in &self.tracker {
-            if kind == Kind::PullRequests && entry.legacy_issues_only {
-                continue;
-            }
             let remote = remotes
                 .iter()
                 .find(|remote| same(&remote.host, &remote.repo, &entry.host, &entry.repo));
@@ -645,33 +624,22 @@ pub fn forge_of(host: &str) -> Option<Forge> {
     )
 }
 
-/// A file's value, rewritten to the current keys and checked on its own.
-fn read_value(path: &Path) -> Result<(toml::Value, Legacy)> {
+/// A file's value, checked on its own.
+fn read_value(path: &Path) -> Result<toml::Value> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return fail(format!("read {}: {error}", path.display())),
     };
-    let mut value: toml::Value = toml::from_str(&text)
+    let value: toml::Value = toml::from_str(&text)
         .map_err(|error| Error(format!("parse {}: {error}", path.display())))?;
-    // Only the `[[issues.tracker]]` migration sets this flag; it is not a key of the file.
-    if let Some(toml::Value::Array(entries)) = value.get("tracker")
-        && entries
-            .iter()
-            .any(|entry| entry.get("legacy_issues_only").is_some())
-    {
-        return fail(format!(
-            "{}: unknown field `legacy_issues_only` in [[tracker]]",
-            path.display()
-        ));
-    }
-    let legacy = migrate(&mut value, path)?;
+    check_removed_keys(&value, path)?;
     check_choices(&value, path)?;
     let config: Config = value.clone().try_into().map_err(|error: toml::de::Error| {
         Error(format!("parse {}: {}", path.display(), error.message()))
     })?;
     config.validate(path)?;
-    Ok((value, legacy))
+    Ok(value)
 }
 
 /// Names the key and the choices when a `pull`, `push` or `remotes` value is not one of them,
@@ -718,151 +686,39 @@ fn check_choices(value: &toml::Value, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Rewrites the old keys of one file to the new ones and warns. `[forge] post` and
-/// `[sync] auto_push` combine across files, so they are returned instead.
-fn migrate(value: &mut toml::Value, path: &Path) -> Result<Legacy> {
-    let mut legacy = Legacy::default();
-    let Some(root) = value.as_table_mut() else {
-        return Ok(legacy);
-    };
-    let both = |old: &str, new: &str| {
-        Error(format!(
-            "{}: {old} and {new} are both set; remove the deprecated {old}",
-            path.display()
-        ))
-    };
-    let flag = |table: &toml::Table, key: &str, at: &str| match table.get(key) {
-        None => Ok(None),
-        Some(toml::Value::Boolean(flag)) => Ok(Some(*flag)),
-        Some(_) => fail(format!("{}: {at} must be true or false", path.display())),
-    };
-    // The value `[forge] post` maps to; `auto_push` in the same file decides manual or auto.
-    let auto_push = root
-        .get("sync")
-        .and_then(|sync| sync.get("auto_push"))
-        .and_then(toml::Value::as_bool)
-        == Some(true);
-    if let Some(forge) = root.get_mut("forge").and_then(toml::Value::as_table_mut)
-        && forge.contains_key("post")
-    {
-        legacy.post = flag(forge, "post", "forge.post")?;
-        forge.remove("post");
-        match (legacy.post, auto_push) {
-            (Some(true), true) => deprecated(path, "`[forge] post`", "`[sync] push = \"auto\"`"),
-            (Some(true), false) => {
-                deprecated(path, "`[forge] post`", "`[sync] push = \"manual\"`");
-            }
-            _ => warn_once(format!(
-                "agt: config: `[forge] post` in {} is deprecated; remove it, pushing is off by default",
-                path.display()
-            )),
-        }
-        if forge.is_empty() {
-            root.remove("forge");
-        }
-    }
-    if let Some(sync) = root.get_mut("sync").and_then(toml::Value::as_table_mut) {
-        if let Some(auto_push) = flag(sync, "auto_push", "sync.auto_push")? {
-            legacy.auto_push = Some(auto_push);
-            sync.remove("auto_push");
-            deprecated(path, "`[sync] auto_push`", "`[sync] push = \"auto\"`");
-        }
-        if let Some(auto_pull) = flag(sync, "auto_pull", "sync.auto_pull")? {
-            if sync.contains_key("pull") {
-                return Err(both("`[sync] auto_pull`", "`[sync] pull`"));
-            }
-            sync.remove("auto_pull");
-            sync.insert(
-                "pull".into(),
-                toml::Value::String(if auto_pull { "auto" } else { "manual" }.into()),
-            );
-            deprecated(
-                path,
-                "`[sync] auto_pull`",
-                "`[sync] pull = \"auto\"` or `\"manual\"`",
-            );
-        }
-        let sync_pushes = sync.contains_key("push");
-        if sync_pushes && (legacy.post.is_some() || legacy.auto_push.is_some()) {
-            return Err(both(
-                "`[forge] post` or `[sync] auto_push`",
-                "`[sync] push`",
-            ));
-        }
-    }
-    if let Some(issues) = root.get_mut("issues").and_then(toml::Value::as_table_mut)
-        && let Some(old) = issues.remove("tracker")
-    {
-        deprecated(path, "`[[issues.tracker]]`", "`[[tracker]]`");
-        let toml::Value::Array(old) = old else {
-            return fail(format!("{}: issues.tracker must be a list", path.display()));
-        };
-        let mut moved = Vec::new();
-        for entry in old {
-            moved.push(upgrade_tracker(entry, path)?);
-        }
-        match root.get_mut("tracker") {
-            Some(toml::Value::Array(list)) => list.extend(moved),
-            _ => {
-                root.insert("tracker".into(), toml::Value::Array(moved));
-            }
-        }
-    }
-    Ok(legacy)
-}
+/// Old keys that are refused, with the key that replaces them: table, key, name, replacement.
+const REMOVED_KEYS: &[(&str, &str, &str, &str)] = &[
+    (
+        "forge",
+        "post",
+        "[forge] post",
+        "[sync] push = \"manual\" or \"auto\"",
+    ),
+    (
+        "sync",
+        "auto_push",
+        "[sync] auto_push",
+        "[sync] push = \"auto\"",
+    ),
+    (
+        "sync",
+        "auto_pull",
+        "[sync] auto_pull",
+        "[sync] pull = \"auto\" or \"manual\"",
+    ),
+    ("issues", "tracker", "[[issues.tracker]]", "[[tracker]]"),
+];
 
-/// An `[[issues.tracker]]` entry as a `[[tracker]]` for issues only.
-fn upgrade_tracker(entry: toml::Value, path: &Path) -> Result<toml::Value> {
-    let toml::Value::Table(mut old) = entry else {
-        return fail(format!(
-            "{}: issues.tracker entries must be tables",
-            path.display()
-        ));
-    };
-    let mut kind = toml::Table::new();
-    for key in ["scope", "since_days"] {
-        if let Some(value) = old.remove(key) {
-            kind.insert(key.into(), value);
-        }
-    }
-    match old.remove("push") {
-        None | Some(toml::Value::Boolean(true)) => {}
-        Some(toml::Value::Boolean(false)) => {
-            kind.insert("push".into(), toml::Value::String("off".into()));
-        }
-        Some(_) => {
+fn check_removed_keys(value: &toml::Value, path: &Path) -> Result<()> {
+    for (table, key, name, replacement) in REMOVED_KEYS {
+        if value.get(table).and_then(|table| table.get(key)).is_some() {
             return fail(format!(
-                "{}: issues.tracker push must be true or false",
+                "config: {name} in {} was removed; use {replacement}",
                 path.display()
             ));
         }
     }
-    if !kind.is_empty() {
-        old.insert("issues".into(), toml::Value::Table(kind));
-    }
-    old.insert("legacy_issues_only".into(), toml::Value::Boolean(true));
-    Ok(toml::Value::Table(old))
-}
-
-/// Sets `[sync] push` from the old keys when no file sets it. Posting was on when either file
-/// turned it on, and `auto_push` took the repository's value over the global one. Without
-/// posting nothing is set: `push` stays at its default, which never gated `agt pr`.
-fn apply_legacy_push(merged: &mut toml::Value, global: &Legacy, local: &Legacy) {
-    if global.post != Some(true) && local.post != Some(true) {
-        return;
-    }
-    let auto = local.auto_push.or(global.auto_push) == Some(true);
-    let mode = if auto { "auto" } else { "manual" };
-    let Some(root) = merged.as_table_mut() else {
-        return;
-    };
-    let sync = root
-        .entry("sync")
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    if let Some(sync) = sync.as_table_mut() {
-        sync.entry("push")
-            .or_insert_with(|| toml::Value::String(mode.into()));
-    }
+    Ok(())
 }
 
 fn rank(value: Option<&toml::Value>) -> Option<u8> {
@@ -1177,114 +1033,35 @@ mod tests {
     }
 
     #[test]
-    fn old_keys_map_to_the_new_ones() {
-        // Unset, not `off`: an explicit `off` would refuse `agt pr` writes, which `post` never did.
-        let config = parse("[forge]\npost = false\n");
-        assert_eq!(config.sync.push, None);
-        let config = parse("[forge]\npost = true\n");
-        assert_eq!(config.sync.push, Some(Mode::Manual));
-        let config = parse("[forge]\npost = true\n[sync]\nauto_push = false\n");
-        assert_eq!(config.sync.push, Some(Mode::Manual));
-        let config = parse("[forge]\npost = true\n[sync]\nauto_push = true\n");
-        assert_eq!(config.sync.push, Some(Mode::Auto));
-        let config = parse("[sync]\nauto_push = true\n");
-        assert_eq!(config.sync.push, None);
-        let config = parse("[sync]\nauto_pull = true\n");
-        assert_eq!(config.sync.pull, Some(Mode::Auto));
-        let config = parse("[sync]\nauto_pull = false\n");
-        assert_eq!(config.sync.pull, Some(Mode::Manual));
-        assert_eq!(parse("").sync.push, None);
-    }
-
-    #[test]
-    fn old_post_and_auto_push_combine_across_files() {
-        let config = load_both("[forge]\npost = true\n", "[sync]\nauto_push = true\n").unwrap();
-        assert_eq!(config.sync.push, Some(Mode::Auto));
-        let config = load_both("[forge]\npost = true\n", "[forge]\npost = false\n").unwrap();
-        assert_eq!(config.sync.push, Some(Mode::Manual));
-        let config = load_both("", "[forge]\npost = true\n").unwrap();
-        assert_eq!(config.sync.push, Some(Mode::Manual));
-    }
-
-    #[test]
-    fn an_old_issue_tracker_becomes_an_issues_only_tracker() {
-        let config = parse(
-            "[[issues.tracker]]\nforge = \"gitlab\"\nhost = \"gitlab.example.com\"\n\
-             repo = \"group/sub/project\"\nscope = \"assigned\"\nsince_days = 30\npush = false\n\
-             [[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\npush = true\n",
-        );
-        assert_eq!(config.tracker.len(), 2);
-        let issues = config.trackers(Kind::Issues, &[]);
-        assert_eq!(issues.len(), 2);
-        assert_eq!(issues[0].forge, Forge::Gitlab);
-        assert_eq!(issues[0].scope, Scope::Assigned);
-        assert_eq!(issues[0].since_days, 30);
-        assert_eq!(issues[0].push, Some(Mode::Off));
-        assert_eq!(issues[1].scope, Scope::Involved);
-        assert_eq!(issues[1].push, None);
-        assert!(config.trackers(Kind::PullRequests, &[]).is_empty());
-    }
-
-    #[test]
-    fn the_migration_flag_is_not_a_key_of_the_file() {
-        let (_dir, result) =
-            load("[[tracker]]\nhost = \"github.com\"\nrepo = \"o/r\"\nlegacy_issues_only = true\n");
-        let error = result.unwrap_err().0;
-        assert!(
-            error.contains("unknown field `legacy_issues_only`"),
-            "{error}"
-        );
-        // The old key still sets it.
-        let config = parse(
-            "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
-        );
-        assert!(config.tracker[0].legacy_issues_only);
-    }
-
-    #[test]
-    fn an_old_issue_tracker_keeps_the_remote_entry_for_pull_requests() {
-        let config = parse(
-            "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"me/agt\"\n\
-             [[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"stranger/else\"\n",
-        );
-        let remotes = fork();
-        assert_eq!(
-            names(&config.trackers(Kind::PullRequests, &remotes)),
-            ["github.com/me/agt", "github.com/org/agt"]
-        );
-        assert_eq!(
-            names(&config.trackers(Kind::Issues, &remotes)),
-            [
-                "github.com/me/agt",
-                "github.com/org/agt",
-                "github.com/stranger/else"
-            ]
-        );
-    }
-
-    #[test]
-    fn old_and_new_keys_for_one_field_in_one_file_are_an_error() {
+    fn a_removed_key_is_an_error_that_names_the_file_and_the_new_key() {
         for (text, old, new) in [
             (
-                "[sync]\nauto_pull = true\npull = \"auto\"\n",
-                "auto_pull",
-                "pull",
+                "[forge]\npost = true\n",
+                "[forge] post",
+                "[sync] push = \"manual\" or \"auto\"",
             ),
             (
-                "[forge]\npost = true\n[sync]\npush = \"manual\"\n",
-                "post",
-                "push",
+                "[sync]\nauto_push = true\n",
+                "[sync] auto_push",
+                "[sync] push = \"auto\"",
             ),
             (
-                "[sync]\nauto_push = true\npush = \"auto\"\n",
-                "auto_push",
-                "push",
+                "[sync]\nauto_pull = true\n",
+                "[sync] auto_pull",
+                "[sync] pull = \"auto\" or \"manual\"",
+            ),
+            (
+                "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
+                "[[issues.tracker]]",
+                "[[tracker]]",
             ),
         ] {
-            let (_dir, config) = load(text);
-            let error = config.unwrap_err().0;
-            assert!(error.contains(old) && error.contains(new), "{error}");
-            assert!(error.contains("config.toml"), "{error}");
+            let (dir, config) = load(text);
+            let file = dir.path().join("config.toml");
+            assert_eq!(
+                config.unwrap_err().0,
+                format!("config: {old} in {} was removed; use {new}", file.display())
+            );
         }
     }
 

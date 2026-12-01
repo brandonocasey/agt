@@ -271,13 +271,13 @@ fn pull_off_is_a_config_error_that_names_the_key() {
 }
 
 #[test]
-fn old_auto_pull_false_maps_to_manual_and_pulls_on_an_explicit_command() {
+fn pull_manual_pulls_on_an_explicit_command() {
     let env = two_remotes();
     // Only origin is asked, and it answers, so the explicit sync can succeed.
     let github: &dyn IssueFake = &GithubIssues;
     github.serve(&env, &[Spec::new(1, "One")]);
     env.write_config(
-        "[sync]\nauto_pull = false\nremotes = \"origin\"\n\
+        "[sync]\npull = \"manual\"\nremotes = \"origin\"\n\
          [[tracker]]\nhost = \"github.com\"\nrepo = \"o/r\"\nissues = { scope = \"all\" }\n",
     );
     let output = env.issue_exec(&["sync"], "", &[]);
@@ -336,40 +336,11 @@ fn a_repository_tracker_for_another_repository_is_ignored_with_a_warning() {
 }
 
 #[test]
-fn old_keys_still_load_map_and_warn_once_per_key() {
-    let fake: &dyn IssueFake = &GithubIssues;
+fn a_removed_key_is_an_error_naming_the_file_and_the_new_key() {
     let env = Env::new();
-    env.write_config(
-        "[forge]\npost = true\n[sync]\nauto_pull = false\n[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\nscope = \"all\"\npush = true\n",
-    );
-    fake.serve(&env, &[Spec::new(1, "One")]);
-    let output = env.issue_exec(&["sync"], "", &[]);
-    assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for old in [
-        "`[forge] post`",
-        "`[sync] auto_pull`",
-        "`[[issues.tracker]]`",
-    ] {
-        assert_eq!(stderr.matches(old).count(), 1, "{old}: {stderr}");
-    }
-    assert!(stderr.contains("is deprecated; use"), "{stderr}");
-    env.issue(&["comment", "1", "Thanks"]);
-    fake.accept_comment(&env, 1, 100);
-    let pushed = env.issue_exec(&["push"], "", &[]);
-    assert!(pushed.status.success());
-    let report: serde_json::Value = serde_json::from_slice(&pushed.stdout).unwrap();
-    assert_eq!(
-        report["trackers"][0]["sent"][0]["kind"], "comment",
-        "{report}"
-    );
-}
-
-#[test]
-fn an_old_key_and_its_new_key_in_one_file_are_an_error() {
-    let env = Env::new();
-    env.write_config("[forge]\npost = true\n[sync]\npush = \"manual\"\n");
+    env.write_config("[sync]\nauto_push = true\n");
     let error = env.issue_fail(&["sync"]);
-    assert!(error.contains("post") && error.contains("push"), "{error}");
+    assert!(error.contains("[sync] auto_push"), "{error}");
+    assert!(error.contains("[sync] push = \"auto\""), "{error}");
     assert!(error.contains("config.toml"), "{error}");
 }

@@ -432,17 +432,17 @@ fn involved_scope_lists_each_way_a_user_is_involved_and_dedupes() {
     for (fake, config, calls) in [
         (
             &Github as Fake,
-            "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
+            "[[tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
             vec!["&creator=me", "&assignee=me", "&mentioned=me"],
         ),
         (
             &Gitlab as Fake,
-            "[[issues.tracker]]\nforge = \"gitlab\"\nhost = \"gitlab.com\"\nrepo = \"g/p\"\n",
+            "[[tracker]]\nforge = \"gitlab\"\nhost = \"gitlab.com\"\nrepo = \"g/p\"\n",
             vec![],
         ),
         (
             &Forgejo as Fake,
-            "[[issues.tracker]]\nforge = \"forgejo\"\nhost = \"codeberg.org\"\nrepo = \"o/r\"\n",
+            "[[tracker]]\nforge = \"forgejo\"\nhost = \"codeberg.org\"\nrepo = \"o/r\"\n",
             vec!["&created_by=me", "&assigned_by=me", "&mentioned_by=me"],
         ),
     ] {
@@ -490,18 +490,14 @@ fn a_missing_config_or_unknown_tracker_is_an_error_naming_the_file() {
     let error = env.issue_fail(&["sync"]);
     assert!(error.contains("no tracker serves issues"), "{error}");
     assert!(error.contains("config.toml"), "{error}");
-    for text in [
+    env.write_config(
         "[[tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\nbogus = 1\n",
-        // The old key loads through the mapping, so its mistakes are named too.
-        "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\nbogus = 1\n",
-    ] {
-        env.write_config(text);
-        let error = env.issue_fail(&["sync"]);
-        assert!(
-            error.contains("config.toml") && error.contains("bogus"),
-            "{error}"
-        );
-    }
+    );
+    let error = env.issue_fail(&["sync"]);
+    assert!(
+        error.contains("config.toml") && error.contains("bogus"),
+        "{error}"
+    );
     assert_eq!(env.issue(&["list"])["count"], 0, "reading needs no config");
 }
 

@@ -313,7 +313,7 @@ fn a_bad_config_does_not_break_a_local_read() {
     for (text, key) in [
         ("[sync]\nbogus = 1\n", "bogus"),
         ("[sync]\nauto = true\n", "auto"),
-        ("[sync]\nauto_pull = \"yes\"\n", ""),
+        ("[sync]\npull = \"yes\"\n", ""),
         ("[sync]\nmax_age_secs = \"soon\"\n", ""),
     ] {
         env.write_config(text);
