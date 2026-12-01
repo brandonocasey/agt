@@ -15,7 +15,7 @@ const DOMAINS: [&str; 12] = [
     "review", "issue", "ci", "task", "sessions", "worktree", "secrets", "pr", "branch", "doctor",
     "check", "wait",
 ];
-/// Modules outside both rules: `cleanup` imports every domain's `prune`, `cli` and `main` wire the
+/// Modules outside both rules. `cleanup` imports every domain's `prune`. `cli` and `main` wire the
 /// commands together.
 const EXCEPTIONS: [&str; 3] = ["cleanup", "cli", "main"];
 
@@ -104,8 +104,8 @@ impl Scan<'_> {
         }
     }
 
-    /// Checks every `crate::`, `self::` and `super::` path, every `use` tree and every nested
-    /// group (blocks, calls and macro bodies) of `tokens`.
+    /// Checks each `crate::`, `self::` or `super::` path and `use` tree in `tokens`. It also checks
+    /// the nested groups: blocks, calls and macro bodies.
     fn tokens(&mut self, tokens: Vec<TokenTree>) {
         let mut at = 0;
         while at < tokens.len() {

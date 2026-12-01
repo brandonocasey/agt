@@ -79,7 +79,7 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: ./.github/actions/rust-cache
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      # This job only checks that the release builds; the release workflow keeps fat LTO.
+      # This job only checks that the release builds. The release workflow keeps fat link-time optimization (LTO).
       - run: cargo build --locked --release --target ${{ matrix.target }}
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"

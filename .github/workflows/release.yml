@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  # The tests do not run again: the tagged commit MUST have a successful ci.yml run on main.
+  # The tests do not run again. The tagged commit MUST have a successful ci.yml run on main.
   version:
     runs-on: ubuntu-latest
     permissions:
