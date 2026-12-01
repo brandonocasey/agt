@@ -1,4 +1,5 @@
 mod agt;
+mod argv;
 mod auto_sync;
 mod branch;
 mod check;

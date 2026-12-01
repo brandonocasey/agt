@@ -1,0 +1,103 @@
+//! One argument that holds several flags, as an unquoted `$VAR` passes it under zsh.
+
+use std::fs;
+use std::process::Output;
+
+use crate::support::Env;
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn a_joined_flag_is_split_and_the_command_runs() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("base");
+    let elsewhere = env.path("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let joined = format!("--directory {}", env.repo.display());
+
+    let expected = env
+        .bin(&env.repo)
+        .args(["worktree", "list"])
+        .output()
+        .unwrap();
+    let output = env
+        .bin(&elsewhere)
+        .args(["worktree", "list", &joined])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), stdout(&expected));
+    assert_eq!(
+        stderr(&output),
+        format!("agt: note: split {joined:?} into separate arguments (zsh does not split $VAR)\n")
+    );
+}
+
+#[test]
+fn a_joined_flag_that_still_fails_shows_the_hint() {
+    let env = Env::new();
+    let output = env
+        .bin(&env.repo)
+        .args(["worktree", "list", "--bogus value"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let text = stderr(&output);
+    assert!(text.contains("unexpected argument"), "{text}");
+    assert!(
+        text.contains("hint: \"--bogus value\" looks like several arguments passed as one"),
+        "{text}"
+    );
+    assert!(!text.contains("note:"), "{text}");
+}
+
+#[test]
+fn an_unknown_flag_without_whitespace_has_no_hint() {
+    let env = Env::new();
+    let output = env
+        .bin(&env.repo)
+        .args(["worktree", "list", "--bogus"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!stderr(&output).contains("hint:"), "{}", stderr(&output));
+}
+
+#[test]
+fn a_quoted_value_with_spaces_is_untouched() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("base");
+    let spaced = env.path("with space");
+    fs::create_dir_all(&spaced).unwrap();
+    env.git(&["init", "-q", spaced.to_str().unwrap()]);
+    let attached = format!("--directory={}", spaced.display());
+
+    let separate = env
+        .bin(&env.repo)
+        .args(["worktree", "list", "--directory"])
+        .arg(&env.repo)
+        .output()
+        .unwrap();
+    assert!(separate.status.success(), "{}", stderr(&separate));
+    assert_eq!(stderr(&separate), "");
+
+    // A value with spaces after `=` is one valid argument; it is never split.
+    let output = env
+        .bin(&env.repo)
+        .args(["worktree", "list", &attached])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+}
