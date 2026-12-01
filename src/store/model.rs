@@ -3,6 +3,37 @@ use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 2;
 
+/// The variant named `text`, matched exactly.
+pub fn parse_value<T: ValueEnum>(text: &str) -> Option<T> {
+    T::from_str(text, false).ok()
+}
+
+/// Asserts that every variant prints as its command-line name and parses back from it.
+#[cfg(test)]
+pub(crate) fn assert_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
+where
+    T: ValueEnum + Copy + PartialEq,
+{
+    assert_eq!(expected.len(), T::value_variants().len());
+    for (variant, name) in expected {
+        assert_eq!(as_str(*variant), *name);
+        assert!(parse_value::<T>(name) == Some(*variant));
+    }
+    assert!(parse_value::<T>("no-such-name").is_none());
+}
+
+/// Like [`assert_names`], and also checks that the stored form is the same name.
+#[cfg(test)]
+pub(crate) fn assert_stored_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
+where
+    T: ValueEnum + Serialize + Copy + PartialEq,
+{
+    assert_names(as_str, expected);
+    for (variant, name) in expected {
+        assert_eq!(serde_json::to_value(variant).unwrap(), *name);
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Target {
     pub version: u32,
@@ -806,10 +837,7 @@ impl ThreadType {
 
     /// The type named in a finding heading; anything unknown is a plain comment.
     pub fn parse(text: &str) -> Self {
-        [Self::Bug, Self::Question, Self::Requirement, Self::Nit]
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
-            .unwrap_or(Self::Comment)
+        parse_value(text).unwrap_or(Self::Comment)
     }
 
     /// Whether an open thread of this type stops an approval.
@@ -836,9 +864,7 @@ impl Severity {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        [Self::High, Self::Medium, Self::Low]
-            .into_iter()
-            .find(|severity| severity.as_str() == text)
+        parse_value(text)
     }
 }
 
@@ -1012,6 +1038,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn enum_names_round_trip_for_every_variant() {
+        assert_stored_names(
+            TaskType::as_str,
+            &[
+                (TaskType::Design, "design"),
+                (TaskType::Bug, "bug"),
+                (TaskType::Feature, "feature"),
+                (TaskType::Fix, "fix"),
+                (TaskType::Other, "other"),
+            ],
+        );
+        assert_stored_names(
+            Outcome::as_str,
+            &[
+                (Outcome::Pass, "pass"),
+                (Outcome::Fail, "fail"),
+                (Outcome::Blocked, "blocked"),
+                (Outcome::Skipped, "skipped"),
+            ],
+        );
+        assert_stored_names(
+            ThreadType::as_str,
+            &[
+                (ThreadType::Bug, "bug"),
+                (ThreadType::Question, "question"),
+                (ThreadType::Requirement, "requirement"),
+                (ThreadType::Nit, "nit"),
+                (ThreadType::Comment, "comment"),
+            ],
+        );
+        assert_stored_names(
+            Severity::as_str,
+            &[
+                (Severity::High, "high"),
+                (Severity::Medium, "medium"),
+                (Severity::Low, "low"),
+            ],
+        );
+    }
+
+    #[test]
     fn delivery_state_stays_flat_in_stored_records() {
         let record: RecordPost = serde_json::from_str(
             r#"{"post":"posting","attempt":"at-1","head":"abc","remote_id":null,"url":null}"#,
@@ -1039,21 +1106,7 @@ mod tests {
     }
 
     #[test]
-    fn type_and_severity_names_match_their_serialized_form() {
-        for kind in [
-            ThreadType::Bug,
-            ThreadType::Question,
-            ThreadType::Requirement,
-            ThreadType::Nit,
-            ThreadType::Comment,
-        ] {
-            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
-            assert!(ThreadType::parse(kind.as_str()) == kind);
-        }
-        for severity in [Severity::High, Severity::Medium, Severity::Low] {
-            assert_eq!(serde_json::to_value(severity).unwrap(), severity.as_str());
-            assert!(Severity::parse(severity.as_str()) == Some(severity));
-        }
+    fn an_unknown_thread_type_is_a_comment() {
         assert!(ThreadType::parse("other") == ThreadType::Comment);
     }
 

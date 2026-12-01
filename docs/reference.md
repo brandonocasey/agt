@@ -1047,11 +1047,8 @@ are ignored. A file with a newer `version` than the binary supports is refused w
 message to upgrade, and so is writing a file that holds fields the binary does not know.
 
 The current `version` is 2. It adds `edit_pending` and `delete_pending`, written only while set.
-Version 1 files load unchanged and are saved as version 2 after a one-time backup.
-An agt from before version 2 refuses the file.
-
-`agt cleanup --only backups` lists that backup once it is 90 days old.
-It never lists the newest backup.
+Version 1 files load unchanged and are saved as version 2. That upgrade changes no document
+content, so it takes no backup. An agt from before version 2 refuses the file.
 
 Target file:
 

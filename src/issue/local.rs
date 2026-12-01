@@ -15,7 +15,7 @@ use crate::core::random;
 use crate::core::text::{MAX_TEXT, argument_or_stdin, bounded, within};
 use crate::forge::{self, service};
 use crate::store::Store;
-use crate::store::issues::{Category, Fields, Issue, LinkSource, Links, Note, PrLink, VERSION};
+use crate::store::issues::{Category, Fields, Issue, LinkSource, Note, PrLink, VERSION};
 use crate::store::model::{Author, Comment, Delivery, PostState, last_number};
 use crate::store::prune::Removal;
 use serde_json::json;
@@ -364,9 +364,10 @@ pub fn create(
     } else {
         let configured = trackers::configured(destinations, filter)?;
         let [configured] = configured.as_slice() else {
-            return fail(
-                "several trackers are configured; pass --tracker to say where to create it",
-            );
+            return fail(format!(
+                "several trackers are configured ({}); pass --tracker to say where to create it",
+                trackers::key_list(configured.iter().copied())
+            ));
         };
         trackers::ensure(store, configured)?
     };
@@ -396,24 +397,12 @@ pub fn create(
         local_key: Some(key.clone()),
         task: tracker.doc.forge == Some(crate::store::model::Forge::Gitlab)
             && fields.parent.is_some(),
-        sub_issues: Vec::new(),
-        number: None,
-        remote: None,
         fields,
-        base: None,
         author: tracker.doc.login.clone(),
-        native_state: None,
-        milestone: None,
-        due_date: None,
         created_at: now.clone(),
         updated_at: now,
-        synced_at: None,
-        comments: Vec::new(),
-        links: Links::default(),
-        notes: Vec::new(),
-        conflicts: Vec::new(),
-        errors: Vec::new(),
         create: Some(Delivery::new(PostState::Pending)),
+        ..Default::default()
     };
     apply_lists(&tracker, &mut issue, &args.lists, &[], &[])?;
     issue.fields.normalize();

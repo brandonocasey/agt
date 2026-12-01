@@ -12,9 +12,10 @@ pub const VERSION: u32 = 1;
 /// The file that holds a tracker's own state next to its issues.
 pub const TRACKER_FILE: &str = "tracker";
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
+    #[default]
     Open,
     Closed,
 }
@@ -29,7 +30,7 @@ impl Category {
 }
 
 /// Every field of an issue that can be written back. `base` holds the last synced copy.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
 pub struct Fields {
     pub title: String,
     #[serde(default)]
@@ -144,7 +145,7 @@ impl Issue {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Issue {
     pub version: u32,
     /// `owner/repo#12`, or `local-<id>` before the host knows it.

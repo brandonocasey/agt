@@ -71,11 +71,27 @@ pub fn configured<'a>(
         .collect();
     if found.is_empty() {
         return match filter {
-            Some(filter) => fail(format!("no configured tracker matches {filter}")),
+            Some(filter) => fail(format!(
+                "no configured tracker matches {filter}; trackers in scope: {}; add a [[tracker]] with host and repo to {}",
+                key_list(trackers.iter()),
+                config::path()?.display()
+            )),
             None => no_tracker_serves(false),
         };
     }
     Ok(found)
+}
+
+/// The keys of `trackers`, comma separated, or `none`.
+pub fn key_list<'a>(trackers: impl Iterator<Item = &'a config::Tracker>) -> String {
+    let keys: Vec<String> = trackers
+        .map(|tracker| tracker_key(tracker.forge, &tracker.host, &tracker.repo))
+        .collect();
+    if keys.is_empty() {
+        "none".to_owned()
+    } else {
+        keys.join(", ")
+    }
 }
 
 /// The error for a repository no tracker serves issues for; `remotes_none` adds why remotes are

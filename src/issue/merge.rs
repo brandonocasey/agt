@@ -4,9 +4,7 @@
 use crate::forge::CommentData;
 use crate::forge::issue::{Changes, IssueData, IssueFetched};
 use crate::forge::markers::{is_landed_as, strip_agent};
-use crate::store::issues::{
-    Conflict, Fields, Issue, LinkSource, Links, PrLink, RemoteInfo, VERSION,
-};
+use crate::store::issues::{Conflict, Fields, Issue, LinkSource, PrLink, RemoteInfo, VERSION};
 use crate::store::model::{Comment, PostState};
 
 use super::trackers::key_takes_parent;
@@ -34,9 +32,7 @@ pub fn from_remote(tracker: &str, repo: &str, data: &IssueData, now: &str) -> Is
         version: VERSION,
         key: format!("{repo}#{}", data.number),
         tracker: tracker.to_owned(),
-        local_key: None,
         task: data.task,
-        sub_issues: Vec::new(),
         number: Some(data.number),
         remote: Some(RemoteInfo {
             id: data.id.clone(),
@@ -52,13 +48,7 @@ pub fn from_remote(tracker: &str, repo: &str, data: &IssueData, now: &str) -> Is
         due_date: data.due_date.clone(),
         created_at: data.created_at.clone(),
         updated_at: now.to_owned(),
-        synced_at: None,
-        comments: Vec::new(),
-        links: Links::default(),
-        notes: Vec::new(),
-        conflicts: Vec::new(),
-        errors: Vec::new(),
-        create: None,
+        ..Default::default()
     }
 }
 

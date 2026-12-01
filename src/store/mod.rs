@@ -441,7 +441,7 @@ fn create_dir(dir: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::schema::migrate_with;
+    use super::schema::{Migration, migrate_with};
     use super::*;
     use serde_json::{Value, json};
 
@@ -641,7 +641,16 @@ mod tests {
         fn twice(document: &mut Value) {
             document["twice"] = json!(true);
         }
-        let steps: &[fn(&mut Value)] = &[rename, twice];
+        let steps = &[
+            Migration {
+                rewrites: true,
+                apply: rename,
+            },
+            Migration {
+                rewrites: true,
+                apply: twice,
+            },
+        ];
         let mut document = json!({"version": 1});
         migrate_with(&mut document, 1, steps);
         assert_eq!(
@@ -757,16 +766,34 @@ mod tests {
         let dir = reviews.repo_dir("o/r").unwrap();
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("k.json"), stored(2).to_string()).unwrap();
-        reviews.schema.migrations = &[|_| {}];
+        reviews.schema.migrations = &[Migration::VERSION_ONLY];
         assert!(reviews.load(&dir, "k").unwrap().is_some());
     }
 
     fn noop(_: &mut Value) {}
 
-    /// A schema one version past the current one, as a later release would have.
+    const REWRITING: Migration = Migration {
+        rewrites: true,
+        apply: noop,
+    };
+
+    /// A schema one version past the current one, as a later release would have, whose steps
+    /// rewrite documents.
     const NEXT: Schema = Schema {
         version: VERSION + 1,
-        migrations: &[noop as fn(&mut Value); VERSION as usize],
+        migrations: &[REWRITING; VERSION as usize],
+    };
+
+    /// Like `NEXT`, but its steps only raise the version.
+    const NEXT_VERSION_ONLY: Schema = Schema {
+        version: VERSION + 1,
+        migrations: &[Migration::VERSION_ONLY; VERSION as usize],
+    };
+
+    /// Two versions past the current one, three steps in all; only the middle one rewrites.
+    const MIXED: Schema = Schema {
+        version: VERSION + 2,
+        migrations: &[Migration::VERSION_ONLY, REWRITING, Migration::VERSION_ONLY],
     };
 
     #[test]
@@ -797,6 +824,36 @@ mod tests {
         );
 
         write_target_named(&store, &dir);
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_version_only_migration_writes_without_a_backup() {
+        let base = tempfile::tempdir().unwrap();
+        let mut store = Store::at(base.path(), Namespace::Reviews);
+        let dir = store.repo_dir("o/r").unwrap();
+        write_target_named(&store, &dir);
+
+        store.schema = NEXT_VERSION_ONLY;
+        write_target_named(&store, &dir);
+        assert!(!base.path().join("agents").join("backups").exists());
+        let stored: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("k.json")).unwrap()).unwrap();
+        assert_eq!(stored["version"], VERSION + 1);
+    }
+
+    #[test]
+    fn one_rewriting_step_among_pending_ones_still_backs_up() {
+        let base = tempfile::tempdir().unwrap();
+        let mut store = Store::at(base.path(), Namespace::Reviews);
+        let dir = store.repo_dir("o/r").unwrap();
+        write_target_named(&store, &dir);
+
+        store.schema = MIXED;
+        assert!(store.schema.rewrites_from(VERSION));
+        assert!(!store.schema.rewrites_from(VERSION + 2));
+        write_target_named(&store, &dir);
+        let backups = base.path().join("agents").join("backups");
         assert_eq!(fs::read_dir(&backups).unwrap().count(), 1);
     }
 
