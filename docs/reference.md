@@ -1898,22 +1898,23 @@ the retention of the output logs. A hit whose log file no longer exists (for exa
 
 ## Wait
 
-`agt wait [--timeout S] [--interval S] CONDITION` polls `CONDITION` every `--interval` (5)
-seconds until it holds, for at most `--timeout` (270) seconds. Agents run it in the background so
-they wake within the prompt cache's five minutes to look at a long job. Give exactly one
+`agt wait [--timeout S] [--interval S] CONDITION` checks `CONDITION` every `--interval` (5)
+seconds. It stops when the condition holds or after `--timeout` (270) seconds. Agents run it in
+the background so they wake within the prompt cache's five minutes to look at a long job. Give exactly one
 condition; the file and process ones are checked in agt, without starting a shell:
 
 - `--exists PATH`: the path exists (`agt wait --exists out/done`).
 - `--nonempty PATH`: PATH is a regular file (symlinks followed) with at least one byte, not a
   directory (`agt wait --nonempty run.log`).
-- `--match REGEX --file PATH`: the regular expression matches somewhere in the whole text of the
-  file, which is read as one string. `^` and `$` match at each line start and end (`$` also before
-  `\r\n`), so a pattern can span lines and an empty file matches `^$`. A missing or unreadable
-  file, or a path that is not a regular file (a FIFO, device or directory), is not yet
+- `--match REGEX --file PATH`: the regex matches the file's whole text, read as one string. `^` and
+  `$` match at each line start and end, and `$` also before `\r\n`. A pattern can span lines, and
+  an empty file matches `^$`. A missing or unreadable file does not match. Neither does a path that
+  is not a regular file, such as a named pipe, device or directory
   (`agt wait --match '^exit ' --file run.log`). `--file` is accepted only with `--match`.
-- `--gone PID`: no process has that id (`kill` fails with ESRCH), or it has exited and only waits
-  to be reaped (a zombie); PID must be 1 or more. A process agt cannot signal or inspect, such as
-  one of another user, counts as running (`agt wait --gone 4242`).
+- `--gone PID`: no process has that id (`kill` fails with ESRCH, no such process). A zombie, which
+  has exited and waits to be reaped, also counts as gone. PID must be 1 or more. A process agt
+  cannot signal or inspect, such as one of another user, counts as running
+  (`agt wait --gone 4242`).
 - `--gone-matching REGEX`: no running process of this user has a command line matching the
   expression; processes of other users are not seen. agt, its parent processes and other
   `agt wait` processes never count (`agt wait --gone-matching 'cargo build'`). If agt cannot list

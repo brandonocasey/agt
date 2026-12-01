@@ -68,7 +68,7 @@ enum Command {
     Secrets(secrets::Cli),
     /// Check that this host and repository are set up for agt. Read-only; exit 0 ok, 1 a check failed, 2 warnings only.
     Doctor(doctor::Cli),
-    /// Wait until a path, file text, process or check meets one condition, or `--timeout` seconds pass (exit 3); with no condition, sleep `--timeout` seconds.
+    /// Wait for a path, file text, process or check, up to `--timeout` seconds (exit 3). With no condition, sleep `--timeout` seconds.
     Wait(wait::Cli),
 }
 

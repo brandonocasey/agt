@@ -1,7 +1,5 @@
-//! `agt wait`: rerun a check, or test a file or process in-process, until it holds, for at most
-//! `--timeout` seconds. Agents run it in the background so they wake within `--timeout` (default
-//! 270 s, under the 5-minute prompt cache) to check on a long job. With no condition it just
-//! sleeps `--timeout` seconds.
+//! Polls one condition (a check command, or a file or process tested in-process) until it holds
+//! or `--timeout` seconds pass. With no condition it sleeps `--timeout` seconds.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -31,7 +29,7 @@ pub struct Cli {
     /// Done once this file exists and is not empty.
     #[arg(long, value_name = "PATH", group = "condition")]
     nonempty: Option<PathBuf>,
-    /// Done once the text of `--file` matches this regular expression (a missing file is not yet).
+    /// Done once the text of `--file` matches this regular expression. A missing file does not match.
     #[arg(
         long = "match",
         value_name = "REGEX",
@@ -124,8 +122,8 @@ fn is_agt_wait(proc: &Proc, argv: &[String], agt_comm: &str) -> bool {
     false
 }
 
-/// Whether no process that `ignored` leaves in `pids` has a command line matching `pattern`.
-/// `ignored` gets each process and its argv elements.
+/// Whether no process in `pids`, other than those `ignored` skips, has a command line matching
+/// `pattern`.
 /// A process table that could not be read is an error, never an empty one.
 fn none_matching(
     pattern: &Regex,
