@@ -10,7 +10,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::fmt::{grouped, round, table, tok};
-use super::spend::session_cost;
+use super::prices::Prices;
+use super::spend::{SessionCost, session_cost};
 use crate::core::agents::{self, CodexProc};
 use crate::core::clock;
 use crate::core::error::{Result, ctx};
@@ -25,8 +26,8 @@ use crate::git::Repo;
 /// still runs) and per running `codex` process. Sorted busy first, then longest in status.
 /// Status is as Claude Code wrote it (`busy`, `idle`, `shell` or `waiting`). A Codex process
 /// gets a session only when a rollout in `~/.codex/sessions` names its directory and
-/// changed after it started; otherwise `note` says why not. Cost is USD so far, `null` when
-/// the price file lists no model of the session. A matched Codex session is `busy` while its
+/// changed after it started; otherwise `note` says why not. Cost is USD so far, or `null` when
+/// no model of the session is priced. A matched Codex session is `busy` while its
 /// rollout's last `task_started` has no later `task_complete` or `turn_aborted`, else `idle`.
 ///
 /// `--watch` polls forever and prints one JSON line per event: `blocked` (a Claude Code session
@@ -93,8 +94,8 @@ pub fn run(cli: Cli) -> Result<Output> {
     }
     let now = clock::now_secs()?;
     let home = local::home()?;
-    let mut warned = false;
-    let mut rows = claude_rows(now, Some(&home), &mut warned);
+    let mut costs = Costs::default();
+    let mut rows = claude_rows(now, Some((&home, &mut costs)));
     let codex = agents::codex_procs();
     let mut shared: HashMap<PathBuf, usize> = HashMap::new();
     for proc in &codex {
@@ -109,7 +110,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             now,
             &home,
         );
-        row.spend = Some(spend(row.session.as_deref(), &home, &mut warned));
+        row.spend = Some(costs.spend(row.session.as_deref(), &home));
         row.place = proc.cwd.as_deref().map(place);
         rows.push(row);
     }
@@ -126,7 +127,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 }
 
 /// One row per live Claude Code session; with the `home` directory, cost and place are added.
-fn claude_rows(now: i64, detail: Option<&Path>, warned: &mut bool) -> Vec<Row> {
+fn claude_rows(now: i64, mut detail: Option<(&Path, &mut Costs)>) -> Vec<Row> {
     let mut rows = Vec::new();
     for live in agents::live() {
         let record = &live.record;
@@ -142,8 +143,10 @@ fn claude_rows(now: i64, detail: Option<&Path>, warned: &mut bool) -> Vec<Row> {
             status_secs: since.map(|millis| (now - millis / 1000).max(0)),
             waiting_for: text("waitingFor"),
             cwd: Some(live.cwd.clone()),
-            spend: detail.map(|home| spend(session.as_deref(), home, warned)),
-            place: detail.map(|_| place(&live.cwd)),
+            spend: detail
+                .as_mut()
+                .map(|(home, costs)| costs.spend(session.as_deref(), home)),
+            place: detail.as_ref().map(|_| place(&live.cwd)),
             session,
             note: None,
         });
@@ -245,7 +248,7 @@ fn watch(cli: &Cli) -> Result<()> {
     let mut polls = 0;
     loop {
         let now = clock::now_secs()?;
-        let rows = claude_rows(now, None, &mut false);
+        let rows = claude_rows(now, None);
         for event in poll(&mut seen, rows, now, agents::exists) {
             if !emit(&event)? {
                 return Ok(());
@@ -340,27 +343,43 @@ fn emit(event: &Event) -> Result<bool> {
     write_stdout(line.as_bytes())
 }
 
-/// The model, context tokens and cost from the session's transcripts. When they or the price
-/// file cannot be read the cost stays `null` and the first such failure is warned about.
-fn spend(session: Option<&str>, home: &Path, warned: &mut bool) -> Spend {
-    try_spend(session, home).unwrap_or_else(|error| {
-        if !*warned {
-            eprintln!("warning: cost left unpriced: {error}");
-            *warned = true;
-        }
-        Spend::default()
-    })
+/// The price table, loaded when a session with transcripts first needs it. `warned` is set
+/// after the first failure to read the table or the transcripts is reported.
+#[derive(Default)]
+struct Costs {
+    prices: Option<std::result::Result<Prices, String>>,
+    warned: bool,
 }
 
-fn try_spend(session: Option<&str>, home: &Path) -> Result<Spend> {
-    let mut spend = Spend::default();
-    let Some(session) = session else {
-        return Ok(spend);
-    };
-    if session_files(home, session).is_empty() {
-        return Ok(spend);
+impl Costs {
+    /// The model, context tokens and cost from the session's transcripts. When they or the price
+    /// file cannot be read the cost stays `null` and the first such failure is warned about.
+    fn spend(&mut self, session: Option<&str>, home: &Path) -> Spend {
+        let Some(session) = session.filter(|session| !session_files(home, session).is_empty())
+        else {
+            return Spend::default();
+        };
+        let prices = self
+            .prices
+            .get_or_insert_with(|| Prices::load().map_err(|error| error.0));
+        let spend = match prices {
+            Ok(prices) => session_cost(session, prices)
+                .map(into_spend)
+                .map_err(|error| error.0),
+            Err(error) => Err(error.clone()),
+        };
+        spend.unwrap_or_else(|error| {
+            if !self.warned {
+                eprintln!("warning: cost left unpriced: {error}");
+                self.warned = true;
+            }
+            Spend::default()
+        })
     }
-    let cost = session_cost(session)?;
+}
+
+fn into_spend(cost: SessionCost) -> Spend {
+    let mut spend = Spend::default();
     if let Some((model, context)) = cost.last {
         spend.model = Some(model);
         spend.context_tokens = Some(context);
@@ -369,7 +388,7 @@ fn try_spend(session: Option<&str>, home: &Path) -> Result<Spend> {
     if cost.unpriced_calls < cost.calls {
         spend.usd = Some(round(cost.usd, 4));
     }
-    Ok(spend)
+    spend
 }
 
 /// The repository's main checkout, the branch, and the linked worktree when `cwd` is in one.
@@ -408,16 +427,6 @@ fn place(cwd: &Path) -> Place {
     place
 }
 
-/// `place` with a leading `home` directory written `~`. Only whole path components match, so
-/// `/home/alice/x` is not under `/home/al`.
-fn tilde(place: &str, home: &Path) -> String {
-    match Path::new(place).strip_prefix(home) {
-        Ok(rest) if home.components().count() > 1 && rest.as_os_str().is_empty() => "~".to_owned(),
-        Ok(rest) if home.components().count() > 1 => format!("~/{}", rest.display()),
-        _ => place.to_owned(),
-    }
-}
-
 fn render(rows: &[Row], home: &Path) -> String {
     if rows.is_empty() {
         return "No agents are running.\n".into();
@@ -447,7 +456,7 @@ fn render(rows: &[Row], home: &Path) -> String {
                 cell(row.status.as_deref()),
                 row.status_secs.map_or("-".into(), clock::age),
                 cell(row.place.as_ref().and_then(|place| place.branch.as_deref())),
-                tilde(place, home),
+                local::tilde(place, home),
                 cell(spend.model.as_deref()),
                 spend
                     .context_tokens
@@ -480,17 +489,6 @@ fn render(rows: &[Row], home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn home_is_abbreviated_by_whole_components_only() {
-        let home = Path::new("/home/al");
-        assert_eq!(tilde("/home/al/x/y", home), "~/x/y");
-        assert_eq!(tilde("/home/al", home), "~");
-        assert_eq!(tilde("/home/alice/x", home), "/home/alice/x");
-        assert_eq!(tilde("/srv/x", home), "/srv/x");
-        assert_eq!(tilde("-", home), "-");
-        assert_eq!(tilde("/x", Path::new("/")), "/x");
-    }
 
     fn row() -> Row {
         Row {

@@ -75,7 +75,7 @@ Configuration files live under `$XDG_CONFIG_HOME/agt/` (`~/.config/agt/` when
 | `$XDG_CONFIG_HOME/agt/config.toml` | `[sync]` `pull = "manual"`, `push = "off"`, `max_age_secs = 300`, `remotes = "all"`; `[issues]` and `[pull_requests]` `pull`, `push` (unset: `[sync]`); `[[tracker]]` `host`, `repo`, `forge`, `remote`, `pull`, `push`, `enabled = true`, `issues`, `pull_requests`; `[worktree]` `roots` (unset: `~/Projects/*/*` and `~/projects/*/*`); `[worktree.hooks]` `create = []`, `remove = []` | [Issues](#issues), [worktrees](#worktrees) |
 | `<main checkout>/.config/agt.toml` | The same keys, overriding the global file field by field (arrays replace); linked worktrees read the main checkout's file | [Issues](#issues) |
 | `$XDG_CONFIG_HOME/agt/hosts.json` | Host name to `{"service": "github" \| "gitlab" \| "forgejo" \| "gitea"}` (the last two are one forge) | [Sync](#sync), [PR](#pr), [CI](#ci), [Cleanup](#cleanup) |
-| `$XDG_CONFIG_HOME/agt/model-prices.json` | A `models` object of rates per model | [Sessions](#sessions) |
+| `$XDG_CONFIG_HOME/agt/model-prices.json` | Optional; a `models` object of rates that replace the built-in ones per model | [Sessions](#sessions) |
 
 Unknown keys and invalid values in the TOML files are errors that name the file and the key.
 
@@ -84,7 +84,7 @@ Environment variables agt reads, or sets for programs it runs:
 | Variable | Used by | Meaning | Kind |
 | --- | --- | --- | --- |
 | `AGT_OFFLINE` | every command | Anything but empty, `0` or `false` acts as the root `--offline` flag, which every command that reaches a remote honours (see [Offline](#offline)) | user |
-| `AGT_PRICES` | `sessions` | Price file to use instead of `model-prices.json` | user |
+| `AGT_PRICES` | `sessions` | Price file to use instead of `model-prices.json`; it must exist | user |
 | `AGT_LS_REMOTE_TIMEOUT` | `worktree`, `cleanup` | Seconds a remote check may take (default 10) | user |
 | `AGT_HOOK`, `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` | `worktree` hooks | Set by agt for each hook command | set by agt |
 | `AGT_NOW` | all | Unix seconds replacing the current time | test only |
@@ -1623,9 +1623,17 @@ file contents or hook output.
 (scratch and probe projects are skipped otherwise), `--root DIR` (repeatable), `--limit N` (25 rows per table) and
 `--harness all|claude|codex`.
 A transcript last changed before the start date is not read. A root named with `--root` can hold either harness; a file whose
-first line is a Codex `session_meta` is read as Codex. Prices come from
-`$XDG_CONFIG_HOME/agt/model-prices.json`, or
-the file `AGT_PRICES` names; models it does not list are reported as unpriced.
+first line is a Codex `session_meta` is read as Codex.
+
+Prices are built in (`src/sessions/model-prices.json`). An optional prices file replaces the rates of
+each model it lists. It is `$XDG_CONFIG_HOME/agt/model-prices.json`, or the file `AGT_PRICES` names.
+
+A model is looked up in the file first, so `claude-sonnet-4` there beats the built-in
+`claude-sonnet-4-6`. The built-in table is used only when the file has no match. Models in neither
+source are reported as unpriced.
+
+The file is read once per report. A missing default file is fine. A missing `AGT_PRICES` file is an
+error. So is an unreadable or invalid file.
 
 The prices file is a JSON object with a `models` object that maps a model name to its rates in
 USD per million tokens: `input`, `write_5m` and `write_1h` (cache writes with a 5-minute or
@@ -1680,8 +1688,9 @@ pid is not listed. A row has `pid`, `name`, `kind`, `status` as Claude Code wrot
 records with `waiting`, such as `dialog open`), `cwd`, `repository` (the main checkout), `branch`,
 `worktree` (the linked worktree holding `cwd`, else `null`), `session`, and from the session's
 transcripts `model` and `context_tokens` of the last call of the main agent and `usd` spent so far,
-subagents included. `usd` is `null` when the price file lists none of the session's models or cannot be read (one warning on stderr, the agents are still listed), and
-`unpriced_calls` counts calls it does not list. The table shows `unpriced` then, and `12.34+` for a
+subagents included. `usd` is `null` when neither price source lists any of the
+session's models. It is also `null` when the file cannot be read. One warning goes to stderr, and the
+agents are still listed. `unpriced_calls` counts calls to models neither source lists. The table shows `unpriced` then, and `12.34+` for a
 partial sum. `--json` prints `{"agents": [...]}`.
 
 Running `codex` processes are listed too, with `harness: "codex"` and no name or kind. Codex

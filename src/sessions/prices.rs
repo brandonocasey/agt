@@ -1,6 +1,8 @@
-//! Per-model USD rates from `<config>/agt/model-prices.json` (override: `AGT_PRICES`). The file is described in `docs/reference.md`.
+//! Per-model USD rates: a built-in table with `<config>/agt/model-prices.json` (override: `AGT_PRICES`)
+//! laid over it. The file is described in `docs/reference.md`.
 
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -27,7 +29,9 @@ pub fn context(usage: &Value) -> i64 {
 }
 
 pub struct Prices {
-    models: Map<String, Value>,
+    /// The user's file; searched first.
+    user: Map<String, Value>,
+    built_in: Map<String, Value>,
 }
 
 /// USD for one response, split by what was billed.
@@ -50,12 +54,32 @@ impl Parts {
     }
 }
 
-/// The file `AGT_PRICES` names; else the one in agt's config directory.
-fn path() -> Result<PathBuf> {
+/// The built-in table, from the file next to this one.
+const BUILT_IN: &str = include_str!("model-prices.json");
+
+/// The file `AGT_PRICES` names, else the optional one in agt's config directory.
+/// The flag is true for the named file, which has to exist.
+fn path() -> Result<(PathBuf, bool)> {
     if let Some(path) = std::env::var_os("AGT_PRICES").filter(|path| !path.is_empty()) {
-        return Ok(PathBuf::from(path));
+        return Ok((PathBuf::from(path), true));
     }
-    local::agt_config_file("model-prices.json")
+    Ok((local::agt_config_file("model-prices.json")?, false))
+}
+
+fn failed(path: &Path, reason: &str) -> Error {
+    Error(format!(
+        "cannot read prices from {}: {reason} (docs/reference.md describes the file)",
+        path.display()
+    ))
+}
+
+/// The `models` object of a prices file.
+fn models_of(raw: &str) -> std::result::Result<Map<String, Value>, String> {
+    let value: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    match value.get("models") {
+        Some(Value::Object(models)) => Ok(models.clone()),
+        _ => Err("no \"models\" object".into()),
+    }
 }
 
 fn rate(rates: &Value, key: &str) -> f64 {
@@ -63,29 +87,31 @@ fn rate(rates: &Value, key: &str) -> f64 {
 }
 
 impl Prices {
+    /// Loads the built-in table and the user's file (see [`path`]), which is searched first.
+    /// A missing default file leaves only the built-in table. An unreadable or invalid file,
+    /// or a missing `AGT_PRICES` one, is an error.
     pub fn load() -> Result<Self> {
-        let path = path()?;
-        let failed = |reason: String| {
-            Error(format!(
-                "cannot read prices from {}: {reason} (put them in $XDG_CONFIG_HOME/agt/model-prices.json \
-                 or name a file in AGT_PRICES; docs/reference.md describes it)",
-                path.display()
-            ))
+        let built_in =
+            models_of(BUILT_IN).map_err(|reason| Error(format!("built-in prices: {reason}")))?;
+        let (path, named) = path()?;
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound && !named => {
+                return Ok(Self {
+                    user: Map::new(),
+                    built_in,
+                });
+            }
+            Err(error) => return Err(failed(&path, &error.to_string())),
         };
-        let raw = std::fs::read_to_string(&path).map_err(|error| failed(error.to_string()))?;
-        let value: Value = serde_json::from_str(&raw).map_err(|error| failed(error.to_string()))?;
-        match value.get("models") {
-            Some(Value::Object(models)) => Ok(Self {
-                models: models.clone(),
-            }),
-            _ => Err(failed("no \"models\" object".into())),
-        }
+        let user = models_of(&raw).map_err(|reason| failed(&path, &reason))?;
+        Ok(Self { user, built_in })
     }
 
-    /// The rates of the longest model name that equals `model` or prefixes it before a `-`.
-    fn rates(&self, model: &str) -> Option<&Value> {
+    /// The rates of the longest name in `models` that equals `model` or prefixes it before a `-`.
+    fn longest<'a>(models: &'a Map<String, Value>, model: &str) -> Option<&'a Value> {
         let mut best: Option<(&String, &Value)> = None;
-        for (name, rates) in &self.models {
+        for (name, rates) in models {
             let fits = model == name
                 || model
                     .strip_prefix(name.as_str())
@@ -97,7 +123,13 @@ impl Prices {
         best.map(|(_, rates)| rates)
     }
 
-    /// USD parts for one response, or `None` for a model the file does not price.
+    /// Uses the user's rates for `model` when a key matches, else the built-in ones.
+    /// A user key for a model family beats a more specific built-in key.
+    fn rates(&self, model: &str) -> Option<&Value> {
+        Self::longest(&self.user, model).or_else(|| Self::longest(&self.built_in, model))
+    }
+
+    /// USD parts for one response, or `None` for a model neither table prices.
     pub fn usd(&self, model: &str, usage: &Value) -> Option<Parts> {
         let base = self.rates(model)?;
         let [input, written, read, output] = tokens(usage).map(|count| count as f64);
@@ -136,5 +168,24 @@ impl Prices {
             read: read * rate(rates, "read") * scale,
             output: output * rate(rates, "output") * scale,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_built_in_table_prices_a_known_model() {
+        let models = models_of(BUILT_IN).unwrap();
+        assert!(models.contains_key("claude-opus-4-8"));
+        let prices = Prices {
+            user: Map::new(),
+            built_in: models,
+        };
+        let usage = serde_json::json!({"input_tokens": 1_000_000});
+        let parts = prices.usd("claude-opus-4-8-20260101", &usage).unwrap();
+        assert!((parts.input - 5.0).abs() < 1e-9);
+        assert!(prices.usd("no-such-model", &usage).is_none());
     }
 }

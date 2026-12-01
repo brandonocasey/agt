@@ -342,7 +342,7 @@ fn a_codex_process_gets_its_session_only_when_the_rollout_is_unambiguous() {
 }
 
 #[test]
-fn a_missing_price_file_leaves_cost_null_with_one_warning() {
+fn an_invalid_price_file_leaves_cost_null_with_one_warning() {
     let env = Env::new();
     let first = Proc::sleep("sleep", &env.repo);
     let second = Proc::sleep("sleep", &env.repo);
@@ -360,7 +360,9 @@ fn a_missing_price_file_leaves_cost_null_with_one_warning() {
         );
     }
     let mut command = ps(&env, &["--json"]);
-    command.env("AGT_PRICES", env.path("no-such-prices.json"));
+    let broken = env.path("broken-prices.json");
+    fs::write(&broken, "not json").unwrap();
+    command.env("AGT_PRICES", &broken);
     let output = command.output().unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{error}");

@@ -644,7 +644,7 @@ impl Agents {
             .take(scope.limit)
             .map(|(path, (parent, agents, tokens, _))| {
                 vec![
-                    home_relative(path, &scope.home),
+                    local::tilde(path, &scope.home),
                     parent.to_string(),
                     agents.to_string(),
                     tok(*tokens),
@@ -661,13 +661,6 @@ impl Agents {
 
 fn call_of(block: &Value) -> String {
     key(get(block, "tool_use_id"))
-}
-
-fn home_relative(path: &str, home: &Path) -> String {
-    match Path::new(path).strip_prefix(home) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.to_owned(),
-    }
 }
 
 fn spawn_table(out: &mut String, side: &Side, scope: &Scope) {

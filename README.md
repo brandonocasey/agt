@@ -80,7 +80,7 @@ Removing landed worktrees requires selecting them explicitly.
 
 `agt ps` shows running Claude Code and Codex sessions, including status and working directory.
 `agt sessions` searches past prompts and reports token usage, tool errors, and permission denials.
-Cost reports use transcript usage and your configured model prices.
+Cost reports use transcript usage and built-in model prices. Your own prices file can override them.
 Models without prices are marked as unpriced.
 
 These reports help you find earlier decisions and understand where agent time and spending went.

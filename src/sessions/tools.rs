@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -134,9 +135,8 @@ pub(super) fn tool_key(name: &str, input: &Value, home: &Path) -> String {
     name.to_owned()
 }
 
-/// What a cache write, a cache read and an output token are taken to cost relative to an
-/// input token when estimating the share of cost that tool traffic carries; the price file's
-/// per-model rates are not used.
+/// Cost of a cache write, a cache read and an output token, relative to an input token.
+/// These estimate tool traffic's share of cost; per-model prices are not used.
 const WRITE_WEIGHT: f64 = 2.0;
 const READ_WEIGHT: f64 = 0.1;
 const OUTPUT_WEIGHT: f64 = 5.0;
@@ -291,7 +291,7 @@ pub(super) fn gap_tool(block: &Value) -> String {
 }
 
 pub struct CacheGaps {
-    prices: Prices,
+    prices: Rc<Prices>,
     gap: Option<f64>,
     gaps: i64,
     expired: i64,
@@ -303,9 +303,9 @@ pub struct CacheGaps {
 }
 
 impl CacheGaps {
-    pub fn new(gap: Option<f64>) -> Result<Self> {
+    pub fn new(gap: Option<f64>, prices: Rc<Prices>) -> Result<Self> {
         Ok(Self {
-            prices: Prices::load()?,
+            prices,
             gap,
             gaps: 0,
             expired: 0,

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
@@ -28,7 +29,8 @@ struct Group {
 }
 
 impl Group {
-    /// Counts `call` and prices it; `None` for a model the price file does not list.
+    /// Counts `call` and prices it. Returns `None` for a model that neither the built-in
+    /// prices nor the user's file lists.
     fn add(&mut self, call: &Call, prices: &Prices) -> Option<Parts> {
         self.calls += 1;
         self.tools += call.tools as i64;
@@ -57,7 +59,7 @@ struct Row {
 }
 
 pub struct Cost {
-    prices: Prices,
+    prices: Rc<Prices>,
     keys: Vec<String>,
     groups: IndexMap<Vec<String>, Group>,
     unpriced: IndexMap<String, i64>,
@@ -67,9 +69,9 @@ pub struct Cost {
 }
 
 impl Cost {
-    pub fn new(by: &str) -> Result<Self> {
+    pub fn new(by: &str, prices: Rc<Prices>) -> Result<Self> {
         Ok(Self {
-            prices: Prices::load()?,
+            prices,
             keys: by_keys(by)?,
             groups: IndexMap::new(),
             unpriced: IndexMap::new(),
@@ -216,15 +218,14 @@ pub struct SessionCost {
     /// Input, cache write, cache read and output tokens.
     pub tokens: [i64; 4],
     pub usd: f64,
-    /// Calls to a model the price file does not list.
+    /// Calls to a model neither the built-in prices nor the user's file list.
     pub unpriced_calls: i64,
     /// The model and context tokens (input, cache writes and reads) of the main agent's last call.
     pub last: Option<(String, i64)>,
 }
 
 /// The cost of the session with this full id, across its transcripts and its subagents'.
-pub fn session_cost(session: &str) -> Result<SessionCost> {
-    let prices = Prices::load()?;
+pub fn session_cost(session: &str, prices: &Prices) -> Result<SessionCost> {
     let mut seen = HashSet::new();
     let mut cost = SessionCost::default();
     let mut group = Group::default();
@@ -240,7 +241,7 @@ pub fn session_cost(session: &str) -> Result<SessionCost> {
             cost.last = Some((call.model.clone(), context(&call.usage)));
         }
         for call in calls {
-            match group.add(&call, &prices) {
+            match group.add(&call, prices) {
                 Some(parts) => cost.usd += parts.total(),
                 None => cost.unpriced_calls += 1,
             }

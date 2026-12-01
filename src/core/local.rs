@@ -203,6 +203,16 @@ pub fn expand_home(text: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// `place` with a leading `home` directory written `~`, the inverse of [`expand_home`]. Only
+/// whole path components match, so `/home/alice/x` is not under `/home/al`.
+pub fn tilde(place: &str, home: &Path) -> String {
+    match Path::new(place).strip_prefix(home) {
+        Ok(rest) if home.components().count() > 1 && rest.as_os_str().is_empty() => "~".to_owned(),
+        Ok(rest) if home.components().count() > 1 => format!("~/{}", rest.display()),
+        _ => place.to_owned(),
+    }
+}
+
 pub fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
@@ -363,6 +373,17 @@ mod tests {
     use std::collections::BTreeMap;
 
     type Map = BTreeMap<String, u16>;
+
+    #[test]
+    fn home_is_abbreviated_by_whole_components_only() {
+        let home = Path::new("/home/al");
+        assert_eq!(tilde("/home/al/x/y", home), "~/x/y");
+        assert_eq!(tilde("/home/al", home), "~");
+        assert_eq!(tilde("/home/alice/x", home), "/home/alice/x");
+        assert_eq!(tilde("/srv/x", home), "/srv/x");
+        assert_eq!(tilde("-", home), "-");
+        assert_eq!(tilde("/x", Path::new("/")), "/x");
+    }
 
     #[test]
     fn a_held_lock_is_polled_for_then_reported_busy_and_follows_its_holder() {
