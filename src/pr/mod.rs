@@ -120,13 +120,16 @@ enum Command {
         #[arg(long)]
         draft: bool,
     },
-    /// Change a PR/MR's title, body, labels or draft state; prints it afterwards.
+    /// Change a PR/MR's title, body, labels, draft state or base branch; prints it afterwards.
     Update {
         number: String,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
         body: Option<String>,
+        /// Target branch to merge into instead of the current one.
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        base: Option<String>,
         #[arg(long = "add-label", value_name = "LABEL")]
         add_label: Vec<String>,
         #[arg(long = "remove-label", value_name = "LABEL")]
@@ -189,6 +192,7 @@ enum Command {
     },
 }
 
+#[derive(Default, PartialEq)]
 pub struct Changes {
     pub title: Option<String>,
     pub body: Option<String>,
@@ -196,9 +200,14 @@ pub struct Changes {
     pub remove_labels: Vec<String>,
     /// `Some(true)` converts to a draft, `Some(false)` marks it ready.
     pub draft: Option<bool>,
+    pub base: Option<String>,
 }
 
 impl Changes {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
     /// The labels `current` has after the removals and then the additions, each once; `None`
     /// when there is nothing to add or remove.
     pub fn merged_labels<'a>(&'a self, current: &'a [String]) -> Option<Vec<&'a String>> {
@@ -463,33 +472,20 @@ fn execute(
             number: given,
             title,
             body,
+            base,
             add_label,
             remove_label,
             draft,
         } => {
-            provider.allow_write("agt pr update")?;
-            no_text(provider, "update")?;
             let changes = Changes {
                 title,
                 body,
                 add_labels: add_label,
                 remove_labels: remove_label,
                 draft,
+                base,
             };
-            if changes.title.is_none()
-                && changes.body.is_none()
-                && changes.add_labels.is_empty()
-                && changes.remove_labels.is_empty()
-                && changes.draft.is_none()
-            {
-                return fail(
-                    "nothing to update: pass --title, --body, --add-label, --remove-label or --draft",
-                );
-            }
-            let at = provider.at(&given)?;
-            let current = provider.view(&at)?;
-            provider.update(&current, &changes)?;
-            shown(provider.view(&at)?)
+            shown(update(provider, &given, changes)?)
         }
         Command::Merge {
             number: given,
@@ -552,6 +548,25 @@ fn execute(
             )
         }
     }
+}
+
+/// Applies `changes` to the PR/MR `given` names and returns it as it reads afterwards.
+fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> {
+    provider.allow_write("agt pr update")?;
+    no_text(provider, "update")?;
+    if changes.is_empty() {
+        return fail(
+            "nothing to update: pass --title, --body, --base, --add-label, --remove-label or --draft",
+        );
+    }
+    let at = provider.at(given)?;
+    let current = provider.view(&at)?;
+    // Forgejo reports success for a merged PR, saves the other fields, and keeps its base.
+    if changes.base.is_some() && current.state == ReviewState::Merged {
+        return fail(format!("{at} is merged; its base cannot change"));
+    }
+    provider.update(&current, &changes)?;
+    provider.view(&at)
 }
 
 /// Fails for a provider with nothing to store a title, body or label in.

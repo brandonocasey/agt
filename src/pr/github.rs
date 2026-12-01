@@ -233,6 +233,11 @@ fn refused(error: TransportError) -> Error {
 }
 
 pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) -> Result<()> {
+    // The issue route below cannot change the base. The base goes first, so a refused base
+    // leaves the other fields unchanged.
+    if let Some(base) = &changes.base {
+        remote::change_base(t, repo, current.forge_number(), base)?;
+    }
     let mut body = serde_json::Map::new();
     if let Some(title) = &changes.title {
         body.insert("title".into(), json!(title));

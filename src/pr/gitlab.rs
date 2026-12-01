@@ -204,6 +204,9 @@ pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) ->
     if let Some(text) = &changes.body {
         body.insert("description".into(), json!(text));
     }
+    if let Some(target) = &changes.base {
+        body.insert("target_branch".into(), json!(target));
+    }
     if !changes.add_labels.is_empty() {
         body.insert("add_labels".into(), json!(changes.add_labels.join(",")));
     }
