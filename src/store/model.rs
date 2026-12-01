@@ -8,6 +8,32 @@ pub fn parse_value<T: ValueEnum>(text: &str) -> Option<T> {
     T::from_str(text, false).ok()
 }
 
+/// Every variant must print as its command-line name and parse back from it.
+#[cfg(test)]
+pub(crate) fn assert_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
+where
+    T: ValueEnum + Copy + PartialEq,
+{
+    assert_eq!(expected.len(), T::value_variants().len());
+    for (variant, name) in expected {
+        assert_eq!(as_str(*variant), *name);
+        assert!(parse_value::<T>(name) == Some(*variant));
+    }
+    assert!(parse_value::<T>("no-such-name").is_none());
+}
+
+/// `assert_names`, and the stored form is the same name.
+#[cfg(test)]
+pub(crate) fn assert_stored_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
+where
+    T: ValueEnum + Serialize + Copy + PartialEq,
+{
+    assert_names(as_str, expected);
+    for (variant, name) in expected {
+        assert_eq!(serde_json::to_value(variant).unwrap(), *name);
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Target {
     pub version: u32,
@@ -170,7 +196,7 @@ pub enum Forge {
 }
 
 /// The state of a PR/MR on any forge.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewState {
     Open,
@@ -1011,23 +1037,9 @@ pub enum Author {
 mod tests {
     use super::*;
 
-    /// Every variant must print as its stored name and parse back from it.
-    fn assert_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
-    where
-        T: ValueEnum + Serialize + Copy + PartialEq,
-    {
-        assert_eq!(expected.len(), T::value_variants().len());
-        for (variant, name) in expected {
-            assert_eq!(as_str(*variant), *name);
-            assert_eq!(serde_json::to_value(variant).unwrap(), *name);
-            assert!(parse_value::<T>(name) == Some(*variant));
-        }
-        assert!(parse_value::<T>("no-such-name").is_none());
-    }
-
     #[test]
     fn enum_names_round_trip_for_every_variant() {
-        assert_names(
+        assert_stored_names(
             TaskType::as_str,
             &[
                 (TaskType::Design, "design"),
@@ -1037,7 +1049,7 @@ mod tests {
                 (TaskType::Other, "other"),
             ],
         );
-        assert_names(
+        assert_stored_names(
             Outcome::as_str,
             &[
                 (Outcome::Pass, "pass"),
@@ -1046,15 +1058,7 @@ mod tests {
                 (Outcome::Skipped, "skipped"),
             ],
         );
-        assert_names(
-            ReviewState::as_str,
-            &[
-                (ReviewState::Open, "open"),
-                (ReviewState::Closed, "closed"),
-                (ReviewState::Merged, "merged"),
-            ],
-        );
-        assert_names(
+        assert_stored_names(
             ThreadType::as_str,
             &[
                 (ThreadType::Bug, "bug"),
@@ -1064,7 +1068,7 @@ mod tests {
                 (ThreadType::Comment, "comment"),
             ],
         );
-        assert_names(
+        assert_stored_names(
             Severity::as_str,
             &[
                 (Severity::High, "high"),
@@ -1102,21 +1106,7 @@ mod tests {
     }
 
     #[test]
-    fn type_and_severity_names_match_their_serialized_form() {
-        for kind in [
-            ThreadType::Bug,
-            ThreadType::Question,
-            ThreadType::Requirement,
-            ThreadType::Nit,
-            ThreadType::Comment,
-        ] {
-            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
-            assert!(ThreadType::parse(kind.as_str()) == kind);
-        }
-        for severity in [Severity::High, Severity::Medium, Severity::Low] {
-            assert_eq!(serde_json::to_value(severity).unwrap(), severity.as_str());
-            assert!(Severity::parse(severity.as_str()) == Some(severity));
-        }
+    fn an_unknown_thread_type_is_a_comment() {
         assert!(ThreadType::parse("other") == ThreadType::Comment);
     }
 

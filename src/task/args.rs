@@ -117,20 +117,18 @@ pub struct Update {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::model::parse_value;
+    use crate::store::model::assert_names;
 
     #[test]
     fn status_names_round_trip_for_every_variant() {
-        let expected = [
-            (Status::Active, "active"),
-            (Status::Paused, "paused"),
-            (Status::Blocked, "blocked"),
-            (Status::Complete, "complete"),
-        ];
-        assert_eq!(expected.len(), Status::value_variants().len());
-        for (status, name) in expected {
-            assert_eq!(status.as_str(), name);
-            assert!(parse_value::<Status>(name) == Some(status));
-        }
+        assert_names(
+            Status::as_str,
+            &[
+                (Status::Active, "active"),
+                (Status::Paused, "paused"),
+                (Status::Blocked, "blocked"),
+                (Status::Complete, "complete"),
+            ],
+        );
     }
 }

@@ -72,7 +72,7 @@ pub fn configured<'a>(
     if found.is_empty() {
         return match filter {
             Some(filter) => fail(format!(
-                "no configured tracker matches {filter}; trackers in scope: {}; add a [[tracker]] with host and repo to {} or to .config/agt.toml in the repository",
+                "no configured tracker matches {filter}; trackers in scope: {}; add a [[tracker]] with host and repo to {}",
                 key_list(trackers.iter()),
                 config::path()?.display()
             )),

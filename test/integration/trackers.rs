@@ -389,7 +389,6 @@ fn an_unmatched_tracker_name_lists_the_trackers_in_scope_and_how_to_add_one() {
     );
     assert!(error.contains("[[tracker]]"), "{error}");
     assert!(error.contains("config.toml"), "{error}");
-    assert!(error.contains(".config/agt.toml"), "{error}");
 }
 
 #[test]

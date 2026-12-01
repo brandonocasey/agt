@@ -790,7 +790,7 @@ mod tests {
         migrations: &[Migration::VERSION_ONLY; VERSION as usize],
     };
 
-    /// Three steps past the current version, only the middle one rewriting.
+    /// Two versions past the current one, three steps in all; only the middle one rewrites.
     const MIXED: Schema = Schema {
         version: VERSION + 2,
         migrations: &[Migration::VERSION_ONLY, REWRITING, Migration::VERSION_ONLY],
