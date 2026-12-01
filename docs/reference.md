@@ -1563,7 +1563,7 @@ tables; `report --json` prints the cost section as indented JSON with `rows`, `u
 ```sh
 agt sessions report [--sections cost,time,tools,cache-gaps,errors,denials,friction,agents,hooks] [--by agent,model] [--gap MIN]
                     [--json] [--tsv [--width N]] [FILE...]
-agt sessions search [--query TEXT] [--session ID] [--limit N] [--file FILE] [--rebuild]
+agt sessions search [QUERY | --query TEXT] [--session ID] [--limit N] [--file FILE] [--rebuild]
 ```
 
 `report` prints the first seven sections by default (`agents` and `hooks` only when selected), or the selected sections in the given order. One
@@ -1657,13 +1657,16 @@ harness is read off each file's first line; `search` additionally reads the prom
 
 `search` finds sessions and what was typed in them, with a private index
 of the human turns in Codex and Claude transcripts, prompt history files and
-`--file` in `agents/tasks/session-index/index.json` (version 4). Every run first updates the
+`--file` in `agents/tasks/session-index/index.json` (version 5). Every run first updates the
 index incrementally; `--rebuild`, a rewritten file or another index version scans again. Without
-`--query` and `--session` it prints the coverage as JSON (`updated_at`, the counts of files,
-turns and unreadable sources). With `--session ID` and no `--query` it prints the session's
-sources and turn count and fails when the session is not found. With `--query` it prints up to
-`--limit` (1 to 100, 20) user turns that contain the text, case-insensitively, newest first, with
-the turns around each, and the coverage as one JSON line on stderr. `--session` limits the
+a query and `--session` it prints the coverage as JSON (`updated_at`, the counts of files,
+turns and unreadable sources). With `--session ID` and no query it prints the session's
+sources and turn count and fails when the session is not found. With a query, given as the argument or
+as `--query` (not both), it prints up to `--limit` (1 to 1000, 20) user turns that contain the
+text, case-insensitively, newest first, with the turns around each, and the coverage as one JSON
+line on stderr. Every `timestamp` is an RFC 3339 UTC string with milliseconds, whatever form the
+transcript wrote. A subagent's user turns (Claude Code `isSidechain` records, Codex `subagent`
+rollouts) are what its parent sent, so they are not indexed as human turns. `--session` limits the
 search to that session, whose transcripts are found wherever they are, and turns a fork replays
 from its parent (marked `inherited`) are left out of a search without it.
 There is no limit on files or bytes: a run reads every transcript, and the coverage has no

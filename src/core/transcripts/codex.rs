@@ -35,6 +35,8 @@ pub struct Ids<'a> {
     /// The parent thread of a spawned subagent.
     pub spawn_parent: Option<&'a str>,
     pub history_start: Option<i64>,
+    /// Started by another agent, whose messages are the only user messages it receives.
+    pub subagent: bool,
 }
 
 impl<'a> Ids<'a> {
@@ -50,6 +52,7 @@ impl<'a> Ids<'a> {
             history_start: payload
                 .get("subagent_history_start_ordinal")
                 .and_then(Value::as_i64),
+            subagent: !get(get(payload, "source"), "subagent").is_null(),
         }
     }
 
