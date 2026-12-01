@@ -192,6 +192,7 @@ enum Command {
     },
 }
 
+#[derive(Default, PartialEq)]
 pub struct Changes {
     pub title: Option<String>,
     pub body: Option<String>,
@@ -205,12 +206,7 @@ pub struct Changes {
 
 impl Changes {
     fn is_empty(&self) -> bool {
-        self.title.is_none()
-            && self.body.is_none()
-            && self.add_labels.is_empty()
-            && self.remove_labels.is_empty()
-            && self.draft.is_none()
-            && self.base.is_none()
+        *self == Self::default()
     }
 
     /// The labels `current` has after the removals and then the additions, each once; `None`

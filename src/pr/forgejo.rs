@@ -119,6 +119,11 @@ pub fn create(t: &dyn Transport, repo: &str, new: &NewPr) -> Result<u64> {
 }
 
 pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) -> Result<()> {
+    // Forgejo saves the title and body before it checks the base, so the base goes first in its
+    // own request: a refused base then leaves them unchanged.
+    if let Some(target) = &changes.base {
+        remote::change_base(t, repo, current.forge_number(), target)?;
+    }
     let mut body = serde_json::Map::new();
     let title = changes.title.as_deref().unwrap_or(&current.title);
     match changes.draft {
@@ -134,9 +139,6 @@ pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) ->
     };
     if let Some(text) = &changes.body {
         body.insert("body".into(), json!(text));
-    }
-    if let Some(target) = &changes.base {
-        body.insert("base".into(), json!(target));
     }
     if !body.is_empty() {
         t.send(&Request::rest(

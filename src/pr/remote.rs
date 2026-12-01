@@ -1,13 +1,15 @@
 //! The repository of the selected tracker, with the service that talks to its forge.
 //! The GitHub, GitLab and Forgejo providers share it.
 
+use serde_json::json;
+
 use super::provider::At;
 use crate::core::config::{Config, Kind};
 use crate::core::error::{Error, Result, fail};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::landed::Source;
 use crate::forge::select::{Selected, require_tracker};
-use crate::forge::service::{ReviewService, SERVICES, kind};
+use crate::forge::service::{Method, Request, ReviewService, SERVICES, kind};
 use crate::forge::transport::Transport;
 use crate::forge::{PrRef, parse_pr};
 use crate::git::Repo;
@@ -73,6 +75,16 @@ pub fn number(at: &At) -> Result<u64> {
             "{branch} is a branch; a forge addresses a PR/MR by number"
         )),
     }
+}
+
+/// Retargets PR `number` to `base` through the pulls route GitHub and Forgejo share.
+pub fn change_base(t: &dyn Transport, repo: &str, number: u64, base: &str) -> Result<()> {
+    t.send(&Request::rest(
+        Method::Patch,
+        format!("repos/{repo}/pulls/{number}"),
+        Some(json!({ "base": base })),
+    ))?;
+    Ok(())
 }
 
 /// Names a missing or unauthenticated gh/glab/tea instead of repeating the raw tool error.
