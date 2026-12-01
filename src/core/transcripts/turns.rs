@@ -162,7 +162,7 @@ fn read_entry(entry: &Value, line: &[u8], state: &mut ScanState, file: &str, off
         }
         state.forked_from = ids.forked_from.or(ids.parent).map(str::to_owned);
         state.history_start = ids.history_start;
-        state.subagent = ids.subagent;
+        state.subagent |= ids.subagent;
     }
     for key in ["sessionId", "session_id"] {
         if let Some(id) = entry.get(key).and_then(Value::as_str) {

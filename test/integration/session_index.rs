@@ -192,6 +192,64 @@ fn user_turns_of_subagents_are_not_human_turns() {
 }
 
 #[test]
+fn a_later_session_meta_does_not_make_a_subagent_rollout_human() {
+    let task = Task::sessions();
+    let rollout = task.file("resumed-subagent.jsonl");
+    let meta = |source: Value| json!({"type": "session_meta", "payload": {"id": "child", "source": source}});
+    let message = json!({"type": "response_item", "payload": {"type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": "needle prompt from the parent"}]}});
+    task.write(
+        &rollout,
+        &lines(&[
+            meta(json!({"subagent": {"thread_spawn": {"parent_thread_id": "parent"}}})),
+            meta(json!("exec")),
+            message,
+        ]),
+    );
+    let results = task.run(&["search", "needle", "--file", rollout.to_str().unwrap()]);
+    assert_eq!(texts(&results), Vec::<&str>::new());
+}
+
+#[test]
+fn a_subagent_prompt_on_a_final_line_without_a_newline_is_not_a_human_turn() {
+    let task = Task::sessions();
+    let rollout = task.file("unterminated-subagent.jsonl");
+    let spawned = json!({"type": "session_meta", "payload": {"id": "spawned", "source":
+        {"subagent": {"thread_spawn": {"parent_thread_id": "parent"}}}}});
+    let message = json!({"type": "response_item", "payload": {"type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": "needle prompt from the parent"}]}});
+    task.write(&rollout, &format!("{}{message}", lines(&[spawned])));
+    let results = task.run(&["search", "needle", "--file", rollout.to_str().unwrap()]);
+    assert_eq!(texts(&results), Vec::<&str>::new());
+}
+
+#[test]
+fn one_prompt_with_the_same_instant_written_three_ways_is_one_result() {
+    for other in [
+        json!(1_767_225_604_500_i64),
+        json!("2026-01-01T00:00:04.500Z"),
+    ] {
+        let task = Task::sessions();
+        let directory = task.home().join(".claude/projects/test");
+        let row = |stamp: Value| {
+            lines(&[
+                json!({"type": "user", "sessionId": "dedup", "timestamp": stamp,
+                "message": {"role": "user", "content": "needle once"}}),
+            ])
+        };
+        task.write(&directory.join("a.jsonl"), &row(json!("1767225604500")));
+        task.write(&directory.join("b.jsonl"), &row(other.clone()));
+        let results = task.run(&["search", "needle"]);
+        assert_eq!(texts(&results), ["needle once"], "{other}");
+        assert_eq!(
+            results[0]["sources"].as_array().unwrap().len(),
+            2,
+            "{other}"
+        );
+    }
+}
+
+#[test]
 fn a_subagent_keeps_the_human_turns_it_inherits_from_its_parent() {
     let task = Task::sessions();
     let rollout = task.file("forked-subagent.jsonl");

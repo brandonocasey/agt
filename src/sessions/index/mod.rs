@@ -151,21 +151,30 @@ fn resolve_path(path: &str) -> String {
 }
 
 fn timestamp_key(timestamp: &Value) -> String {
+    if let Some(value) = epoch_number(timestamp) {
+        let seconds = if value < EPOCH_MILLIS_FLOOR {
+            value
+        } else {
+            value / 1_000.0
+        };
+        return format!("{}", seconds.floor());
+    }
     match timestamp {
-        Value::Number(number) => {
-            let value = number.as_f64().unwrap_or_default();
-            let seconds = if value < EPOCH_MILLIS_FLOOR {
-                value
-            } else {
-                value / 1_000.0
-            };
-            format!("{}", seconds.floor())
-        }
         Value::String(text) => {
             clock::parse(text).map_or_else(|_| text.clone(), |seconds| seconds.to_string())
         }
         Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+/// A timestamp written as a number or as a string of digits and `.`: Unix seconds or, from
+/// 1e12 up, milliseconds.
+fn epoch_number(timestamp: &Value) -> Option<f64> {
+    match timestamp {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) if is_epoch_text(text) => text.parse().ok(),
+        _ => None,
     }
 }
 
@@ -191,12 +200,10 @@ fn is_epoch_text(text: &str) -> bool {
 /// digits, are Unix seconds or, from 1e12 up, milliseconds. A value that is no timestamp is
 /// returned as it is.
 fn display_timestamp(timestamp: &Value) -> Value {
-    let millis = match timestamp {
-        Value::Number(number) => number.as_f64().map(epoch_millis),
-        Value::String(text) if is_epoch_text(text) => text.parse().ok().map(epoch_millis),
-        Value::String(text) => clock::parse_micros(text).map(|micros| micros.div_euclid(1_000)),
-        _ => None,
-    };
+    let millis = epoch_number(timestamp).map(epoch_millis).or_else(|| {
+        let micros = clock::parse_micros(timestamp.as_str()?)?;
+        Some(micros.div_euclid(1_000))
+    });
     let Some(millis) = millis else {
         return timestamp.clone();
     };
