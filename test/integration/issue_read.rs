@@ -41,6 +41,7 @@ matrix!(
     show_has_the_documented_shape,
     status_counts_per_tracker,
     status_push_follows_the_current_mode,
+    status_with_a_refused_config_warns_with_the_cause_and_keeps_the_stored_flag,
     search_matches_title_body_comments_and_notes,
     find_by_pr_branch_and_title,
     link_and_note_stay_local,
@@ -294,6 +295,25 @@ fn status_push_follows_the_current_mode(fake: Fake) {
     assert_eq!(env.issue(&["status"])["trackers"][0]["push"], true);
     env.write_config(&fake.config(false));
     assert_eq!(env.issue(&["status"])["trackers"][0]["push"], false);
+}
+
+fn status_with_a_refused_config_warns_with_the_cause_and_keeps_the_stored_flag(fake: Fake) {
+    // Synced while push was on; the file then gains a removed key, so the mode cannot be read.
+    let env = Env::new();
+    env.write_config(&fake.config(true));
+    fake.serve(&env, &two_issues());
+    env.issue(&["sync"]);
+    env.write_config(&format!(
+        "{}\n[sync]\nauto_push = true\n",
+        fake.config(true)
+    ));
+    let output = env.issue_exec(&["status"], "", &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("[sync] auto_push"), "{stderr}");
+    assert!(stderr.contains("stored at the last sync"), "{stderr}");
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["trackers"][0]["push"], true, "{status}");
 }
 
 fn search_matches_title_body_comments_and_notes(fake: Fake) {

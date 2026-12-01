@@ -2033,13 +2033,19 @@ where both files set the same `push`, the higher of `off`, `manual`, `auto` wins
 repository is ignored, with a warning.
 
 These old keys were removed. A file that still has one fails with an error that names the file,
-the key and its replacement:
+the key and what replaces it for the value the file gives it. Commands that never load the
+configuration (`issue list`, a local `issue create`, `worktree list`) still run; `issue status`
+warns with the error and shows the push flag stored at the last sync.
 
-- `[forge] post`: `[sync] push = "manual"` or `"auto"`.
-- `[sync] auto_push`: `[sync] push = "auto"`.
-- `[sync] auto_pull`: `[sync] pull = "auto"` or `"manual"`.
-- `[[issues.tracker]]`: `[[tracker]]`, with `scope` and `since_days` in `issues = { ... }` and
-  `push = false` as `issues = { push = "off" }`.
+- `[forge] post = true`: `[sync] push = "manual"`, or `"auto"` if `[sync] auto_push = true` was
+  also set. `post = false`: remove it, since `push` is off by default.
+- `[sync] auto_push = true`: `[sync] push = "auto"` if `[forge] post = true` was set; without it
+  `auto_push` did nothing, so remove it. `auto_push = false`: remove it.
+- `[sync] auto_pull = true`: `[sync] pull = "auto"`. `auto_pull = false`: remove it, since `pull`
+  is `manual` by default.
+- `[[issues.tracker]]`: `[[tracker]]` with `pull_requests = false`, which keeps it issues only
+  (leave that out where the repository is a git remote whose pull requests you use), `scope` and
+  `since_days` in `issues = { ... }`, and `push = false` as `issues = { push = "off" }`.
 
 `involved` includes issues you created, are assigned or (GitHub and Forgejo) are mentioned in.
 GitLab has no mentions filter. Credentials come from `gh`, `glab` and `tea`.

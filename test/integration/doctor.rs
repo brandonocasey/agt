@@ -157,6 +157,44 @@ fn a_broken_repo_config_fails_and_names_the_file() {
 }
 
 #[test]
+fn a_removed_key_only_in_the_global_file_fails_only_the_global_row() {
+    let env = setup("0.0.1");
+    env.respond(&AUTH, "Logged in to github.com account octo (keyring)");
+    env.write_config("[sync]\nauto_pull = true\n");
+    env.write_repo_config("[sync]\nremotes = \"all\"\n");
+    let (code, report) = doctor(&env);
+    assert_eq!(code, Some(1), "{report}");
+    let global = row(&report, "global config");
+    assert_eq!(global["status"], "fail", "{report}");
+    assert!(
+        global["detail"]
+            .as_str()
+            .unwrap()
+            .contains("[sync] auto_pull")
+    );
+    let repo = row(&report, "repo config");
+    assert_eq!(repo["status"], "ok", "{report}");
+    assert!(repo["detail"].as_str().unwrap().contains("agt.toml parses"));
+}
+
+#[test]
+fn a_removed_key_in_the_repo_file_fails_the_repo_row_with_its_replacement() {
+    let env = setup("0.0.1");
+    env.respond(&AUTH, "Logged in to github.com account octo (keyring)");
+    env.write_repo_config("[forge]\npost = false\n");
+    let (_, report) = doctor(&env);
+    let repo = row(&report, "repo config");
+    assert_eq!(repo["status"], "fail", "{report}");
+    let detail = repo["detail"].as_str().unwrap();
+    assert!(detail.contains("agt.toml"), "{detail}");
+    assert!(
+        detail.contains("remove it; push is off by default"),
+        "{detail}"
+    );
+    assert_eq!(row(&report, "global config")["status"], "ok", "{report}");
+}
+
+#[test]
 fn the_table_lists_a_fix_under_each_failed_row() {
     let env = setup("0.0.1");
     let output = env

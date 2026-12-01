@@ -686,35 +686,59 @@ fn check_choices(value: &toml::Value, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Old keys that are refused, with the key that replaces them: table, key, name, replacement.
-const REMOVED_KEYS: &[(&str, &str, &str, &str)] = &[
-    (
-        "forge",
-        "post",
-        "[forge] post",
-        "[sync] push = \"manual\" or \"auto\"",
-    ),
-    (
-        "sync",
-        "auto_push",
-        "[sync] auto_push",
-        "[sync] push = \"auto\"",
-    ),
-    (
-        "sync",
-        "auto_pull",
-        "[sync] auto_pull",
-        "[sync] pull = \"auto\" or \"manual\"",
-    ),
-    ("issues", "tracker", "[[issues.tracker]]", "[[tracker]]"),
+/// The advice for the value a removed key was given.
+type Advice = fn(&toml::Value) -> &'static str;
+
+/// Old keys that are refused: table, key, name and advice.
+const REMOVED_KEYS: &[(&str, &str, &str, Advice)] = &[
+    ("forge", "post", "[forge] post", post_advice),
+    ("sync", "auto_push", "[sync] auto_push", auto_push_advice),
+    ("sync", "auto_pull", "[sync] auto_pull", auto_pull_advice),
+    ("issues", "tracker", "[[issues.tracker]]", |_| {
+        "use [[tracker]] with pull_requests = false, which keeps it issues only (leave that out \
+         where the repository is a git remote whose pull requests you use), scope and \
+         since_days in issues = { ... }, and push = false as issues = { push = \"off\" }"
+    }),
 ];
 
+// Each advice keeps what the old key did for its value: `post` and `auto_push` only ever turned
+// pushing on, and `auto_pull = false` was the `manual` default.
+fn post_advice(value: &toml::Value) -> &'static str {
+    match value.as_bool() {
+        Some(true) => {
+            "use [sync] push = \"manual\", or \"auto\" if [sync] auto_push = true was also set"
+        }
+        Some(false) => "remove it; push is off by default",
+        None => "remove it; [sync] push replaces it",
+    }
+}
+
+fn auto_push_advice(value: &toml::Value) -> &'static str {
+    match value.as_bool() {
+        Some(true) => {
+            "use [sync] push = \"auto\" if [forge] post = true was set; without it auto_push \
+             did nothing, so remove it"
+        }
+        Some(false) => "remove it; false changed nothing",
+        None => "remove it; [sync] push replaces it",
+    }
+}
+
+fn auto_pull_advice(value: &toml::Value) -> &'static str {
+    match value.as_bool() {
+        Some(true) => "use [sync] pull = \"auto\"",
+        Some(false) => "remove it; pull is \"manual\" by default",
+        None => "remove it; [sync] pull replaces it",
+    }
+}
+
 fn check_removed_keys(value: &toml::Value, path: &Path) -> Result<()> {
-    for (table, key, name, replacement) in REMOVED_KEYS {
-        if value.get(table).and_then(|table| table.get(key)).is_some() {
+    for (table, key, name, advice) in REMOVED_KEYS {
+        if let Some(old) = value.get(table).and_then(|table| table.get(key)) {
             return fail(format!(
-                "config: {name} in {} was removed; use {replacement}",
-                path.display()
+                "config: {name} in {} was removed; {}",
+                path.display(),
+                advice(old)
             ));
         }
     }
@@ -1033,34 +1057,58 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_key_is_an_error_that_names_the_file_and_the_new_key() {
-        for (text, old, new) in [
+    fn a_removed_key_is_an_error_that_names_the_file_and_what_keeps_its_meaning() {
+        let tracker =
+            "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n";
+        let moved = "use [[tracker]] with pull_requests = false, which keeps it issues only \
+                     (leave that out where the repository is a git remote whose pull requests \
+                     you use), scope and since_days in issues = { ... }, and push = false as \
+                     issues = { push = \"off\" }";
+        for (text, old, advice) in [
             (
                 "[forge]\npost = true\n",
                 "[forge] post",
-                "[sync] push = \"manual\" or \"auto\"",
+                "use [sync] push = \"manual\", or \"auto\" if [sync] auto_push = true was also set",
+            ),
+            (
+                "[forge]\npost = false\n",
+                "[forge] post",
+                "remove it; push is off by default",
             ),
             (
                 "[sync]\nauto_push = true\n",
                 "[sync] auto_push",
-                "[sync] push = \"auto\"",
+                "use [sync] push = \"auto\" if [forge] post = true was set; without it \
+                 auto_push did nothing, so remove it",
+            ),
+            (
+                "[sync]\nauto_push = false\n",
+                "[sync] auto_push",
+                "remove it; false changed nothing",
             ),
             (
                 "[sync]\nauto_pull = true\n",
                 "[sync] auto_pull",
-                "[sync] pull = \"auto\" or \"manual\"",
+                "use [sync] pull = \"auto\"",
             ),
             (
-                "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
+                "[sync]\nauto_pull = false\n",
+                "[sync] auto_pull",
+                "remove it; pull is \"manual\" by default",
+            ),
+            (tracker, "[[issues.tracker]]", moved),
+            (
+                &format!("{tracker}push = false\n"),
                 "[[issues.tracker]]",
-                "[[tracker]]",
+                moved,
             ),
         ] {
             let (dir, config) = load(text);
             let file = dir.path().join("config.toml");
             assert_eq!(
                 config.unwrap_err().0,
-                format!("config: {old} in {} was removed; use {new}", file.display())
+                format!("config: {old} in {} was removed; {advice}", file.display()),
+                "{text}"
             );
         }
     }
