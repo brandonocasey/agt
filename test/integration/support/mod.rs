@@ -29,6 +29,17 @@ const SCRUBBED_ENV: &[&str] = &[
     // that session's own, which `agt worktree` ignores.
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_PID",
+    // The agent identity `agt review` and `agt qa` fill from the environment.
+    "AGT_MODEL",
+    "AGT_EFFORT",
+    "AGT_HARNESS",
+    "AGT_HARNESS_VERSION",
+    "AGT_SESSION",
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_EFFORT",
     "PLAYWRIGHT_BROWSERS_PATH",
 ];
 

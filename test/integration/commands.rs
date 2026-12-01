@@ -231,9 +231,10 @@ fn pass_end_findings_record_verified_and_killed() {
             "--reviewer",
             "r1",
         ],
-        Some(r#"{"type":"nit","path":"a.txt","line":1,"body":"Rename it."}"#),
+        Some(r#"{"type":"nit","path":"a.txt","line":1,"text":"Rename it."}"#),
     );
-    assert!(aliased.contains("unknown field `body`"), "{aliased}");
+    assert!(aliased.contains("unknown field `text`"), "{aliased}");
+    assert!(aliased.contains("scenario (or body)"), "{aliased}");
 
     for (input, message) in [
         (r#"{"type":"bug","scenario":"x"}"#, "needs a severity"),

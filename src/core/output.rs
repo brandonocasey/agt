@@ -45,6 +45,45 @@ pub fn pretty(value: &Value) -> Result<String> {
     Ok(text)
 }
 
+/// The value `path` (dotted keys; a number indexes an array) names in `value`.
+fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(value, |value, key| match value {
+        Value::Object(map) => map.get(key),
+        Value::Array(items) => items.get(key.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+/// `output` reduced to the value at `path`, for `--pick`: a string prints raw, a number or a
+/// boolean as text and an object or array as compact JSON. Text that is not a JSON document is left as it is.
+pub fn pick(output: Output, path: &str) -> Result<Output> {
+    match output {
+        Output::Json(value) => {
+            let found = lookup(&value, path).ok_or_else(|| {
+                let keys = match &value {
+                    Value::Object(map) => {
+                        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+                        format!("top-level keys: {}", keys.join(", "))
+                    }
+                    _ => "the output is not an object".to_owned(),
+                };
+                Error(format!("--pick {path}: not found; {keys}"))
+            })?;
+            Ok(Output::Text(match found {
+                Value::String(text) => format!("{text}\n"),
+                other => format!("{other}\n"),
+            }))
+        }
+        // Some commands render their JSON document to text first.
+        Output::Text(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(value @ (Value::Object(_) | Value::Array(_))) => pick(Output::Json(value), path),
+            _ => Ok(Output::Text(text)),
+        },
+        Output::Report(inner, code) => Ok(Output::Report(Box::new(pick(*inner, path)?), code)),
+        other => Ok(other),
+    }
+}
+
 pub fn print(output: Output) -> Result<()> {
     let text = match output {
         // Pretty for a person at a terminal; compact for agents and scripts, which pay per byte.

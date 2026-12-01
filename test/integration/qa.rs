@@ -303,6 +303,126 @@ fn show_finds_qa_runs_and_checks_and_ended_runs_take_no_checks() {
     );
 }
 
+#[test]
+fn run_is_optional_when_the_target_has_one_open_run() {
+    let env = changed_branch();
+    let first = start(&env, &[]);
+    // The only open run takes the check and the end.
+    let checked = qa(&env, &["check", "--name", "one", "--outcome", "pass"]);
+    assert!(checked["id"].as_str().unwrap().starts_with(&first));
+    let second = start(&env, &[]);
+    for args in [
+        vec!["check", "--name", "two", "--outcome", "pass"],
+        vec!["run", "end"],
+    ] {
+        let error = qa_fail(&env, &args);
+        assert!(error.contains("--run is needed"), "{error}");
+        assert!(error.contains("2 open QA runs"), "{error}");
+        assert!(error.contains(&first) && error.contains(&second), "{error}");
+    }
+    qa(&env, &["run", "end", "--run", &first]);
+    // One run is open again.
+    let ended = qa(&env, &["run", "end"]);
+    assert_eq!(ended["id"], second.as_str());
+    let error = qa_fail(&env, &["run", "end"]);
+    assert!(error.contains("0 open QA runs: none"), "{error}");
+}
+
+#[test]
+fn a_long_run_id_is_cut_in_the_not_found_error() {
+    let env = changed_branch();
+    start(&env, &[]);
+    let long = format!("{{\"run\":\"{}\"}}", "x".repeat(300));
+    let error = qa_fail(&env, &["run", "end", "--run", &long]);
+    assert!(error.contains("not found"), "{error}");
+    assert!(error.len() < 250, "{} bytes: {error}", error.len());
+    assert!(!error.contains(&"x".repeat(100)), "{error}");
+}
+
+#[test]
+fn every_writing_command_prints_the_id_it_made_or_changed() {
+    let env = changed_branch();
+    let started = qa(&env, &["run", "start"]);
+    let run = started["id"].as_str().unwrap().to_owned();
+    assert_eq!(started["run"], run.as_str());
+    let checked = qa(&env, &["check", "--name", "a", "--outcome", "pass"]);
+    let k1 = checked["id"].as_str().unwrap().to_owned();
+    assert_eq!(checked["check"]["id"], k1.as_str());
+    let found = qa(
+        &env,
+        &[
+            "finding", "--check", &k1, "--type", "question", "--body", "why",
+        ],
+    );
+    let thread = found["id"].as_str().unwrap().to_owned();
+    assert_eq!(found["thread"]["id"], thread.as_str());
+    let reply = qa(&env, &["reply", &thread, "--body", "because"]);
+    assert_eq!(reply["id"], thread.as_str());
+    let resolved = env.run(&["resolve", &thread, "--rejected", "fine"]);
+    assert_eq!(resolved["id"], thread.as_str());
+    let other = qa(
+        &env,
+        &[
+            "finding", "--check", &k1, "--type", "question", "--body", "how",
+        ],
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let many = env.run(&["resolve", &thread, &other, "--rejected", "fine"]);
+    assert_eq!(many["ids"], serde_json::json!([thread, other]));
+    assert!(many["threads"].is_array());
+    assert_eq!(qa(&env, &["approve"])["id"], run.as_str());
+    let ended = qa(&env, &["run", "end"]);
+    assert_eq!(ended["id"], run.as_str());
+    assert_eq!(ended["run"]["id"], run.as_str(), "the run object stays");
+    let commented = env.run(&["comment", "--author", "al", "--body", "hi"]);
+    assert_eq!(commented["id"], commented["thread"]["id"]);
+    let edited = env.run(&[
+        "edit",
+        commented["thread"]["comments"][0]["id"].as_str().unwrap(),
+        "--body",
+        "hello",
+    ]);
+    assert_eq!(edited["id"], commented["thread"]["comments"][0]["id"]);
+}
+
+#[test]
+fn pick_prints_one_field_of_the_json_result() {
+    let env = changed_branch();
+    let output = exec(&env, &["run", "start", "--pick", "id"]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let run = text.trim_end().to_owned();
+    assert!(run.starts_with("qa-"), "{text}");
+    assert_eq!(text, format!("{run}\n"), "a string prints raw");
+    let picked = |args: &[&str]| {
+        let output = exec(&env, args);
+        assert!(output.status.success(), "{args:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    // The flag also works before the command, and for other documents.
+    let listed = picked(&["--pick", "runs.0.id", "list"]);
+    assert_eq!(listed.trim_end(), run);
+    assert_eq!(picked(&["list", "--pick", "checks"]), "[]\n");
+    let target = picked(&["list", "--pick", "runs.0"]);
+    assert!(
+        target.starts_with('{') && target.ends_with("}\n"),
+        "{target}"
+    );
+    assert_eq!(
+        target.matches('\n').count(),
+        1,
+        "compact JSON is one line: {target}"
+    );
+    let flag = picked(&["status", "--pick", "qa.approved"]);
+    assert_eq!(flag, "false\n");
+    let error = qa_fail(&env, &["list", "--pick", "runs.9.id"]);
+    assert!(error.contains("runs.9.id"), "{error}");
+    assert!(error.contains("top-level keys:"), "{error}");
+    assert!(error.contains("runs"), "{error}");
+}
+
 /// A review run with no findings, linked to PR 42, then an ended QA run with one failing check
 /// and, with `finding`, a bug it found. `before_end` runs just before the QA run ends.
 fn published_setup(svc: &Github, finding: bool, before_end: impl FnOnce(&Env)) -> (Setup, String) {

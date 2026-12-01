@@ -47,7 +47,7 @@ pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
     if scope.existing.is_none() {
         return fail(format!("comment {} not found", args.id));
     }
-    let body = read_body(&args.body)?;
+    let body = read_body(&args.body, "--body")?;
     let thread = ctx.update(&scope, |target, now| {
         let (at, index) = locate(target, &args.id)?;
         let thread = &mut target.threads[at];
@@ -61,7 +61,7 @@ pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
         thread.updated_at = now.to_owned();
         Ok(thread.clone())
     })?;
-    Ok(json!({ "target": scope.key, "thread": thread }))
+    Ok(json!({ "target": scope.key, "id": args.id, "thread": thread }))
 }
 
 pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
@@ -95,6 +95,7 @@ pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
     })?;
     Ok(json!({
         "target": scope.key,
+        "id": args.id,
         "deleted": args.id,
         "pending": posted,
         "thread_removed": thread_removed,

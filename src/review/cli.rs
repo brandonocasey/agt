@@ -164,8 +164,9 @@ pub struct SyncFirst {
 pub enum RunAction {
     /// End a run, record patch-ids for committed work and prune old targets.
     End {
+        /// The run to end [default: the target's only open run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         /// Reveal findings the blind reviewers agreed with, for the final record.
         #[arg(long, requires = "reveal_disagree")]
         reveal_agree: Option<u32>,
@@ -225,16 +226,18 @@ pub enum PassAction {
     /// Delete the open pass of a run, such as one started on the wrong range; it counts for
     /// nothing. A run left without passes is removed too.
     Abort {
+        /// The run [default: the target's only open run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         /// The open pass [default: the run's open pass].
         #[arg(long)]
         pass: Option<String>,
     },
     /// End a pass.
     End {
+        /// The run [default: the target's only open run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         #[arg(long)]
         pass: String,
         /// Freeze the pass's findings (blind review lock).
@@ -570,8 +573,9 @@ pub enum QaRunAction {
     },
     /// End a QA run.
     End {
+        /// The run to end [default: the target's only open QA run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         /// What the session spent, as a JSON array of `{"role", "tokens", "duration_ms",
         /// "tool_uses"}`, from a file or `-` for stdin.
         #[arg(long, value_name = "FILE")]
@@ -581,8 +585,9 @@ pub enum QaRunAction {
 
 #[derive(Args)]
 pub struct CheckArgs {
+    /// The QA run [default: the target's only open QA run].
     #[arg(long)]
-    pub run: String,
+    pub run: Option<String>,
     /// What was tested, such as `login with an expired password`. A later check of the same
     /// name replaces this one.
     #[arg(long)]

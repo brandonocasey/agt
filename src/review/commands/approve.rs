@@ -24,7 +24,7 @@ pub(super) fn approve(ctx: &Ctx, args: &ApprovalArgs) -> Result<Value> {
         ));
     }
     let body = match &args.body {
-        Some(body) => read_body(body)?,
+        Some(body) => read_body(body, "--body")?,
         None => format!("Approved at {}.", prefix(&head, 12)),
     };
     let default = ctx.default_author()?;
@@ -68,7 +68,7 @@ pub(super) fn approve(ctx: &Ctx, args: &ApprovalArgs) -> Result<Value> {
         target.threads.push(thread.clone());
         Ok(thread)
     })?;
-    Ok(json!({ "target": scope.key, "thread": thread }))
+    Ok(json!({ "target": scope.key, "id": thread.id, "thread": thread }))
 }
 
 /// The open threads that stop an approval of `target`.

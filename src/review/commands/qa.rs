@@ -12,7 +12,8 @@ use super::findings::{self, NewThread, Workflow, author, linked_issue, local_thr
 use super::input::{implementer_name, limited, read_body};
 use super::report::{self, Section};
 use super::{
-    Ctx, Selection, auto, fresh_id, open_ctx, publish, run_not_found, run_of_id, usage, view,
+    Ctx, Selection, auto, fresh_id, only_open_run, open_ctx, publish, run_not_found, run_of_id,
+    usage, view,
 };
 use crate::core::error::{Error, Result, fail};
 use crate::core::output::Output;
@@ -80,6 +81,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::Run {
             action: QaRunAction::End { run, usage },
         } => {
+            let run = only_open_run(&ctx, run, true)?;
             let usage = usage::read_role_usage_opt(usage.as_deref())?;
             let mut ended = run_end(&ctx, &run, usage)?;
             auto::publish_ended(&mut ctx, &run, Offline::current());
@@ -129,8 +131,8 @@ fn run_hint(command: &QaCommand) -> Option<String> {
     match command {
         QaCommand::Run {
             action: QaRunAction::End { run, .. },
-        } => Some(run.clone()),
-        QaCommand::Check(args) => Some(args.run.clone()),
+        } => run.clone(),
+        QaCommand::Check(args) => args.run.clone(),
         QaCommand::Finding(args) => from_id(&args.check),
         QaCommand::Comment(args) => args.check.as_deref().and_then(from_id),
         QaCommand::Reply(args) => from_id(&args.id),
@@ -328,7 +330,7 @@ fn add_qa_meta(view: &mut Value, run: &QaRun) {
 fn facts(env: Vec<String>) -> Result<Vec<String>> {
     env.into_iter()
         .map(|fact| match fact.split_once('=') {
-            Some((key, _)) if !key.trim().is_empty() => limited(fact, "env"),
+            Some((key, _)) if !key.trim().is_empty() => limited(fact, "--env"),
             _ => fail(format!("--env must be key=value: {fact}")),
         })
         .collect()
@@ -417,7 +419,8 @@ fn run_start(ctx: &Ctx, start: RunStart) -> Result<Value> {
         target.qa_runs.push(run.clone());
         Ok(run)
     })?;
-    let mut started = json!({ "target": scope.key, "run": run.id, "tester": run.tester });
+    let mut started =
+        json!({ "target": scope.key, "id": run.id, "run": run.id, "tester": run.tester });
     add_qa_meta(&mut started, &run);
     Ok(started)
 }
@@ -462,7 +465,7 @@ fn run_end(ctx: &Ctx, id: &str, usage: Vec<crate::store::model::RoleUsage>) -> R
         run.usage = usage;
         Ok(run.clone())
     })?;
-    Ok(json!({ "target": scope.key, "run": run }))
+    Ok(json!({ "target": scope.key, "id": run.id, "run": run }))
 }
 
 fn check(ctx: &Ctx, args: CheckArgs) -> Result<Value> {
@@ -470,31 +473,32 @@ fn check(ctx: &Ctx, args: CheckArgs) -> Result<Value> {
     if !scope.head_known {
         return fail("a check needs a head: check out the branch or pass --target");
     }
-    let name = limited(args.name.trim().to_owned(), "name")?;
+    let run = only_open_run(ctx, args.run.clone(), true)?;
+    let name = limited(args.name.trim().to_owned(), "--name")?;
     if name.is_empty() {
         return fail("--name must not be empty");
     }
     let steps = match &args.steps {
-        Some(steps) => Some(limited(argument_or_stdin(steps, "steps")?, "steps")?),
+        Some(steps) => Some(limited(argument_or_stdin(steps, "steps")?, "--steps")?),
         None => None,
     };
     let command = args
         .command
-        .map(|command| limited(command, "command"))
+        .map(|command| limited(command, "--command"))
         .transpose()?;
-    let note = args.note.map(|note| limited(note, "note")).transpose()?;
+    let note = args.note.map(|note| limited(note, "--note")).transpose()?;
     let evidence = args
         .evidence
         .into_iter()
-        .map(|item| limited(item, "evidence"))
+        .map(|item| limited(item, "--evidence"))
         .collect::<Result<Vec<_>>>()?;
     let env = facts(args.env)?;
-    ctx.check_first(&scope, |target| open_qa_run(target, &args.run).map(drop))?;
+    ctx.check_first(&scope, |target| open_qa_run(target, &run).map(drop))?;
     let (head, tree) = ctx.reviewed_state(&scope)?;
     let issue = linked_issue(ctx, args.issue.as_deref(), &scope.key)?;
     let check = ctx.update(&scope, |target, now| {
-        open_qa_run(target, &args.run)?;
-        let run = find_qa_run_mut(target, &args.run)?;
+        open_qa_run(target, &run)?;
+        let run = find_qa_run_mut(target, &run)?;
         let prefix = format!("{}.k", run.id);
         let number = last_number(run.checks.iter().map(|check| &check.id), &prefix) + 1;
         let check = Check {
@@ -515,7 +519,7 @@ fn check(ctx: &Ctx, args: CheckArgs) -> Result<Value> {
         run.checks.push(check.clone());
         Ok(check)
     })?;
-    Ok(json!({ "target": scope.key, "check": check }))
+    Ok(json!({ "target": scope.key, "id": check.id, "check": check }))
 }
 
 /// Who found a QA finding on `check`: the author flags, else the tester of the check's run.
@@ -538,7 +542,7 @@ fn finding(ctx: &Ctx, args: &QaFindingArgs) -> Result<Value> {
     if args.kind == ThreadType::Bug && args.severity.is_none() {
         return fail("a bug needs --severity");
     }
-    let body = read_body(&args.body)?;
+    let body = read_body(&args.body, "--body")?;
     let default = ctx.default_author()?;
     ctx.check_first(&scope, |target| {
         finding_author(&args.author, target, default.clone(), &args.check).map(drop)
@@ -564,7 +568,7 @@ fn finding(ctx: &Ctx, args: &QaFindingArgs) -> Result<Value> {
         target.threads.push(thread.clone());
         Ok(thread)
     })?;
-    Ok(json!({ "target": scope.key, "thread": thread }))
+    Ok(json!({ "target": scope.key, "id": thread.id, "thread": thread }))
 }
 
 /// The tree checks are judged against: `--head`'s, else the work tree of a checked-out branch.
@@ -646,5 +650,5 @@ fn approve(ctx: &Ctx) -> Result<Value> {
         run.approval = Some(approval.clone());
         Ok(json!({ "run": run.id, "approval": approval }))
     })?;
-    Ok(json!({ "target": scope.key, "approved": approval }))
+    Ok(json!({ "target": scope.key, "id": approval["run"], "approved": approval }))
 }

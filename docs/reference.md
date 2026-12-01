@@ -43,6 +43,8 @@ Usage errors exit with status 2. Some commands use additional exit statuses for
 results such as conflicts, timeouts, or warnings; see their sections below.
 Timestamps are RFC 3339 in UTC, such as `2026-10-16T12:00:00Z`.
 
+`--pick <path>` (see [Global flags](#global-flags)) reduces any JSON result to one field.
+
 A reader that closes stdout early, such as `head`, ends the command quietly.
 It prints no error.
 Its exit status is that of its result, or 0 when it had none.
@@ -56,6 +58,18 @@ It goes before or after the subcommand.
 A relative `DIR` is taken from the directory agt started in.
 A missing `DIR` is an error.
 Relative path arguments, such as the files of `agt secrets`, are taken from `DIR`.
+
+`--pick <path>` prints one field of a JSON result instead of the whole document, so no `jq` is needed.
+The path is dotted keys; a number picks an array item (`runs.0.id`). A string prints raw,
+a number or boolean as text, and an object or array as compact JSON. A path that is
+not in the result exits 1 and names the path and the top-level keys. It goes before or after the
+subcommand. Output that is not a JSON document, and commands that stream lines, print as they
+do without it.
+
+```sh
+R=$(agt qa run start --pick id)
+agt review pass start --kind full --pick pass.id
+```
 
 On an unknown argument, agt splits each long-flag argument that holds whitespace.
 zsh passes an unquoted `$VAR` as one argument, such as `"--directory /repo"`.
@@ -90,6 +104,7 @@ Environment variables agt reads, or sets for programs it runs:
 
 | Variable | Used by | Meaning | Kind |
 | --- | --- | --- | --- |
+| `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`, `AGT_HARNESS_VERSION`, `AGT_SESSION` | `review`, `qa` | The agent author's model, effort, harness, harness version and session when no flag or stored `--reviewer` gives them (see [Commands](#commands)); never an author on their own | user |
 | `AGT_OFFLINE` | every command | Anything but empty, `0` or `false` acts as the root `--offline` flag, which every command that reaches a remote honours (see [Offline](#offline)) | user |
 | `AGT_PRICES` | `sessions` | Price file to use instead of `model-prices.json`; it must exist | user |
 | `AGT_LS_REMOTE_TIMEOUT` | `worktree`, `cleanup` | Seconds a remote check may take (default 10) | user |
@@ -158,7 +173,8 @@ EOF
 agt review pass start --run rv-7k2m --kind fix-check --reviewers - < reviewers.json
 ```
 
-Reviewer ids are `r<n>`, assigned in order unless you pass `"id"`. Two ids are
+Reviewer ids are `r<n>`, assigned in order unless you pass `"id"`, which may be any
+lowercase letter followed by lowercase letters, digits and hyphens (`w1`, `fix-up`); a dot is refused. Two ids are
 reserved: `manual` for the main session's own pass and `fix` for the fixer,
 who signs fix replies and shows as the main session in the summary; give them
 model, effort, harness and version like any reviewer. `"session"` is the
@@ -194,6 +210,16 @@ checks the same). The issue's `links.reviews` gains the target, the issue is che
 anything is written, and `show <run>` and `status --full` print it. The posted summary names it in its
 footer as `Related: <owner/repo#n>`, once per distinct issue. A target written without it loads
 unchanged. Agt 0.37.0 and older refuse to write to a target that carries the field, as above.
+
+`--run` is optional on `run end`, `pass end`, `pass abort`, `qa run end` and `qa check`: left out, it is the
+target's only open run (QA run for `qa`). With none or several open, the command fails and lists the open run ids.
+A run id that is not found is cut to 40 characters in the error. `--head` on a branch target is accepted
+when it is the branch head; any other value is refused with the branch head named.
+
+Every command that writes also prints a top-level `id`, next to its existing keys: the run id for `run start`, `run end`,
+`qa run start`, `qa run end` and `qa approve`; the pass id for `pass start`, `pass end` and `pass abort`; the check id for
+`qa check`; the thread id for `comment`, `reply`, `approve`, `qa finding` and `resolve` of one thread (`ids`, the list, for
+several); the comment id for `edit` and `delete`; the finding id for `finding kill`.
 
 A first pass that fails to start leaves no run behind. A pass left open blocks `run end`
 and another `pass start --run` on that run; `pass abort --run <run> [--pass <id>]`
@@ -236,7 +262,8 @@ up to it are the run's `repair`), stores the reveal counts for the summary, and 
 old targets of this repository. Its output ends with `status`: the brief
 `status` of that head, so no separate call is needed. `run end --usage <file|->`
 stores what the main session spent, as an array of `{"role": "fix", "tokens",
-"duration_ms", "tool_uses"}` (roles such as `fix`, `manual`, `main`). Its output's
+"duration_ms", "tool_uses"}` (roles such as `fix`, `manual`, `main`); `reviewer` is the same field under
+its `pass end` name, and either name works in both places. Its output's
 `spent` gives the run's wall time, the time inside passes (`reviewing_secs`) and
 outside them (`fixing_secs`), and the reported reviewer and main-session
 tokens; the summary's steps show each run's time.
@@ -308,7 +335,15 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   `--effort`, `--harness`, `--harness-version`, `--reviewer`, `--session`.
   `--reviewer <run>.<pass>.<id>` (such as `rv-7k2m.c1p0.r1`) names a reviewer of a stored
   pass and fills the rest from it, and records that run, pass and reviewer on the author; `--session` is the harness's id for the agent,
-  such as the main session's. An agent author that lacks a required flag fails with an error that names `--reviewer`.
+  such as the main session's. An agent author that lacks a required flag fails with an error that names `--reviewer` and the `AGT_*` variable.
+  Order: a flag, then the stored reviewer `--reviewer` names, then `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`,
+  `AGT_HARNESS_VERSION` and `AGT_SESSION`, then what Claude Code gives: with `CLAUDECODE=1`, the harness `claude-code`,
+  the version (the last part of `CLAUDE_CODE_EXECPATH`, when it looks like one), `CLAUDE_CODE_SESSION_ID` and `CLAUDE_EFFORT`,
+  and the model of the last assistant record of the main session's transcript. Each source fills only what the
+  earlier ones leave. A flag is what makes the author an agent; the environment alone changes nothing, so `--author`
+  never conflicts with it. With no flag and no git `user.name`, an environment that names a model and a harness is the
+  author. A Claude Code sub-agent shares its parent's session id and agt cannot tell which transcript is its own, so a
+  sub-agent has no detected model: set `AGT_MODEL`. Codex is not detected.
   With an open pass, the error also lists its reviewers as `<run>.<pass>.<id>`. With no author flags the author is the forge login that
   `sync` last authenticated as for this repository, else git `user.name`,
   which the next `sync` (or `publish`) replaces with the forge login.
@@ -483,6 +518,11 @@ agt qa status                       # latest outcome per check, blockers, approv
 agt qa approve                      # refused while anything blocks
 agt qa publish --dry-run            # as agt review publish
 ```
+
+`qa check` and `qa run end` take `--run`, or use the target's only open QA run; with none or several
+open they fail and list the open run ids. `qa run start` and the other writing commands print `id`
+(see [Commands](#commands)); `qa run end` keeps its `run` object. The tester's model, effort, harness, harness
+version and session follow the agent identity order in [Commands](#commands), including `AGT_MODEL` and the other `AGT_*` variables.
 
 `qa run start --implementer <model>` names who implemented the work under test, and
 `--round <n>` says which QA this is: 1 is the first QA after the implementer handed back,
@@ -1190,13 +1230,13 @@ the forge has it; `remote` and the target's `review` and `records` are filled by
 ## Finding input
 
 `pass end --findings` reads one JSON object or an array of them (or the object form
-described above). Unknown fields are rejected.
+described above). Unknown fields are rejected, and a parse error lists the fields.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `type` | `bug`, `question`, `requirement`, `nit`, `comment` | yes | Finding class |
 | `severity` | `high`, `medium`, `low` | for `bug` | Bug severity |
-| `scenario` | string | yes | Failure scenario; becomes the first comment |
+| `scenario` | string | yes | Failure scenario; becomes the first comment; `body` is an alias |
 | `path` | string | with any line field | File, relative to the repository root |
 | `line` | integer | no | New-side line; omit with `path` for a file-level finding |
 | `start_line` | integer | no | First line of a new-side multi-line range ending at `line` |

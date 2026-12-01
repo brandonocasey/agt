@@ -17,8 +17,9 @@ pub(super) fn implementer_name(text: String) -> Result<String> {
     Ok(name.to_owned())
 }
 
-pub(super) fn read_body(body: &str) -> Result<String> {
-    limited(argument_or_stdin(body, "body")?, "body")
+/// The text of the flag `flag` (`--body`), read from stdin for `-`.
+pub(super) fn read_body(body: &str, flag: &str) -> Result<String> {
+    limited(argument_or_stdin(body, "body")?, flag)
 }
 
 pub(super) fn validate_path(path: &str) -> Result<()> {

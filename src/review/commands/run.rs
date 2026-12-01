@@ -17,7 +17,7 @@ use super::findings::{FindingInput, add_findings, issue_key, link_review, parse_
 use super::input::implementer_name;
 use super::prune::prune_dir;
 use super::status::{Requested, already_reviewed};
-use super::usage::{UsageInput, run_spend};
+use super::usage::{USAGE_FIELDS, UsageInput, run_spend};
 use super::{
     Ctx, Scope, find_pass_mut, find_run, find_run_mut, fresh_id, major_found, pass_missing,
     random_id,
@@ -55,7 +55,7 @@ pub(super) fn run_start(ctx: &Ctx) -> Result<Value> {
         });
         Ok(id)
     })?;
-    Ok(json!({ "target": scope.key, "run": run }))
+    Ok(json!({ "target": scope.key, "id": run, "run": run }))
 }
 
 pub(super) fn run_end(
@@ -111,6 +111,7 @@ pub(super) fn run_end(
     let pruned = prune_dir(&ctx.store, &ctx.dir, clock::now_secs()?)?;
     Ok(json!({
         "target": scope.key,
+        "id": run_id,
         "run": run_id,
         "ended_at": ended_at,
         "recorded": recorded,
@@ -140,8 +141,16 @@ pub(super) fn read_reviewers(source: Option<&Path>) -> Result<Vec<ReviewerInput>
         .map_err(ctx("parse reviewers (expected a JSON array)"))
 }
 
-/// `manual` is the main session's own pass and `fix` the fixer, which signs fix replies.
-pub(super) const SPECIAL_REVIEWERS: [&str; 2] = ["manual", "fix"];
+/// The reviewer id of the fixer, which signs fix replies. `manual` is the main session's own pass.
+pub(super) const FIX_REVIEWER: &str = "fix";
+
+/// Whether `id` is a reviewer id: a lowercase letter, then lowercase letters, digits and
+/// hyphens, so it never holds the `.` that separates a finding id's parts.
+fn is_reviewer_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars.next().is_some_and(|first| first.is_ascii_lowercase())
+        && chars.all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '-')
+}
 
 pub(super) fn reviewer_number(id: &str) -> Option<u32> {
     id.strip_prefix('r')?.parse().ok()
@@ -163,9 +172,9 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
     for input in inputs {
         let id = match input.id {
             Some(id) => {
-                if reviewer_number(&id).is_none() && !SPECIAL_REVIEWERS.contains(&id.as_str()) {
+                if !is_reviewer_id(&id) {
                     return fail(format!(
-                        "reviewer id must look like r<n>, or be manual or fix; a writing reviewer also takes r<n>: {id}"
+                        "reviewer id must be lowercase letters, digits and hyphens, starting with a letter, such as r1, w1, manual or fix: {id}"
                     ));
                 }
                 id
@@ -530,6 +539,7 @@ pub(super) fn pass_start(
     })?;
     Ok(json!({
         "target": scope.key,
+        "id": pass.id,
         "run": run_id,
         "pass": pass_view(&pass),
         "already_reviewed": already_reviewed,
@@ -594,6 +604,7 @@ pub(super) fn pass_abort(ctx: &Ctx, run_id: &str, pass_id: Option<&str>) -> Resu
     })?;
     Ok(json!({
         "target": scope.key,
+        "id": pass.id,
         "run": run_id,
         "aborted": pass.id,
         "run_removed": run_removed,
@@ -665,6 +676,7 @@ pub(super) fn pass_end(
     let (pass, added, killed) = ctx.update(&scope, |target, now| end.apply(target, groups, now))?;
     Ok(json!({
         "target": scope.key,
+        "id": pass.id,
         "run": run_id,
         "pass": pass_view(&pass),
         "added": added,
@@ -753,7 +765,7 @@ fn store_findings(
 /// Stores each reported usage on the reviewer it names in the pass.
 fn record_usage(pass: &mut Pass, usage: &[UsageInput], pass_id: &str) -> Result<()> {
     for spent in usage {
-        let id = spent.who("reviewer")?;
+        let id = spent.who.as_str();
         let reviewer = pass
             .reviewers
             .iter_mut()
@@ -792,7 +804,7 @@ pub(super) fn read_pass_input(source: &Path) -> Result<(Vec<FindingInput>, Vec<U
             }
             let findings = parse_findings(fields.remove("findings").unwrap_or(json!([])), true)?;
             let usage = serde_json::from_value(fields.remove("usage").unwrap_or(json!([])))
-                .map_err(ctx("parse usage"))?;
+                .map_err(ctx(format!("parse usage ({USAGE_FIELDS})")))?;
             Ok((findings, usage))
         }
         value => Ok((parse_findings(value, true)?, Vec::new())),

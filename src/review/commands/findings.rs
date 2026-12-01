@@ -1,14 +1,15 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::core::error::{Error, Result, ctx, fail};
+use crate::core::error::{Error, Result, fail};
+use crate::core::harness::{self, Identity};
 use crate::core::text::short;
 use crate::forge;
 use crate::review::cli::{AuthorArgs, CommentArgs, ReplyArgs, ResolveArgs};
 use crate::store::issues::{Issue, parse_ref};
 use crate::store::model::{
-    Anchor, Author, Comment, FindingInfo, KilledFinding, PostState, Resolution, Review, Severity,
-    Side, Target, Thread, ThreadType, Triage, last_number,
+    Anchor, Author, Comment, FindingInfo, KilledFinding, PostState, Resolution, Review, Reviewer,
+    Severity, Side, Target, Thread, ThreadType, Triage, last_number,
 };
 use crate::store::{Namespace, Store};
 
@@ -74,7 +75,8 @@ pub(super) enum Workflow {
 fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
     if workflow == Workflow::Qa {
         return Error(format!(
-            "an agent author needs {flag}; QA takes --model and --harness"
+            "an agent author needs {flag} (or AGT_{}); QA takes --model and --harness",
+            flag.trim_start_matches("--").to_uppercase()
         ));
     }
     let open_pass = target
@@ -87,7 +89,9 @@ fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
                 .find(|pass| pass.ended_at.is_none())
                 .map(|pass| (run, pass))
         });
-    let mut message = format!("an agent author needs {flag}, or a stored --reviewer");
+    let env = flag.trim_start_matches("--").to_uppercase();
+    let mut message =
+        format!("an agent author needs {flag} (or AGT_{env}), or a stored --reviewer");
     if let Some((run, pass)) = open_pass {
         let ids: Vec<String> = pass
             .reviewers
@@ -97,6 +101,59 @@ fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
         message.push_str(&format!("; the open pass has {}", ids.join(", ")));
     }
     Error(message)
+}
+
+/// The `<run>.<pass>.<reviewer>` parts of a `--reviewer` id.
+type ReviewerId<'a> = (&'a str, &'a str, &'a str);
+
+fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
+    let mut parts = id.splitn(3, '.');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(run), Some(pass), Some(reviewer)) if !reviewer.is_empty() => {
+            Ok((run, pass, reviewer))
+        }
+        _ => fail(format!(
+            "--reviewer must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1: {id}"
+        )),
+    }
+}
+
+/// The identity of the agent that no flag names, when the environment names one in full.
+fn detected_author() -> Result<Author> {
+    let found = harness::current(true);
+    match (found.model, found.harness) {
+        (Some(model), Some(harness)) => Ok(Author::Agent {
+            model,
+            effort: found.effort.unwrap_or_else(|| "default".to_owned()),
+            harness,
+            harness_version: found.harness_version,
+            run: None,
+            pass: None,
+            reviewer: None,
+            session: found.session,
+        }),
+        _ => fail("no author: pass --author or set git user.name"),
+    }
+}
+
+fn flag_identity(args: &AuthorArgs) -> Identity {
+    Identity {
+        model: args.model.clone(),
+        effort: args.effort.clone(),
+        harness: args.harness.clone(),
+        harness_version: args.harness_version.clone(),
+        session: args.session.clone(),
+    }
+}
+
+fn stored_identity(stored: Option<&Reviewer>) -> Identity {
+    stored.map_or_else(Identity::default, |reviewer| Identity {
+        model: Some(reviewer.model.clone()),
+        effort: Some(reviewer.effort.clone()),
+        harness: Some(reviewer.harness.clone()),
+        harness_version: reviewer.harness_version.clone(),
+        session: reviewer.session.clone(),
+    })
 }
 
 /// The author the flags name for a command of `workflow`.
@@ -117,30 +174,22 @@ pub(super) fn author(
             return fail("--author names a human; drop the agent flags");
         }
         return Ok(Author::Human {
-            login: limited(login.clone(), "author")?,
+            login: limited(login.clone(), "--author")?,
             git_name: false,
         });
     }
     if !agent {
-        return default
-            .ok_or_else(|| Error("no author: pass --author or set git user.name".into()));
+        return match default {
+            Some(default) => Ok(default),
+            // No flag and no git user.name: an agent whose environment names it signs as itself.
+            None => detected_author(),
+        };
     }
-    let named = match &args.reviewer {
-        Some(id) => {
-            let mut parts = id.splitn(3, '.');
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some(run), Some(pass), Some(reviewer)) if !reviewer.is_empty() => {
-                    Some((run, pass, reviewer))
-                }
-                _ => {
-                    return fail(format!(
-                        "--reviewer must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1: {id}"
-                    ));
-                }
-            }
-        }
-        None => None,
-    };
+    let named = args
+        .reviewer
+        .as_deref()
+        .map(parse_reviewer_id)
+        .transpose()?;
     let stored = match named {
         Some((run, pass, id)) => find_pass(target, run, pass)?
             .reviewers
@@ -148,35 +197,24 @@ pub(super) fn author(
             .find(|reviewer| reviewer.id == id),
         None => None,
     };
-    let model = args
-        .model
+    // Flags, then the stored reviewer, then the environment and Claude Code; each fills only a gap.
+    let flagged = flag_identity(args).or(stored_identity(stored));
+    let identity = flagged
         .clone()
-        .or_else(|| stored.map(|reviewer| reviewer.model.clone()))
-        .ok_or_else(|| needs_agent_flag(target, "--model", workflow))?;
-    let harness = args
-        .harness
-        .clone()
-        .or_else(|| stored.map(|reviewer| reviewer.harness.clone()))
-        .ok_or_else(|| needs_agent_flag(target, "--harness", workflow))?;
+        .or(harness::current(flagged.model.is_none()));
     Ok(Author::Agent {
-        model,
-        effort: args
-            .effort
-            .clone()
-            .or_else(|| stored.map(|reviewer| reviewer.effort.clone()))
-            .unwrap_or_else(|| "default".to_owned()),
-        harness,
-        harness_version: args
-            .harness_version
-            .clone()
-            .or_else(|| stored.and_then(|reviewer| reviewer.harness_version.clone())),
+        model: identity
+            .model
+            .ok_or_else(|| needs_agent_flag(target, "--model", workflow))?,
+        effort: identity.effort.unwrap_or_else(|| "default".to_owned()),
+        harness: identity
+            .harness
+            .ok_or_else(|| needs_agent_flag(target, "--harness", workflow))?,
+        harness_version: identity.harness_version,
         run: named.map(|(run, _, _)| run.to_owned()),
         pass: named.map(|(_, pass, _)| pass.to_owned()),
         reviewer: named.map(|(_, _, reviewer)| reviewer.to_owned()),
-        session: args
-            .session
-            .clone()
-            .or_else(|| stored.and_then(|reviewer| reviewer.session.clone())),
+        session: identity.session,
     })
 }
 
@@ -187,7 +225,7 @@ pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
     if scope.existing.is_none() {
         return fail(format!("finding {id} not found"));
     }
-    let reason = limited(reason.to_owned(), "reason")?;
+    let reason = limited(reason.to_owned(), "--reason")?;
     let killed = ctx.update(&scope, |target, now| {
         let index = target
             .threads
@@ -234,7 +272,7 @@ pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
         pass.major_found = major;
         Ok(killed)
     })?;
-    Ok(json!({ "target": scope.key, "killed": killed }))
+    Ok(json!({ "target": scope.key, "id": id, "killed": killed }))
 }
 
 /// One reviewer finding as `pass end --findings` reads it; see README "Finding input".
@@ -249,6 +287,7 @@ pub(super) struct FindingInput {
     pub(super) old_line: Option<u32>,
     pub(super) side: Option<Side>,
     pub(super) start_line: Option<u32>,
+    #[serde(alias = "body")]
     pub(super) scenario: String,
     pub(super) evidence: Option<String>,
     #[serde(default)]
@@ -265,6 +304,9 @@ pub(super) struct FindingInput {
     pub(super) issue: Option<String>,
 }
 
+/// What a parse error of a finding says it takes.
+const FINDING_FIELDS: &str = "fields: type and scenario (or body) are required; severity, path, line, old_line, side, start_line, evidence, tests_run, post_reveal, killed, reason, reviewer and issue are optional";
+
 pub(super) fn parse_findings(value: Value, allow_empty: bool) -> Result<Vec<FindingInput>> {
     let items = match value {
         Value::Array(items) => items,
@@ -276,8 +318,8 @@ pub(super) fn parse_findings(value: Value, allow_empty: bool) -> Result<Vec<Find
     }
     let mut findings = Vec::new();
     for (index, item) in items.into_iter().enumerate() {
-        let finding: FindingInput =
-            serde_json::from_value(item).map_err(ctx(format!("finding {index}")))?;
+        let finding: FindingInput = serde_json::from_value(item)
+            .map_err(|error| Error(format!("finding {index}: {error}; {FINDING_FIELDS}")))?;
         check_finding(index, &finding)?;
         findings.push(finding);
     }
@@ -439,7 +481,7 @@ pub(super) fn comment(
     check: Option<&str>,
 ) -> Result<Value> {
     let scope = ctx.scope()?;
-    let body = read_body(&args.body)?;
+    let body = read_body(&args.body, "--body")?;
     let anchor_input = AnchorInput {
         path: args.path.as_deref(),
         line: args.line,
@@ -479,7 +521,7 @@ pub(super) fn comment(
         target.threads.push(thread.clone());
         Ok(thread)
     })?;
-    Ok(json!({ "target": scope.key, "thread": thread }))
+    Ok(json!({ "target": scope.key, "id": thread.id, "thread": thread }))
 }
 
 /// The anchor a comment's `--path` options name, checked against the commit it is read at.
@@ -585,7 +627,7 @@ pub(super) fn reply(ctx: &Ctx, args: &ReplyArgs, qa: bool) -> Result<Value> {
     if scope.existing.is_none() {
         return fail(format!("thread {} not found", args.id));
     }
-    let body = read_body(&args.body)?;
+    let body = read_body(&args.body, "--body")?;
     let default = ctx.default_author()?;
     let thread = ctx.update(&scope, |target, now| {
         let author = if qa {
@@ -601,7 +643,7 @@ pub(super) fn reply(ctx: &Ctx, args: &ReplyArgs, qa: bool) -> Result<Value> {
         thread.updated_at = now.to_owned();
         Ok(thread.clone())
     })?;
-    Ok(json!({ "target": scope.key, "thread": thread }))
+    Ok(json!({ "target": scope.key, "id": thread.id, "thread": thread }))
 }
 
 /// `✅ Fixed in [<sha> <subject>](<commit URL>).`; the link text alone before the target is
@@ -650,7 +692,7 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
         (
             None,
             Some(Resolution::NotFixed {
-                reason: limited(reason.to_owned(), "not fixed reason")?,
+                reason: limited(reason.to_owned(), "--not-fixed")?,
             }),
             true,
             Some(format!("❌ Not fixed: {reason}.")),
@@ -660,7 +702,7 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
         (
             None,
             Some(Resolution::Rejected {
-                reason: limited(reason.to_owned(), "rejected reason")?,
+                reason: limited(reason.to_owned(), "--rejected")?,
             }),
             false,
             Some(format!("🚫 Won't fix: {reason}.")),
@@ -695,7 +737,7 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
     };
     let records_only = matches!(triage, Some(Triage::Valid | Triage::Question));
     let reply = match (&args.reply, default_reply) {
-        (Some(body), _) => Some(read_body(body)?),
+        (Some(body), _) => Some(read_body(body, "--reply")?),
         (None, reply) => reply,
     };
     let default = match reply {
@@ -751,7 +793,7 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
         link_review(ctx, issue, &scope.key)?;
     }
     if let [thread] = threads.as_slice() {
-        return Ok(json!({ "target": scope.key, "thread": thread }));
+        return Ok(json!({ "target": scope.key, "id": thread.id, "thread": thread }));
     }
     let threads: Vec<Value> = threads
         .iter()
@@ -764,5 +806,9 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({ "target": scope.key, "threads": threads }))
+    let ids: Vec<&str> = threads
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    Ok(json!({ "target": scope.key, "ids": ids, "threads": threads }))
 }
