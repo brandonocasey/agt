@@ -491,11 +491,16 @@ fn range_and_commit_targets() {
 #[test]
 fn errors_outside_a_repository() {
     let env = Env::new();
-    let output = env.agt(&env.path("home")).arg("status").output().unwrap();
+    let home = env.path("home");
+    let output = env.agt(&home).arg("status").output().unwrap();
+    let dir = std::fs::canonicalize(&home).unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "agt: error: not inside a git work tree\n"
+        format!(
+            "agt: error: {dir} is not inside a git work tree; run agt in a repository or pass -C {dir}\n",
+            dir = dir.display()
+        )
     );
 }
 
