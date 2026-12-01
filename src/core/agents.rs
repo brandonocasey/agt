@@ -38,18 +38,31 @@ mod os {
     }
 
     pub fn pids() -> Vec<i32> {
+        pids_checked().unwrap_or_default()
+    }
+
+    pub fn pids_checked() -> std::io::Result<Vec<i32>> {
         let uid = unsafe { libc::getuid() };
-        let Ok(entries) = fs::read_dir("/proc") else {
-            return Vec::new();
-        };
-        entries
+        Ok(fs::read_dir("/proc")?
             .flatten()
             .filter_map(|entry| {
                 let pid = entry.file_name().to_str()?.parse().ok()?;
                 use std::os::unix::fs::MetadataExt;
                 (entry.metadata().ok()?.uid() == uid).then_some(pid)
             })
-            .collect()
+            .collect())
+    }
+
+    /// Whether the process has exited and waits for its parent to reap it. A process whose
+    /// state cannot be read is not a zombie.
+    pub fn is_zombie(pid: i32) -> bool {
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        // The command name may hold spaces and parentheses; the state follows the last `)`.
+        stat.rfind(')')
+            .and_then(|end| stat.get(end + 2..))
+            .is_some_and(|rest| rest.starts_with('Z'))
     }
 
     pub fn cwds() -> std::io::Result<Vec<(i32, std::path::PathBuf)>> {
@@ -78,7 +91,7 @@ mod os {
         fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
-    pub fn read(pid: i32) -> Option<Proc> {
+    pub fn read(pid: i32) -> Option<(Proc, Vec<String>)> {
         use std::os::unix::fs::MetadataExt;
         let dir = format!("/proc/{pid}");
         if fs::metadata(&dir).ok()?.uid() != unsafe { libc::getuid() } {
@@ -100,12 +113,13 @@ mod os {
         let start = boot_time()? + i64::try_from(ticks / per_sec).ok()?;
         let environ = fs::read(format!("{dir}/environ")).unwrap_or_default();
         let claude_pid = super::claude_pid(environ.split(|byte| *byte == 0));
-        let args = super::command_line(
+        let argv = super::argv(
             fs::read(format!("{dir}/cmdline"))
                 .unwrap_or_default()
                 .split(|byte| *byte == 0),
         );
-        Some(Proc {
+        let args = argv.join(" ");
+        let proc = Proc {
             pid,
             ppid,
             start,
@@ -117,7 +131,8 @@ mod os {
             cmd: super::shorten(&args),
             args,
             claude_pid,
-        })
+        };
+        Some((proc, argv))
     }
 
     #[cfg(test)]
@@ -156,7 +171,7 @@ mod os {
         pids_checked().unwrap_or_default()
     }
 
-    fn pids_checked() -> std::io::Result<Vec<i32>> {
+    pub fn pids_checked() -> std::io::Result<Vec<i32>> {
         // proc_listallpids returns a PID count, while its buffer size is in bytes.
         // https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c
         let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
@@ -224,6 +239,16 @@ mod os {
 
     fn info(pid: i32) -> Option<libc::proc_bsdinfo> {
         info_checked(pid).ok()
+    }
+
+    /// Whether the process has exited and waits for its parent to reap it. macOS reports a
+    /// zombie that `kill` still finds as "no such process" to `proc_pidinfo`; any other failure
+    /// to read the state is not a zombie.
+    pub fn is_zombie(pid: i32) -> bool {
+        match info_checked(pid) {
+            Ok(info) => info.pbi_status == libc::SZOMB,
+            Err(error) => error.raw_os_error() == Some(libc::ESRCH),
+        }
     }
 
     /// argv and environment from `KERN_PROCARGS2`: argc, the exec path, padding, argv, env.
@@ -303,7 +328,7 @@ mod os {
         Ok(path)
     }
 
-    pub fn read(pid: i32) -> Option<Proc> {
+    pub fn read(pid: i32) -> Option<(Proc, Vec<String>)> {
         let info = info(pid)?;
         // An exited process waiting for its parent to reap it is gone, not running.
         if info.pbi_status == libc::SZOMB {
@@ -314,11 +339,12 @@ mod os {
         }
         let (argv, env) = args(pid);
         let claude_pid = super::claude_pid(env.iter().map(Vec::as_slice));
-        let line = super::command_line(argv.iter().map(Vec::as_slice));
+        let argv = super::argv(argv.iter().map(Vec::as_slice));
+        let line = argv.join(" ");
         let comm = unsafe { CStr::from_ptr(info.pbi_comm.as_ptr()) }
             .to_string_lossy()
             .into_owned();
-        Some(Proc {
+        let proc = Proc {
             pid,
             ppid: i32::try_from(info.pbi_ppid).ok()?,
             start: i64::try_from(info.pbi_start_tvsec).ok()?,
@@ -327,7 +353,8 @@ mod os {
             cmd: super::shorten(&line),
             args: line,
             claude_pid,
-        })
+        };
+        Some((proc, argv))
     }
 }
 
@@ -337,12 +364,12 @@ pub fn cwds_checked() -> std::io::Result<Vec<(i32, PathBuf)>> {
     os::cwds()
 }
 
-fn command_line<'a>(parts: impl Iterator<Item = &'a [u8]>) -> String {
+/// The non-empty elements of a process's argv, from the NUL-separated `parts`.
+fn argv<'a>(parts: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
     parts
         .filter(|part| !part.is_empty())
-        .map(String::from_utf8_lossy)
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
 }
 
 fn shorten(args: &str) -> String {
@@ -364,12 +391,23 @@ pub fn own_claude_pid() -> Option<i32> {
 }
 
 pub fn read(pid: i32) -> Option<Proc> {
+    read_argv(pid).map(|(proc, _)| proc)
+}
+
+/// `read`, plus the process's argv elements, which `Proc::args` joins with spaces.
+pub fn read_argv(pid: i32) -> Option<(Proc, Vec<String>)> {
     os::read(pid)
 }
 
 pub fn pids() -> Vec<i32> {
     os::pids()
 }
+
+/// Like [`pids`], but an error when the process table cannot be read.
+pub fn pids_checked() -> std::io::Result<Vec<i32>> {
+    os::pids_checked()
+}
+
 /// The directories where Claude Code records live sessions as `<pid>.json`: `sessions` in
 /// each Claude Code profile directory.
 pub fn session_dirs() -> Vec<PathBuf> {
@@ -428,6 +466,12 @@ pub fn exists(pid: i32) -> bool {
     pid > 0
         && (unsafe { libc::kill(pid, 0) } == 0
             || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+/// Whether the process is gone: `kill(pid, 0)` fails with ESRCH, or the process has exited and
+/// is a zombie. A process this user cannot signal (EPERM) or inspect still counts as running.
+pub fn is_gone(pid: i32) -> bool {
+    !exists(pid) || os::is_zombie(pid)
 }
 
 /// A running Claude Code session and its record.
@@ -588,5 +632,18 @@ mod tests {
         }
         let other = serde_json::json!({ "procStart": lstart(start - 7200 - 600, true) });
         assert_eq!(record_matches(&other, &proc), Some(false));
+    }
+
+    #[test]
+    fn a_process_is_gone_only_when_it_no_longer_exists() {
+        assert!(!is_gone(std::process::id().cast_signed()));
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id().cast_signed();
+        child.wait().unwrap();
+        assert!(is_gone(pid));
+        // Pid 1 belongs to root, so `kill` fails with EPERM and `read` cannot inspect it.
+        if unsafe { libc::getuid() } != 0 {
+            assert!(!is_gone(1));
+        }
     }
 }

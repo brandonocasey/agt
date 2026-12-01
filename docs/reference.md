@@ -1764,7 +1764,7 @@ Repository hooks are gated like `mise trust`: the global hooks always run, but `
 
 `agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 1 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
 
-`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout SECS]` (default 270; `--max` is an accepted alias) waits until the setup is done, prints the stored report and exits 1 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
+`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout SECS]` (default 270) waits until the setup is done, prints the stored report and exits 1 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
 
 `list` prints per worktree its `path`, `branch` (or `detached`), `head`, `locked`, counts of `modified` tracked, `untracked` files and `ignored` paths that are not disposable (removal deletes them; no backup keeps them), `ahead` and `behind` the default branch, and `merged` (HEAD is an ancestor of it) (a worktree on a branch with no commit yet has `unborn: true` and `null` for those three), and `agents`: the live Claude Code sessions whose working directory is inside it, each with `pid`, `name`, `status` and `session` (the sessions `agt ps` lists). The default branch is the one `refs/remotes/origin/HEAD` names, else `main`, else `master`. `--all-repos` scans the roots in `$XDG_CONFIG_HOME/agt/config.toml` (a repository it cannot read becomes an entry of `warnings` and the rest are still listed, as `agt cleanup --only worktrees --all-repos` does); globs and `~` are allowed, and the default is the layout `agt cleanup` assumes:
 
@@ -1925,10 +1925,34 @@ the retention of the output logs. A hit whose log file no longer exists (for exa
 
 ## Wait
 
-`agt wait [--timeout S] [--interval S] -- CHECK [ARGS...]` reruns `CHECK`, output discarded, every
-`--interval` (5) seconds until it succeeds, for at most `--timeout` (270) seconds (`--every` and `--max` are accepted aliases). Agents run it in the background so they wake within the prompt cache's five
-minutes to look at a long job. Exit status: 0 the check passed (`agt wait: done after Ns`), 3
-`--timeout` passed first, 2 usage.
+`agt wait [--timeout S] [--interval S] CONDITION` checks `CONDITION` every `--interval` (5)
+seconds. It stops when the condition holds or after `--timeout` (270) seconds. Agents run it in
+the background so they wake within the prompt cache's five minutes to look at a long job. Give exactly one
+condition; the file and process ones are checked in agt, without starting a shell:
+
+- `--exists PATH`: the path exists (`agt wait --exists out/done`).
+- `--nonempty PATH`: PATH is a regular file (symlinks followed) with at least one byte, not a
+  directory (`agt wait --nonempty run.log`).
+- `--match REGEX --file PATH`: the regex matches the file's whole text, read as one string. `^` and
+  `$` match at each line start and end, and `$` also before `\r\n`. A pattern can span lines, and
+  an empty file matches `^$`. A missing or unreadable file does not match. Neither does a path that
+  is not a regular file, such as a named pipe, device or directory
+  (`agt wait --match '^exit ' --file run.log`). `--file` is accepted only with `--match`.
+- `--gone PID`: no process has that id (`kill` fails with ESRCH, no such process). A zombie, which
+  has exited and waits to be reaped, also counts as gone. PID must be 1 or more. A process agt
+  cannot signal or inspect, such as one of another user, counts as running
+  (`agt wait --gone 4242`).
+- `--gone-matching REGEX`: no running process of this user has a command line matching the
+  expression; processes of other users are not seen. agt, its parent processes and other
+  `agt wait` processes never count (`agt wait --gone-matching 'cargo build'`). If agt cannot list
+  processes it warns once on stderr with the cause and keeps waiting until `--timeout`.
+- `-- CHECK [ARGS...]`: the command succeeds, its output discarded (`agt wait -- test -d dist`).
+  A `--` with no command after it is a usage error.
+
+With no condition, `agt wait --timeout N` sleeps `N` seconds and exits 0 (`agt wait: slept Ns`).
+Exit status: 0 the condition held (`agt wait: done after Ns`), 3 `--timeout` passed first
+(`agt wait: condition not met after Ns`), 2 usage (more than one condition, `--match` without `--file` or the reverse, a PID below 1,
+a bad expression).
 The deadline includes checks and pauses between checks. An overdue check and its children
 are terminated; a check finishing after the deadline cannot report success.
 

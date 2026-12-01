@@ -274,7 +274,7 @@ fn codex(env: &Env, name: &str, dir: &Path) -> Proc {
         &program.to_string_lossy(),
         &[
             "wait",
-            "--max",
+            "--timeout",
             "60",
             "--",
             "test",

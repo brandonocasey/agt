@@ -35,7 +35,7 @@ pub struct Cli {
     #[arg(long, conflicts_with_all = ["wait", "clone_deps"])]
     hooks: bool,
     /// Give up waiting after this many seconds.
-    #[arg(long, alias = "max", default_value_t = 270, requires = "wait", value_parser = clap::value_parser!(u64).range(1..=process::MAX_WAIT_SECS))]
+    #[arg(long, default_value_t = 270, requires = "wait", value_parser = clap::value_parser!(u64).range(1..=process::MAX_WAIT_SECS))]
     timeout: u64,
 }
 
