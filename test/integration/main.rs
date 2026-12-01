@@ -19,6 +19,7 @@ mod issue_hierarchy_budget;
 mod issue_push;
 mod issue_queue;
 mod issue_read;
+mod layering;
 mod matrix;
 mod offline;
 mod pr;
@@ -45,14 +46,15 @@ mod worktree;
 mod worktree_create;
 mod worktree_hooks;
 
-use assert_cmd::Command;
-
 #[test]
 fn prints_version() {
-    Command::cargo_bin("agt")
-        .expect("binary builds")
+    let output = std::process::Command::new(support::BIN)
         .arg("--version")
-        .assert()
-        .success()
-        .stdout(concat!("agt ", env!("CARGO_PKG_VERSION"), "\n"));
+        .output()
+        .expect("binary runs");
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!("agt ", env!("CARGO_PKG_VERSION"), "\n")
+    );
 }

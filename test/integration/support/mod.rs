@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 
-use assert_fs::TempDir;
 use serde_json::Value;
+use tempfile::TempDir;
 
 pub mod forge;
 pub mod issue;
@@ -20,18 +20,11 @@ pub const FAKE_FORGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures
 pub const FAKE_TEA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-tea.sh");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures");
 
-/// Non-Git variables that can change a test. Tests that need one set it after `Env::command`.
+/// Variables that can change a test, besides the `GIT_` and `AGT_` ones removed by prefix. Tests
+/// that need one set it after `Env::command`.
 const SCRUBBED_ENV: &[&str] = &[
     "GH_HOST",
     "GITLAB_HOST",
-    "AGT_NOW",
-    "AGT_OFFLINE",
-    "AGT_SYNC_CAP_MS",
-    "AGT_ROLLUP_GRACE_SECS",
-    "AGT_PRICES",
-    "AGT_MISE_BIN",
-    "AGT_GIT_BIN",
-    "AGT_LS_REMOTE_TIMEOUT",
     // A test run inside a Claude Code session would make every process it spawns
     // that session's own, which `agt worktree` ignores.
     "CLAUDE_CONFIG_DIR",
@@ -116,7 +109,8 @@ impl Env {
         let mut command = Command::new(program);
         command.current_dir(dir);
         for (name, _) in std::env::vars_os() {
-            if name.as_encoded_bytes().starts_with(b"GIT_") {
+            let bytes = name.as_encoded_bytes();
+            if bytes.starts_with(b"GIT_") || bytes.starts_with(b"AGT_") {
                 command.env_remove(name);
             }
         }
