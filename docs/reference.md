@@ -1480,7 +1480,9 @@ open PR/MR. `merge` fails unless the PR/MR is open, not a draft and its head sta
 `sha`); `--auto` merges when checks pass (GitHub needs `--method` unless auto-merge was on, and merges a
 PR that can merge now at once, as gh does, unless its base branch requires a merge queue, where
 auto-merge queues it; `auto-merge on` does the same; plain `merge` without `--auto` on such a PR also adds it to the queue this way (so it needs `--method`); GitLab
-cannot rebase, and refuses `--method merge` on an MR with squash on, which GitLab would squash). `update --draft` converts to a draft and `--draft=false` marks it ready for review. `update --base` retargets the PR/MR and refuses a merged one before changing anything. GitHub and Forgejo get the base in its own request first, so a refused base leaves the other fields unchanged. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found. `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
+cannot rebase, and refuses `--method merge` on an MR with squash on, which GitLab would squash). `update --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found. `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
+
+`update --base` retargets the PR/MR and refuses a merged one before changing anything. GitHub and Forgejo send the base in its own request first. A refused base leaves the other fields unchanged.
 
 `auto-merge off` records the method it disables in `$XDG_STATE_HOME/agents/pr/auto-merge.json`
 (keyed by host, repository and number) and reads the state back; `auto-merge on` re-enables it with

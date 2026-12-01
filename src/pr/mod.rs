@@ -200,7 +200,6 @@ pub struct Changes {
     pub remove_labels: Vec<String>,
     /// `Some(true)` converts to a draft, `Some(false)` marks it ready.
     pub draft: Option<bool>,
-    /// The new target branch.
     pub base: Option<String>,
 }
 
@@ -562,7 +561,7 @@ fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> 
     }
     let at = provider.at(given)?;
     let current = provider.view(&at)?;
-    // Forgejo answers success for a merged PR but keeps its base, after saving the other fields.
+    // Forgejo reports success for a merged PR, saves the other fields, and keeps its base.
     if changes.base.is_some() && current.state == ReviewState::Merged {
         return fail(format!("{at} is merged; its base cannot change"));
     }
