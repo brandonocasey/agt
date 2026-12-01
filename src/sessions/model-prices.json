@@ -24,6 +24,22 @@
       "over": {"prompt_tokens": 100000, "input": 0.5, "write_5m": 0.625, "write_1h": 1, "read": 0.05, "output": 2.5}
     },
     "claude-haiku-4-5": {"input": 1, "write_5m": 1.25, "write_1h": 2, "read": 0.1, "output": 5},
+    "gpt-6.2-astra": {
+      "input": 8, "write_5m": 10, "write_1h": 20, "read": 0.4, "output": 40,
+      "over": {"prompt_tokens": 272000, "input": 16, "write_5m": 20, "write_1h": 40, "read": 0.8, "output": 60}
+    },
+    "gpt-6.2-sol": {
+      "input": 2, "write_5m": 2.5, "write_1h": 5, "read": 0.1, "output": 10,
+      "over": {"prompt_tokens": 272000, "input": 4, "write_5m": 5, "write_1h": 10, "read": 0.2, "output": 15}
+    },
+    "gpt-6.1-terra": {
+      "input": 1, "write_5m": 1.25, "write_1h": 2.5, "read": 0.05, "output": 5,
+      "over": {"prompt_tokens": 272000, "input": 2, "write_5m": 2.5, "write_1h": 5, "read": 0.1, "output": 7.5}
+    },
+    "gpt-6-sol": {
+      "input": 2, "write_5m": 2.5, "write_1h": 5, "read": 0.2, "output": 10,
+      "over": {"prompt_tokens": 272000, "input": 4, "write_5m": 5, "write_1h": 10, "read": 0.4, "output": 15}
+    },
     "gpt-6-astra": {
       "input": 10, "write_5m": 12.5, "write_1h": 25, "read": 1, "output": 50,
       "over": {"prompt_tokens": 272000, "input": 20, "write_5m": 25, "write_1h": 50, "read": 2, "output": 75}
