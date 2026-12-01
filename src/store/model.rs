@@ -8,7 +8,7 @@ pub fn parse_value<T: ValueEnum>(text: &str) -> Option<T> {
     T::from_str(text, false).ok()
 }
 
-/// Every variant must print as its command-line name and parse back from it.
+/// Asserts that every variant prints as its command-line name and parses back from it.
 #[cfg(test)]
 pub(crate) fn assert_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
 where
@@ -22,7 +22,7 @@ where
     assert!(parse_value::<T>("no-such-name").is_none());
 }
 
-/// `assert_names`, and the stored form is the same name.
+/// Like [`assert_names`], and also checks that the stored form is the same name.
 #[cfg(test)]
 pub(crate) fn assert_stored_names<T>(as_str: fn(T) -> &'static str, expected: &[(T, &str)])
 where
