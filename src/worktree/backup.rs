@@ -157,7 +157,7 @@ fn location(record: &Record, path: &Path) -> Value {
     }
 }
 
-fn delete(record: &Record, path: &Path) -> Result<()> {
+pub(super) fn delete(record: &Record, path: &Path) -> Result<()> {
     if is_archive(path) {
         return fs::remove_file(path).map_err(ctx(format!("remove {}", path.display())));
     }

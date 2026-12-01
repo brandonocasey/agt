@@ -8,8 +8,11 @@ use std::process::Output;
 
 use serde_json::{Value, json};
 
+use crate::support::process;
 use crate::support::{BIN, Env, proc_start, read_backup, replace_backup_entry};
 
+mod aged_backups;
+mod blockers;
 mod cleanup;
 
 struct Fixture {
@@ -1251,8 +1254,15 @@ fn listing_never_rewrites_a_worktree_index() {
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
     ));
     // Same content, new mtime: a plain `git status` refreshes and rewrites the index.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    fs::write(f.wt.join("a.txt"), "a\n").unwrap();
+    let changed = f.wt.join("a.txt");
+    fs::write(&changed, "a\n").unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(&changed)
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
     let before = fs::read(&index).unwrap();
     let listed = f.json(&["list"]);
     assert_eq!(listed["worktrees"].as_array().unwrap().len(), 1);
@@ -1475,7 +1485,7 @@ fn a_process_with_its_directory_inside_the_worktree_blocks_removal() {
             .unwrap(),
     );
     // The child MUST be visible to the native process directory lookup.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    process::wait_for_cwd(child.0.id(), &f.wt);
     let pid = child.0.id().to_string();
     for args in [vec!["remove", &wt], vec!["remove", &wt, "--yes"]] {
         let output = f.agt(&f.env.repo, &args);
@@ -1534,13 +1544,20 @@ fn the_calling_sessions_own_processes_do_not_block_removal_but_others_do() {
     let wt = f.wt.to_string_lossy().into_owned();
     // A fake session: a shell outside the worktree whose child has its directory inside it,
     // as a task server or a tool shell of a Claude Code session does.
+    let sleeping = f.env.path("sleeping.pid");
     let session = Reaped::group(
         std::process::Command::new("sh")
-            .args(["-c", "cd \"$1\" && sleep 30 & wait", "sh", &wt])
+            .args([
+                "-c",
+                "cd \"$1\" && { sleep 30 & echo $! > \"$2\"; wait; } & wait",
+                "sh",
+                &wt,
+                &sleeping.to_string_lossy(),
+            ])
             .current_dir(&f.env.repo),
     );
     record_session(&f, session.0.id(), &f.env.repo);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    process::wait_for_cwd(process::wait_for_pid(&sleeping), &f.wt);
     let remove = |args: &[&str]| {
         f.env
             .bin(&f.env.repo)
@@ -1581,7 +1598,7 @@ fn the_calling_sessions_own_processes_do_not_block_removal_but_others_do() {
             .spawn()
             .unwrap(),
     );
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    process::wait_for_cwd(stranger.0.id(), &f.wt);
     let output = remove(&[&wt, "--yes"]);
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8_lossy(&output.stderr);
@@ -2621,18 +2638,7 @@ fn the_remote_check_never_prompts_and_leaves_no_process_behind() {
         ] {
             assert!(seen.lines().any(|l| l == line), "{line}\n{seen}");
         }
-        let pid = fs::read_to_string(&child_pid).unwrap().trim().to_owned();
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let alive = std::process::Command::new("kill")
-            .args(["-0", &pid])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success();
-        if alive {
-            let _ = std::process::Command::new("kill").arg(&pid).status();
-        }
-        assert!(!alive, "the child of the timed-out git is still running");
+        process::assert_gone(&child_pid);
     }
 }
 
@@ -2789,11 +2795,7 @@ fn a_signal_agt_was_started_to_ignore_stays_ignored_during_the_remote_check() {
         });
     }
     let mut agt = run.spawn().unwrap();
-    let started = std::time::Instant::now();
-    while fs::read_to_string(&child_pid).map_or(true, |text| text.trim().is_empty()) {
-        assert!(started.elapsed().as_secs() < 20, "no child");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    process::wait_for_pid(&child_pid);
     let id = i32::try_from(agt.id()).unwrap();
     // SAFETY: plain kill(2) of the agt process this test started.
     unsafe { libc::kill(id, libc::SIGHUP) };

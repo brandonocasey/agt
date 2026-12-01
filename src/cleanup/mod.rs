@@ -24,7 +24,8 @@ pub struct Cli {
     #[arg(long)]
     yes: bool,
     /// Limit the pass to these kinds of thing; repeat for several. Default: all but
-    /// `worktrees`. `--yes` signals processes only when `processes` is named here.
+    /// `worktrees` and `worktree-backups`. `--yes` signals processes only when `processes` is
+    /// named here.
     #[arg(long, value_enum, value_name = "KIND")]
     only: Vec<Only>,
     /// Print how many leftovers the last `--yes` run listed for you to remove, from its saved
@@ -63,6 +64,12 @@ enum Only {
     /// repository. Only when named: `--yes` then removes each worktree after a snapshot
     /// backup and deletes its branch.
     Worktrees,
+    /// Worktree backups, archives and older directory backups, 30 days old or more. Each must
+    /// have a recorded head in the default branch or a remote branch. It must also hold nothing
+    /// beyond that head. That means no changed, extra, copied or deleted file. It also means no
+    /// sparse-checkout or per-worktree config. Only when named: `--yes` then deletes them. An
+    /// older backup that fails a test stays, listed with its reason. A younger one is not listed.
+    WorktreeBackups,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
@@ -88,9 +95,16 @@ pub fn run(cli: Cli) -> Result<Output> {
         None
     };
     let now = clock::now_secs()?;
-    // Removing worktrees and deleting branches is never part of the default pass.
-    let only =
-        |kind: Only| cli.only.contains(&kind) || (cli.only.is_empty() && kind != Only::Worktrees);
+    let backups = if cli.only.contains(&Only::WorktreeBackups) {
+        Some(worktree::prune::expire_backups(now, cli.yes)?)
+    } else {
+        None
+    };
+    // Removing worktrees, or deleting branches or backups, is never in the default pass.
+    let only = |kind: Only| {
+        cli.only.contains(&kind)
+            || (cli.only.is_empty() && !matches!(kind, Only::Worktrees | Only::WorktreeBackups))
+    };
     let mut plan = plan::Plan::default();
     if only(Only::Reviews) {
         plan.reviews(now)?;
@@ -137,22 +151,36 @@ pub fn run(cli: Cli) -> Result<Output> {
         if let Some(worktrees) = worktrees {
             map.insert("worktrees".into(), worktrees);
         }
+        if let Some(backups) = backups {
+            map.insert("worktree_backups".into(), backups);
+        }
         if let Some(candidates) = &candidates {
-            map.insert("manual".into(), manual::json(candidates));
-            // What was already deleted must still be reported, so a failed save only warns.
-            if cli.yes {
-                match manual::save(candidates, now) {
-                    Ok(path) => {
-                        map.insert("manual_report".into(), json!(path));
-                    }
-                    Err(error) => {
-                        if let Some(Value::Array(warnings)) = map.get_mut("warnings") {
-                            warnings.push(json!(format!("manual report not saved: {error}")));
-                        }
-                    }
-                }
-            }
+            add_manual(map, candidates, now, cli.yes);
         }
     }
     Ok(Output::Json(report))
+}
+
+/// Adds the manual list to the report; with `--yes` it also saves the list. What was already
+/// deleted must still be reported, so a failed save only warns.
+fn add_manual(
+    map: &mut serde_json::Map<String, Value>,
+    candidates: &[manual::Candidate],
+    now: i64,
+    yes: bool,
+) {
+    map.insert("manual".into(), manual::json(candidates));
+    if !yes {
+        return;
+    }
+    match manual::save(candidates, now) {
+        Ok(path) => {
+            map.insert("manual_report".into(), json!(path));
+        }
+        Err(error) => {
+            if let Some(Value::Array(warnings)) = map.get_mut("warnings") {
+                warnings.push(json!(format!("manual report not saved: {error}")));
+            }
+        }
+    }
 }

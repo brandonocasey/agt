@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::files::OUTPUT_DAYS;
 use super::plan::{Action, Item, Plan};
+use crate::core::agents;
 use crate::core::error::Result;
 use crate::issue::prune::{parents, prunable};
 use crate::review::commands::prune::expired;
@@ -105,7 +106,7 @@ pub fn run(plan: &Plan, now: i64, signal: bool) -> Outcome {
             }
         }
     }
-    for (proc, result) in super::procs::stop(&stopping) {
+    for (proc, result) in agents::stop(&stopping) {
         let key = proc.pid.to_string();
         match result {
             Ok(signal) => outcome.signalled.push((key, signal)),

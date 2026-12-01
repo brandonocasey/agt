@@ -1,7 +1,10 @@
-//! Running processes and the live Claude Code sessions recorded for them. `agt cleanup`, `agt ps` and
-//! `agt worktree` read them here.
+//! Running processes and the live Claude Code sessions recorded for them.
+//! `agt cleanup`, `agt ps` and `agt worktree` read them here.
+//! `agt cleanup` and `agt worktree` also stop processes here.
 
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::core::clock;
 use crate::core::harness;
@@ -285,21 +288,34 @@ mod os {
                 0,
             )
         };
-        if ok != 0 || size < 4 {
+        if ok != 0 {
             return (Vec::new(), Vec::new());
         }
-        buffer.truncate(size);
-        let argc = usize::try_from(i32::from_ne_bytes([
-            buffer[0], buffer[1], buffer[2], buffer[3],
-        ]))
-        .unwrap_or(0);
-        let mut parts = buffer[4..]
+        split_procargs(&buffer[..size])
+    }
+
+    /// argv and environment from a `KERN_PROCARGS2` buffer, split as `ps` splits it.
+    /// The buffer does not mark where argv ends, so the split takes `argc` entries.
+    /// A title longer than the argv it replaced, or a leading empty argument, then puts
+    /// environment entries in argv.
+    fn split_procargs(buffer: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let Some((count, rest)) = buffer.split_first_chunk::<4>() else {
+            return (Vec::new(), Vec::new());
+        };
+        let argc = usize::try_from(i32::from_ne_bytes(*count)).unwrap_or(0);
+        let exec_end = rest
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(rest.len());
+        let argv_start = rest[exec_end..]
+            .iter()
+            .position(|byte| *byte != 0)
+            .map_or(rest.len(), |padding| exec_end + padding);
+        let mut parts = rest[argv_start..]
             .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
             .map(<[u8]>::to_vec);
-        let _exec_path = parts.next();
-        let argv: Vec<Vec<u8>> = parts.by_ref().take(argc).collect();
-        (argv, parts.collect())
+        let argv = parts.by_ref().take(argc).collect();
+        (argv, parts.filter(|part| !part.is_empty()).collect())
     }
 
     pub fn cwd(pid: i32) -> Option<std::path::PathBuf> {
@@ -355,6 +371,33 @@ mod os {
             claude_pid,
         };
         Some((proc, argv))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_retitled_process_keeps_its_environment_out_of_argv() {
+            let procargs = |argc: i32, body: &[u8]| [&argc.to_ne_bytes()[..], body].concat();
+            let strings = |parts: Vec<Vec<u8>>| -> Vec<String> {
+                parts
+                    .into_iter()
+                    .map(|part| String::from_utf8(part).unwrap())
+                    .collect()
+            };
+            // `node -e x` after `process.title = 'prettierd'`: the title, then NULs where argv was.
+            let (argv, env) = split_procargs(&procargs(
+                3,
+                b"/usr/bin/node\0\0\0prettierd\0\0\0\0\0\0TOKEN=secret\0HOME=/h\0",
+            ));
+            assert_eq!(strings(argv), ["prettierd", "", ""]);
+            assert_eq!(strings(env), ["TOKEN=secret", "HOME=/h"]);
+            let (argv, env) = split_procargs(&procargs(2, b"/bin/sleep\0\0sleep\x0060\0A=1\0"));
+            assert_eq!(strings(argv), ["sleep", "60"]);
+            assert_eq!(strings(env), ["A=1"]);
+            assert_eq!(split_procargs(b"\x01\0"), (Vec::new(), Vec::new()));
+        }
     }
 }
 
@@ -472,6 +515,48 @@ pub fn exists(pid: i32) -> bool {
 /// is a zombie. A process this user cannot signal (EPERM) or inspect still counts as running.
 pub fn is_gone(pid: i32) -> bool {
     !exists(pid) || os::is_zombie(pid)
+}
+
+/// How long [`stop`] waits after SIGTERM before it sends SIGKILL.
+const GRACE: Duration = Duration::from_secs(10);
+
+/// Whether `proc` is still the process that was read, not a reused pid.
+fn same(proc: &Proc) -> bool {
+    read(proc.pid).is_some_and(|now| now.start_key == proc.start_key)
+}
+
+/// Sends SIGTERM to each process that is still the one planned.
+/// Sends SIGKILL to any still running after ten seconds.
+/// Returns, per process, the signal sent or why none was.
+pub fn stop(procs: &[Proc]) -> Vec<(Proc, std::result::Result<&'static str, String>)> {
+    let mut results = Vec::new();
+    let mut waiting = Vec::new();
+    for proc in procs {
+        if !same(proc) {
+            results.push((
+                proc.clone(),
+                Err("already gone or its pid was reused".into()),
+            ));
+        } else if unsafe { libc::kill(proc.pid, libc::SIGTERM) } == 0 {
+            waiting.push(proc.clone());
+        } else {
+            let error = std::io::Error::last_os_error();
+            results.push((proc.clone(), Err(format!("SIGTERM: {error}"))));
+        }
+    }
+    let deadline = Instant::now() + GRACE;
+    while waiting.iter().any(same) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(100));
+    }
+    for proc in waiting {
+        let signal = if same(&proc) && unsafe { libc::kill(proc.pid, libc::SIGKILL) } == 0 {
+            "SIGKILL"
+        } else {
+            "SIGTERM"
+        };
+        results.push((proc, Ok(signal)));
+    }
+    results
 }
 
 /// A running Claude Code session and its record.
