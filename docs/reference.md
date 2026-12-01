@@ -60,12 +60,16 @@ A missing `DIR` is an error.
 Relative path arguments, such as the files of `agt secrets`, are taken from `DIR`.
 
 `--pick <path>` prints one field of a JSON result instead of the whole document, so no `jq` is needed.
-The path is dotted keys; a number picks an array item (`runs.0.id`). A string prints raw,
-a number or boolean as text, and an object or array as compact JSON. A path that is
-not in the result still prints the whole result on stdout, so the id of what a write created is not lost; stderr
-names the path and, when the result is an object, its top-level keys (a top-level array has none to name), and the
-exit status is 1. Do not retry such a write. It goes before or after the subcommand. Output that is not a JSON document, and commands that stream lines, print as they
-do without it.
+The path is dotted keys; a number picks an array item (`runs.0.id`).
+It goes before or after the subcommand.
+A string prints raw, a number or boolean as text, and an object or array as compact JSON.
+
+A path that is not in the result still prints the whole result on stdout, so the id of what a write created is not lost.
+Stderr names the path and, when the result is an object, its top-level keys.
+A top-level array has no keys to name.
+The exit status is 1. Do not retry such a write.
+
+Output that is not a JSON document, and commands that stream lines, print as they do without `--pick`.
 
 ```sh
 R=$(agt qa run start --pick id)
@@ -174,8 +178,9 @@ EOF
 agt review pass start --run rv-7k2m --kind fix-check --reviewers - < reviewers.json
 ```
 
-Reviewer ids are `r<n>`, assigned in order unless you pass `"id"`, which may be any
-lowercase letter followed by lowercase letters, digits and hyphens (`w1`, `fix-up`); a dot is refused. Two ids are
+Reviewer ids are `r<n>`, assigned in order unless you pass `"id"`.
+A custom id starts with a lowercase letter.
+It uses only lowercase letters, digits and hyphens (`w1`, `fix-up`). Two ids are
 reserved: `manual` for the main session's own pass and `fix` for the fixer,
 who signs fix replies and shows as the main session in the summary; give them
 model, effort, harness and version like any reviewer. `"session"` is the
@@ -214,14 +219,22 @@ unchanged. Agt 0.37.0 and older refuse to write to a target that carries the fie
 
 `--run` is optional on `run end`, `pass end`, `pass abort`, `qa run end` and `qa check`: left out, it is the
 target's only open run (QA run for `qa`). With none or several open, the command fails and lists the open run ids.
-A run id that is not found is cut to 40 characters in the error. On `pass start` and `run end`, `--head` on a branch
-target is accepted when it is the branch head; any other value is refused with the branch head named. `status` and `list`
-take any commit as `--head`, since they only evaluate it.
+A run id that is not found is cut to 40 characters in the error.
 
-Each command that creates or changes one record prints a top-level `id`, next to its existing keys: the run id for `run start`, `run end`,
-`qa run start`, `qa run end` and `qa approve`; the pass id for `pass start`, `pass end` and `pass abort`; the check id for
-`qa check`; the thread id for `comment`, `reply`, `approve`, `qa finding` and `resolve` of one thread (`ids`, the list, for
-several); the comment id for `edit` and `delete`; the finding id for `finding kill`. `publish` and `sync` act on many records and print no `id`.
+On `pass start` and `run end`, `--head` on a branch target is accepted when it is the branch head.
+Any other value is refused with the branch head named.
+`status` and `list` take any commit as `--head`, since they only evaluate it.
+
+Commands that create or change one record print a top-level `id`, next to their existing keys:
+
+- run id: `run start`, `run end`, `qa run start`, `qa run end` and `qa approve`
+- pass id: `pass start`, `pass end` and `pass abort`
+- check id: `qa check`
+- thread id: `comment`, `reply`, `approve`, `qa finding` and `resolve` of one thread (`ids`, the list, for several)
+- comment id: `edit` and `delete`
+- finding id: `finding kill`
+
+`publish` and `sync` act on many records and print no `id`.
 
 A first pass that fails to start leaves no run behind. A pass left open blocks `run end`
 and another `pass start --run` on that run; `pass abort --run <run> [--pass <id>]`
@@ -335,32 +348,45 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   `--commit`, else `HEAD`, else the uncommitted work tree when it is dirty.
 - Author: `--author <login>` for a human, or agent flags `--model`,
   `--effort`, `--harness`, `--harness-version`, `--reviewer`, `--session`.
-  `--reviewer <run>.<pass>.<id>` (such as `rv-7k2m.c1p0.r1`) names a reviewer of a stored
-  pass and fills the rest from it, and records that run, pass and reviewer on the author. A bare id (`r1`, `fix`) expands to
-  `<run>.<pass>.<id>` when the target has exactly one open pass whose reviewers include it; with none or several the
-  error says so and, when there are any, ends `; candidates: <run>.<pass>.<id>, ...` (a long list is cut at 200 characters, and the id at 40);
-  an empty `--reviewer` fails as empty, and an id that is neither bare nor `<run>.<pass>.<id>` fails with `--reviewer <id>: must be <run>.<pass>.<reviewer>...`;
-  a full id whose pass has no such reviewer is accepted when flags or the environment (`AGT_MODEL`, `AGT_HARNESS`, or Claude Code's harness) give the model and the harness, and otherwise the error names the pass's reviewers; `--session` is the harness's id for the agent,
-  such as the main session's. An agent author that lacks a required flag fails with an error that names `--reviewer` and the `AGT_*` variable.
-  Order: a flag, then the stored reviewer `--reviewer` names, then `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`,
-  `AGT_HARNESS_VERSION` and `AGT_SESSION`, then what Claude Code's environment gives: with `CLAUDECODE=1`, the harness
-  `claude-code`, the version (the last part of `CLAUDE_CODE_EXECPATH`, when it looks like one), `CLAUDE_CODE_SESSION_ID`
-  and `CLAUDE_EFFORT`. Each source fills only what the earlier ones leave, except that a source that names a harness different from the one
-  already resolved gives no effort, version or session: `AGT_EFFORT`, `AGT_HARNESS_VERSION` and `AGT_SESSION` fill unless
-  `AGT_HARNESS` is set and names another harness than the flags or stored reviewer gave, and Claude Code's effort,
-  version and session fill only when the harness is `claude-code` or still unset. So `--model gpt-5 --harness codex`
-  keeps `AGT_EFFORT` and `AGT_SESSION` but takes none of Claude Code's, and with `AGT_HARNESS=mine` it takes
-  none of either. The model comes only from `--model`, `AGT_MODEL` or a
-  stored `--reviewer`; Claude Code does not name it, and agt cannot tell a sub-agent from the main session, so set
-  `AGT_MODEL`. Codex is not detected. A flag is what makes the author an agent, so `--author` never conflicts with the
-  environment. Only with no flag, no `--author` and no default author (no forge login that `sync` last authenticated as
-  and no git `user.name`) does an environment that gives both a model and a harness (`AGT_MODEL` with `AGT_HARNESS` or
-  Claude Code) become the author; the environment alone never replaces a default author.
-  With open passes that have reviewers, the error ends `; candidates: <run>.<pass>.<id>, ...` listing them all, across passes. With no flag and no git `user.name`
-  and no environment that names an agent, the error names both routes: `--author` or git `user.name` for a human, and `--model`
-  (or `AGT_MODEL`) or a stored `--reviewer` for an agent (QA names `--model` and `--harness`). An empty `--author` or `--fixed` fails as empty. With no author flags the author is the forge login that
-  `sync` last authenticated as for this repository, else git `user.name`,
-  which the next `sync` (or `publish`) replaces with the forge login.
+  `--session` is the harness's id for the agent, such as the main session's.
+  - Reviewer forms: `--reviewer <run>.<pass>.<id>` (such as `rv-7k2m.c1p0.r1`) names a reviewer of a stored pass.
+    It fills the rest from that reviewer.
+    It also records that run, pass and reviewer on the author.
+    A bare id (`r1`, `fix`) expands to `<run>.<pass>.<id>` when the target has exactly one open pass whose reviewers include it.
+    A full id whose pass has no such reviewer is accepted when flags or the environment give the model and the harness.
+    The environment gives them through `AGT_MODEL`, `AGT_HARNESS`, or Claude Code's harness.
+    Otherwise the error names the pass's reviewers.
+  - Fill order: a flag, then the stored reviewer `--reviewer` names.
+    Then `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`, `AGT_HARNESS_VERSION` and `AGT_SESSION`.
+    Then what Claude Code's environment gives: with `CLAUDECODE=1`, the harness `claude-code`.
+    It also gives the version (the last part of `CLAUDE_CODE_EXECPATH`, when it looks like one), `CLAUDE_CODE_SESSION_ID` and `CLAUDE_EFFORT`.
+    Each source fills only what the earlier ones leave.
+    The exception is a source that names a harness different from the one already resolved.
+    That source gives no effort, version or session.
+    `AGT_EFFORT`, `AGT_HARNESS_VERSION` and `AGT_SESSION` fill unless `AGT_HARNESS` is set and names another harness than the flags or stored reviewer gave.
+    Claude Code's effort, version and session fill only when the harness is `claude-code` or still unset.
+    So `--model gpt-5 --harness codex` keeps `AGT_EFFORT` and `AGT_SESSION` but takes none of Claude Code's.
+    With `AGT_HARNESS=mine` it takes none of either.
+  - Model and detection: the model comes only from `--model`, `AGT_MODEL` or a stored `--reviewer`.
+    Claude Code does not name it, and agt cannot tell a sub-agent from the main session.
+    So set `AGT_MODEL`. Codex is not detected.
+  - Environment as author: a flag is what makes the author an agent, so `--author` never conflicts with the environment.
+    The environment alone never replaces a default author.
+    A default author is a forge login that `sync` last authenticated as, or git `user.name`.
+    With no flag, no `--author` and no default author, an environment that gives both a model and a harness becomes the author.
+    That means `AGT_MODEL` with `AGT_HARNESS`, or Claude Code.
+  - Default author: with no author flags, the author is the forge login that `sync` last authenticated as for this repository.
+    Else it is git `user.name`, which the next `sync` (or `publish`) replaces with the forge login.
+  - Errors: with none or several open passes, a bare `--reviewer` id fails and the error says so.
+    When there are open passes with reviewers, the error ends `; candidates: <run>.<pass>.<id>, ...`.
+    The list spans all passes. A long list is cut at 200 characters, and the id at 40.
+    An empty `--reviewer` fails as empty.
+    An id that is neither bare nor `<run>.<pass>.<id>` fails with `--reviewer <id>: must be <run>.<pass>.<reviewer>...`.
+    An agent author that lacks a required flag fails with an error that names `--reviewer` and the `AGT_*` variable.
+    With no flag, no git `user.name` and no environment that names an agent, the error names both routes.
+    For a human, the routes are `--author` or git `user.name`.
+    For an agent, they are `--model` (or `AGT_MODEL`) or a stored `--reviewer` (QA names `--model` and `--harness`).
+    An empty `--author` or `--fixed` fails as empty.
 - `reply --local` keeps the reply in the store only, such as the user's answer
   to a held question: `list --format prompt` shows it and `publish` never posts
   it.
@@ -533,9 +559,10 @@ agt qa approve                      # refused while anything blocks
 agt qa publish --dry-run            # as agt review publish
 ```
 
-`qa check` and `qa run end` take `--run`, or use the target's only open QA run; with none or several
-open they fail and list the open run ids. `qa run start` and the other writing commands print `id`
-(see [Commands](#commands)); `qa run end` keeps its `run` object. The tester's model, effort, harness, harness
+`qa check` and `qa run end` take `--run`. Left out, it is the target's only open QA run.
+With none or several open, they fail and list the open run ids.
+`qa run start` and the other commands that create or change a record print `id`; `qa publish` does not.
+See [Commands](#commands). `qa run end` keeps its `run` object. The tester's model, effort, harness, harness
 version and session follow the agent identity order in [Commands](#commands), including `AGT_MODEL` and the other `AGT_*` variables.
 
 `qa run start --implementer <model>` names who implemented the work under test, and

@@ -55,8 +55,8 @@ pub enum Command {
     Show { id: String },
     /// Report what is reviewed at a head. Never writes, unless `--sync` imports the PR/MR first.
     Status {
-        /// Commit to evaluate instead of the current head and work tree; any commit, also on a
-        /// branch target.
+        /// Commit to evaluate instead of the current head and work tree. Any commit works, even
+        /// on a branch target.
         #[arg(long)]
         head: Option<String>,
         /// Also print every commit, run and imported record.
@@ -280,9 +280,8 @@ pub struct AuthorArgs {
     pub harness: Option<String>,
     #[arg(long)]
     pub harness_version: Option<String>,
-    /// Stored reviewer as `<run>.<pass>.<reviewer>`, such as `rv-7k2m.c1p0.r1`, or just its id
-    /// (`r1`) when exactly one open pass has it; fills model, effort, harness and session from
-    /// the stored pass.
+    /// A stored reviewer, as `<run>.<pass>.<reviewer>` (`rv-7k2m.c1p0.r1`) or a bare id that
+    /// one open pass has. It fills model, effort, harness and session.
     #[arg(long, value_name = "ID")]
     pub reviewer: Option<String>,
     /// The harness's id for the agent author, such as the main session's id; posted comments

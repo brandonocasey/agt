@@ -1165,24 +1165,24 @@ fn the_agent_identity_env_fills_what_flags_leave() {
         ("AGT_HARNESS_VERSION", "9.9"),
         ("AGT_SESSION", "s-env"),
     ];
-    // A flag is the agent's intent; the env fills the rest.
+    // A flag is the agent's intent; the environment fills the rest.
     let who = tester(&env, &["--effort", "max"], &vars);
     assert_eq!(who["model"], "m-env");
     assert_eq!(who["effort"], "max");
     assert_eq!(who["harness"], "h-env");
     assert_eq!(who["harness_version"], "9.9");
     assert_eq!(who["session"], "s-env");
-    // Flags win over the env.
+    // Flags win over the environment.
     let who = tester(&env, &["--model", "m1", "--harness", "codex"], &vars);
     assert_eq!(who["model"], "m1");
     assert_eq!(who["harness"], "codex");
-    // The env alone is no intent: the human default stays, and `--author` never conflicts.
+    // The environment alone is no intent: the human default stays, and `--author` never conflicts.
     let who = tester(&env, &[], &vars);
     assert!(who["login"].is_string(), "{who}");
     assert!(who.get("model").is_none(), "{who}");
     let commented = env.run_with(&["comment", "--author", "al", "--body", "x"], None, &vars);
     assert_eq!(commented["thread"]["comments"][0]["author"]["login"], "al");
-    // No flag and no git user.name: the env names the agent.
+    // No flag and no git user.name: the environment names the agent.
     let who = tester(
         &env,
         &[],

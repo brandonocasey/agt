@@ -135,8 +135,8 @@ fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
     }
 }
 
-/// `id` as `<run>.<pass>.<reviewer>`: a bare reviewer id names that reviewer of the target's
-/// only open pass that has it.
+/// `id` as `<run>.<pass>.<reviewer>`. A bare id names its reviewer in the only open pass that
+/// has it.
 fn expand_reviewer_id(target: &Target, id: &str) -> Result<String> {
     if id.is_empty() || id.contains('.') {
         return Ok(id.to_owned());
@@ -253,7 +253,7 @@ pub(super) fn author(
     let stored = named
         .zip(named_pass)
         .and_then(|((_, _, id), pass)| pass.reviewers.iter().find(|reviewer| reviewer.id == id));
-    // A full id whose pass lacks the reviewer still works when the flags name the whole identity.
+    // Flags that name the whole identity accept a full id whose pass lacks the reviewer.
     let needs = |flag: &str| match (named, named_pass, stored) {
         (Some((run, pass, id)), Some(found), None) => {
             let have: Vec<&str> = found.reviewers.iter().map(|r| r.id.as_str()).collect();

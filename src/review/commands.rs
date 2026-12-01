@@ -465,8 +465,8 @@ fn fresh_id(
     }
 }
 
-/// `given`, or the only open run (or QA run, with `qa`) of the target; with none or several
-/// open, an error that lists them.
+/// The `given` run, else the target's only open run (QA run with `qa`). With none or several
+/// open, it errors and lists them.
 fn only_open_run(ctx: &Ctx, given: Option<String>, qa: bool) -> Result<String> {
     if let Some(run) = given {
         return Ok(run);

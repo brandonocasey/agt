@@ -170,9 +170,8 @@ impl Identity {
         }
     }
 
-    /// This identity with the gaps filled from `other`, except that when both name a harness and
-    /// they differ, `other`'s effort, version and session describe another harness and do not
-    /// fill.
+    /// Fills the gaps from `other`. When both name different harnesses, `other`'s effort,
+    /// version and session do not fill.
     fn or_same_harness(self, mut other: Identity) -> Identity {
         if self.harness.is_some() && other.harness.is_some() && self.harness != other.harness {
             other.effort = None;

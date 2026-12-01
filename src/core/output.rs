@@ -54,8 +54,6 @@ fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     })
 }
 
-/// The text `--pick` prints for the value at `path` of `value`: a string raw, a number or a
-/// boolean as text and an object or array as compact JSON.
 fn pick_value(value: &Value, path: &str) -> Result<String> {
     let Some(found) = lookup(value, path) else {
         let keys = match value {
@@ -73,9 +71,8 @@ fn pick_value(value: &Value, path: &str) -> Result<String> {
     })
 }
 
-/// `output` reduced to the value at `path`, for `--pick`. Text that is not a JSON document is
-/// left as it is. When `path` names nothing, the error goes to stderr and the whole `output`
-/// prints with exit status 1, because the command has already done its work.
+/// Reduces `output` to the value at `path`; text that is not JSON passes through. A missing
+/// `path` errors to stderr and prints the whole output with status 1.
 pub fn pick(output: Output, path: &str) -> Output {
     if let Output::Report(inner, code) = output {
         return Output::Report(Box::new(pick(*inner, path)), code);

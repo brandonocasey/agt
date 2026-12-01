@@ -63,8 +63,7 @@ pub(super) fn read_role_usage(source: &Path) -> Result<Vec<RoleUsage>> {
 pub(super) const USAGE_FIELDS: &str =
     "each entry takes reviewer or role, then tokens, duration_ms and tool_uses";
 
-/// One agent's spend as `pass end` and `run end` read it: its `reviewer` (pass) or `role`
-/// (run), the two names of one field.
+/// One agent's spend. `pass end` reads `reviewer` and `run end` reads `role`; each accepts both.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UsageInput {

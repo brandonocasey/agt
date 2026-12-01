@@ -144,8 +144,8 @@ pub(super) fn read_reviewers(source: Option<&Path>) -> Result<Vec<ReviewerInput>
 /// The reviewer id of the fixer, which signs fix replies. `manual` is the main session's own pass.
 pub(super) const FIX_REVIEWER: &str = "fix";
 
-/// Whether `id` is a reviewer id: a lowercase letter, then lowercase letters, digits and
-/// hyphens, so it never holds the `.` that separates a finding id's parts.
+/// Whether `id` is a reviewer id: a lowercase letter, then lowercase letters, digits or
+/// hyphens. A dot is not allowed, since it separates a finding id's parts.
 fn is_reviewer_id(id: &str) -> bool {
     let mut chars = id.chars();
     chars.next().is_some_and(|first| first.is_ascii_lowercase())
