@@ -85,6 +85,8 @@ fn bad_usage_exits_2() {
         &["--file", "f", "--gone", "1"],
         &["--gone", "0"],
         &["--gone=-1"],
+        &["--"],
+        &["--timeout", "1", "--"],
     ] {
         assert_eq!(wait(&env, args).0, Some(2), "{args:?}");
     }
@@ -191,6 +193,20 @@ fn match_waits_for_text_in_a_file() {
 }
 
 #[test]
+fn match_needs_a_regular_file() {
+    let env = Env::new();
+    let fifo = env.path("run.fifo");
+    let path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    // Reading a FIFO blocks until a writer opens it, so this would never reach the deadline.
+    assert_timed_out(&env, &["--match", ".", "--file", fifo.to_str().unwrap()]);
+    let dir = env.path("run.dir");
+    std::fs::create_dir(&dir).unwrap();
+    assert_timed_out(&env, &["--match", ".*", "--file", dir.to_str().unwrap()]);
+}
+
+#[test]
 fn match_treats_crlf_as_a_line_end() {
     let env = Env::new();
     let path = env.path("run.log");
@@ -212,6 +228,15 @@ fn gone_waits_for_a_process_to_exit() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert_met(&env, &["--gone", &pid]);
+}
+
+#[test]
+fn gone_counts_another_users_process_as_running() {
+    // Pid 1 belongs to root: `kill` fails with EPERM and agt cannot inspect it.
+    if unsafe { libc::getuid() } == 0 {
+        return;
+    }
+    assert_timed_out(&Env::new(), &["--gone", "1"]);
 }
 
 #[test]
@@ -241,6 +266,28 @@ fn gone_matching_waits_for_no_process_with_the_command_line() {
     unsafe { libc::kill(-child.id().cast_signed(), libc::SIGKILL) };
     child.wait().unwrap();
     assert_met(&env, &["--gone-matching", &marker]);
+}
+
+#[test]
+fn gone_matching_ignores_other_agt_wait_processes() {
+    let env = Env::new();
+    let marker = format!("agt-wait-marker-{}", std::process::id());
+    // Another wait whose command line holds the marker and which stays running.
+    let mut other = env
+        .bin(&env.repo)
+        .args([
+            "wait",
+            "--timeout",
+            "30",
+            "--exists",
+            &format!("/nonexistent/{marker}"),
+        ])
+        .spawn()
+        .unwrap();
+    let (code, out) = wait_1s(&env, &["--gone-matching", &marker]);
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert_eq!((code, out.starts_with(DONE)), (Some(0), true), "{out}");
 }
 
 #[test]

@@ -38,18 +38,31 @@ mod os {
     }
 
     pub fn pids() -> Vec<i32> {
+        pids_checked().unwrap_or_default()
+    }
+
+    pub fn pids_checked() -> std::io::Result<Vec<i32>> {
         let uid = unsafe { libc::getuid() };
-        let Ok(entries) = fs::read_dir("/proc") else {
-            return Vec::new();
-        };
-        entries
+        Ok(fs::read_dir("/proc")?
             .flatten()
             .filter_map(|entry| {
                 let pid = entry.file_name().to_str()?.parse().ok()?;
                 use std::os::unix::fs::MetadataExt;
                 (entry.metadata().ok()?.uid() == uid).then_some(pid)
             })
-            .collect()
+            .collect())
+    }
+
+    /// Whether the process has exited and waits for its parent to reap it. A process whose
+    /// state cannot be read is not a zombie.
+    pub fn is_zombie(pid: i32) -> bool {
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        // The command name may hold spaces and parentheses; the state follows the last `)`.
+        stat.rfind(')')
+            .and_then(|end| stat.get(end + 2..))
+            .is_some_and(|rest| rest.starts_with('Z'))
     }
 
     pub fn cwds() -> std::io::Result<Vec<(i32, std::path::PathBuf)>> {
@@ -156,7 +169,7 @@ mod os {
         pids_checked().unwrap_or_default()
     }
 
-    fn pids_checked() -> std::io::Result<Vec<i32>> {
+    pub fn pids_checked() -> std::io::Result<Vec<i32>> {
         // proc_listallpids returns a PID count, while its buffer size is in bytes.
         // https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c
         let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
@@ -224,6 +237,16 @@ mod os {
 
     fn info(pid: i32) -> Option<libc::proc_bsdinfo> {
         info_checked(pid).ok()
+    }
+
+    /// Whether the process has exited and waits for its parent to reap it. macOS reports a
+    /// zombie that `kill` still finds as "no such process" to `proc_pidinfo`; any other failure
+    /// to read the state is not a zombie.
+    pub fn is_zombie(pid: i32) -> bool {
+        match info_checked(pid) {
+            Ok(info) => info.pbi_status == libc::SZOMB,
+            Err(error) => error.raw_os_error() == Some(libc::ESRCH),
+        }
     }
 
     /// argv and environment from `KERN_PROCARGS2`: argc, the exec path, padding, argv, env.
@@ -370,6 +393,12 @@ pub fn read(pid: i32) -> Option<Proc> {
 pub fn pids() -> Vec<i32> {
     os::pids()
 }
+
+/// Like [`pids`], but an error when the process table cannot be read.
+pub fn pids_checked() -> std::io::Result<Vec<i32>> {
+    os::pids_checked()
+}
+
 /// The directories where Claude Code records live sessions as `<pid>.json`: `sessions` in
 /// each Claude Code profile directory.
 pub fn session_dirs() -> Vec<PathBuf> {
@@ -428,6 +457,12 @@ pub fn exists(pid: i32) -> bool {
     pid > 0
         && (unsafe { libc::kill(pid, 0) } == 0
             || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+/// Whether the process is gone: `kill(pid, 0)` fails with ESRCH, or the process has exited and
+/// is a zombie. A process this user cannot signal (EPERM) or inspect still counts as running.
+pub fn is_gone(pid: i32) -> bool {
+    !exists(pid) || os::is_zombie(pid)
 }
 
 /// A running Claude Code session and its record.
@@ -588,5 +623,18 @@ mod tests {
         }
         let other = serde_json::json!({ "procStart": lstart(start - 7200 - 600, true) });
         assert_eq!(record_matches(&other, &proc), Some(false));
+    }
+
+    #[test]
+    fn a_process_is_gone_only_when_it_no_longer_exists() {
+        assert!(!is_gone(std::process::id().cast_signed()));
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id().cast_signed();
+        child.wait().unwrap();
+        assert!(is_gone(pid));
+        // Pid 1 belongs to root, so `kill` fails with EPERM and `read` cannot inspect it.
+        if unsafe { libc::getuid() } != 0 {
+            assert!(!is_gone(1));
+        }
     }
 }

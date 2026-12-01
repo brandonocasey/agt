@@ -1909,13 +1909,17 @@ condition; the file and process ones are checked in agt, without starting a shel
 - `--match REGEX --file PATH`: the regular expression matches somewhere in the whole text of the
   file, which is read as one string. `^` and `$` match at each line start and end (`$` also before
   `\r\n`), so a pattern can span lines and an empty file matches `^$`. A missing or unreadable
-  file is not yet (`agt wait --match '^exit ' --file run.log`). `--file` is accepted only with
-  `--match`.
-- `--gone PID`: no process has that id, or it has exited and only waits to be reaped (a zombie); PID
-  must be 1 or more; a process of another user counts as running (`agt wait --gone 4242`).
-- `--gone-matching REGEX`: no running process has a command line matching the expression; agt and
-  its parent processes never count (`agt wait --gone-matching 'cargo build'`).
+  file, or a path that is not a regular file (a FIFO, device or directory), is not yet
+  (`agt wait --match '^exit ' --file run.log`). `--file` is accepted only with `--match`.
+- `--gone PID`: no process has that id (`kill` fails with ESRCH), or it has exited and only waits
+  to be reaped (a zombie); PID must be 1 or more. A process agt cannot signal or inspect, such as
+  one of another user, counts as running (`agt wait --gone 4242`).
+- `--gone-matching REGEX`: no running process of this user has a command line matching the
+  expression; processes of other users are not seen. agt, its parent processes and other
+  `agt wait` processes never count (`agt wait --gone-matching 'cargo build'`). If agt cannot list
+  processes it warns once on stderr with the cause and keeps waiting until `--timeout`.
 - `-- CHECK [ARGS...]`: the command succeeds, its output discarded (`agt wait -- test -d dist`).
+  A `--` with no command after it is a usage error.
 
 With no condition, `agt wait --timeout N` sleeps `N` seconds and exits 0 (`agt wait: slept Ns`).
 Exit status: 0 the condition held (`agt wait: done after Ns`), 3 `--timeout` passed first

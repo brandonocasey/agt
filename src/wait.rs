@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use regex::{Regex, RegexBuilder};
 
-use crate::core::agents;
+use crate::core::agents::{self, Proc};
 use crate::core::error::{Error, Result};
-use crate::core::output::{Output, TIMED_OUT};
+use crate::core::output::{FAILED, Output, TIMED_OUT};
 use crate::core::process::{self, Polled};
 
 #[derive(Args)]
@@ -53,8 +53,8 @@ pub struct Cli {
     /// Done once the process with this id no longer exists.
     #[arg(long, value_name = "PID", group = "condition", value_parser = clap::value_parser!(i32).range(1..))]
     gone: Option<i32>,
-    /// Done once no running process has a command line matching this regular expression; agt and
-    /// its parent processes never count.
+    /// Done once no running process of this user has a command line matching this regular
+    /// expression; agt, its parent processes and other `agt wait` processes never count.
     #[arg(long, value_name = "REGEX", group = "condition")]
     gone_matching: Option<Regex>,
     /// The check and its arguments, after `--`. Its output is discarded.
@@ -99,27 +99,42 @@ fn line_regex(text: &str) -> std::result::Result<Regex, regex::Error> {
     RegexBuilder::new(text).multi_line(true).crlf(true).build()
 }
 
+/// Whether the text of `file` matches `pattern`. A path that is not a regular file is not yet
+/// matching: reading a FIFO would block until a writer opens it.
 fn file_matches(pattern: &Regex, file: &Path) -> bool {
-    std::fs::read(file).is_ok_and(|bytes| pattern.is_match(&String::from_utf8_lossy(&bytes)))
+    file.metadata().is_ok_and(|meta| meta.is_file())
+        && std::fs::read(file).is_ok_and(|bytes| pattern.is_match(&String::from_utf8_lossy(&bytes)))
 }
 
-/// Whether no process outside `skip` has a command line matching `pattern`.
-fn none_matching(pattern: &Regex, skip: &[i32]) -> bool {
-    !agents::pids()
-        .into_iter()
-        .filter(|pid| !skip.contains(pid))
-        .filter_map(agents::read)
-        .any(|proc| pattern.is_match(&proc.args))
-}
-
-/// Whether the process is gone or only a zombie. `kill` succeeds for processes of this user,
-/// which `agents::read` can inspect and reports as `None` once they exit; EPERM marks another
-/// user's process, whose state is unknown, so it counts as running.
-fn is_gone(pid: i32) -> bool {
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return agents::read(pid).is_none();
+/// Whether `proc` is an `agt wait` started by the `agt` program named `agt_comm`, skipping the
+/// global `-C DIR` before the subcommand.
+fn is_agt_wait(proc: &Proc, agt_comm: &str) -> bool {
+    if proc.comm != agt_comm {
+        return false;
     }
-    std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM)
+    let mut words = proc.args.split(' ').skip(1);
+    while let Some(word) = words.next() {
+        if matches!(word, "-C" | "--directory") {
+            words.next();
+        } else if !word.starts_with('-') {
+            return word == "wait";
+        }
+    }
+    false
+}
+
+/// Whether no process that `ignored` leaves in `pids` has a command line matching `pattern`.
+/// A process table that could not be read is an error, never an empty one.
+fn none_matching(
+    pattern: &Regex,
+    ignored: impl Fn(&Proc) -> bool,
+    pids: std::io::Result<Vec<i32>>,
+) -> std::io::Result<bool> {
+    Ok(!pids?
+        .into_iter()
+        .filter_map(agents::read)
+        .filter(|proc| !ignored(proc))
+        .any(|proc| pattern.is_match(&proc.args)))
 }
 
 fn passes(check: &[OsString], deadline: Instant) -> bool {
@@ -132,15 +147,27 @@ fn passes(check: &[OsString], deadline: Instant) -> bool {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
+    // `last` cannot tell `agt wait --` from `agt wait`, and a check that expands to nothing
+    // MUST NOT read as a condition that holds.
+    if cli.check.is_empty() && std::env::args_os().any(|arg| arg == "--") {
+        return Ok(Output::Failure(
+            Error("a check is required after `--`".into()),
+            FAILED,
+        ));
+    }
     let (condition, timeout, interval) = cli.condition();
     if matches!(condition, Condition::Sleep) {
         std::thread::sleep(Duration::from_secs(timeout));
         return Ok(Output::Text(format!("agt wait: slept {timeout}s\n")));
     }
-    let skip = match condition {
-        Condition::GoneMatching(_) => agents::lineage(),
-        _ => Vec::new(),
+    let (skip, agt_comm) = match condition {
+        Condition::GoneMatching(_) => (
+            agents::lineage(),
+            agents::read(std::process::id().cast_signed()).map_or_else(String::new, |own| own.comm),
+        ),
+        _ => (Vec::new(), String::new()),
     };
+    let mut warned = false;
     let start = Instant::now();
     let polled = process::poll_until(
         Duration::from_secs(timeout),
@@ -148,15 +175,29 @@ pub fn run(cli: Cli) -> Result<Output> {
         |deadline| {
             let met = match &condition {
                 Condition::Sleep => false,
-                // A check that passes after the deadline passed only because it was killed.
+                // A check that exits 0 after the deadline does not count.
                 Condition::Check(check) => passes(check, deadline) && Instant::now() < deadline,
                 Condition::Exists(path) => path.exists(),
                 Condition::Nonempty(path) => path
                     .metadata()
                     .is_ok_and(|meta| meta.is_file() && meta.len() > 0),
                 Condition::Match(pattern, file) => file_matches(pattern, file),
-                Condition::Gone(pid) => is_gone(*pid),
-                Condition::GoneMatching(pattern) => none_matching(pattern, &skip),
+                Condition::Gone(pid) => agents::is_gone(*pid),
+                Condition::GoneMatching(pattern) => {
+                    let ignored =
+                        |proc: &Proc| skip.contains(&proc.pid) || is_agt_wait(proc, &agt_comm);
+                    none_matching(pattern, ignored, agents::pids_checked()).unwrap_or_else(
+                        |error| {
+                            if !warned {
+                                warned = true;
+                                eprintln!(
+                                    "agt: warning: cannot list processes ({error}); waiting until the timeout"
+                                );
+                            }
+                            false
+                        },
+                    )
+                }
             };
             Ok::<_, Error>(met.then_some(()))
         },
@@ -169,4 +210,46 @@ pub fn run(cli: Cli) -> Result<Output> {
         Polled::TimedOut => Output::Text(format!("agt wait: condition not met after {timeout}s\n"))
             .exiting(TIMED_OUT),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proc(comm: &str, args: &str) -> Proc {
+        Proc {
+            pid: 1,
+            ppid: 0,
+            start: 0,
+            start_key: 0,
+            comm: comm.into(),
+            cmd: String::new(),
+            args: args.into(),
+            claude_pid: None,
+        }
+    }
+
+    #[test]
+    fn an_unreadable_process_table_is_not_an_empty_one() {
+        let anything = Regex::new("x").unwrap();
+        let unreadable = Err(std::io::Error::other("no process table"));
+        assert!(none_matching(&anything, |_| false, unreadable).is_err());
+        assert!(none_matching(&anything, |_| false, Ok(Vec::new())).unwrap());
+    }
+
+    #[test]
+    fn agt_wait_is_found_after_global_options() {
+        for (args, expected) in [
+            ("agt wait --gone-matching x", true),
+            ("/bin/agt -C /tmp/a wait -- true", true),
+            ("agt --directory d wait", true),
+            ("agt --offline wait", true),
+            ("agt ci wait x", false),
+            ("agt wait", true),
+            ("agt", false),
+        ] {
+            assert_eq!(is_agt_wait(&proc("agt", args), "agt"), expected, "{args}");
+        }
+        assert!(!is_agt_wait(&proc("sh", "agt wait"), "agt"));
+    }
 }
