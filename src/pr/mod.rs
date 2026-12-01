@@ -377,8 +377,7 @@ pub fn run(cli: Cli, gates: &dyn Gates) -> Result<(Output, Option<String>)> {
     let repo = Repo::discover()?;
     let provider = provider(&repo, &cli, gates)?;
     let mut merged_text = None;
-    let output = execute(&*provider, &repo, cli.command, &mut merged_text)
-        .map_err(|error| provider.explain(error))?;
+    let output = execute(&*provider, &repo, cli.command, &mut merged_text)?;
     Ok((output, merged_text))
 }
 

@@ -1,6 +1,7 @@
 //! How a [`Request`] reaches a host through a CLI (`gh`, `glab`, `tea`) that holds its own login.
 //! Services build requests; the transport parses replies and extracts failure status codes.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::ErrorKind;
@@ -15,24 +16,13 @@ use serde_json::Value;
 use crate::core::env;
 use crate::core::error::{Error, ctx};
 use crate::core::process;
-use crate::forge::service::{self, Endpoint, Pagination, Request, Var};
+use crate::forge::service::{self, Endpoint, Pagination, Request, SERVICES, Var};
 use crate::store::model::Forge;
 
 /// A successful reply (status 2xx); a non-2xx status is a [`TransportError`].
 pub struct Response {
-    /// Lowercase names. Empty for a CLI, which prints no headers.
-    pub headers: Vec<(String, String)>,
     /// `null` for an empty reply; every item of all pages for a paginated request.
     pub body: Value,
-}
-
-impl Response {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -73,8 +63,10 @@ impl From<TransportError> for Error {
 
 pub trait Transport {
     fn send(&self, request: &Request) -> std::result::Result<Response, TransportError>;
-    /// What a dry run shows for a request.
-    fn render(&self, request: &Request) -> Vec<String>;
+    /// What a dry run shows for a request; nothing for a transport that has no command line.
+    fn render(&self, _request: &Request) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 impl dyn Transport + '_ {
@@ -87,7 +79,7 @@ impl dyn Transport + '_ {
     }
 
     /// Every item of a paginated read, page by page as `pagination` says. `GraphqlCursor` is the
-    /// service's own loop.
+    /// service's own loop over a [`GraphqlPager`].
     pub fn items(
         &self,
         request: &Request,
@@ -121,30 +113,17 @@ impl dyn Transport + '_ {
 
 /// The request for the page after `response`, if the strategy says there is one.
 fn next_page(pagination: &Pagination, request: &Request, response: &Response) -> Option<Request> {
-    let Endpoint::Rest(path) = &request.endpoint else {
+    let (Pagination::PageNumbers(size), Endpoint::Rest(path)) = (pagination, &request.endpoint)
+    else {
         return None;
     };
-    let url = match pagination {
-        Pagination::LinkHeader => next_link(response.header("link")?)?,
-        Pagination::NextUrlInBody(pointer) => response.body.pointer(pointer)?.as_str()?.to_owned(),
-        Pagination::ContinuationHeader(name) => {
-            let token = response.header(name).filter(|token| !token.is_empty())?;
-            let base = path.split("&continuationToken=").next().unwrap_or(path);
-            let sep = if base.contains('?') { '&' } else { '?' };
-            format!("{base}{sep}continuationToken={token}")
-        }
-        Pagination::PageNumbers(size) => {
-            // A page shorter than the size is the last one.
-            if response.body.as_array()?.len() < *size {
-                return None;
-            }
-            let (before, page) = path.rsplit_once("page=")?;
-            format!("{before}page={}", page.parse::<usize>().ok()? + 1)
-        }
-        Pagination::GraphqlCursor | Pagination::CliPaginate => return None,
-    };
+    // A page shorter than the size is the last one.
+    if response.body.as_array()?.len() < *size {
+        return None;
+    }
+    let (before, page) = path.rsplit_once("page=")?;
     Some(Request {
-        endpoint: Endpoint::Rest(url),
+        endpoint: Endpoint::Rest(format!("{before}page={}", page.parse::<usize>().ok()? + 1)),
         ..request.clone()
     })
 }
@@ -166,16 +145,88 @@ fn first_page(request: Request, size: usize) -> Request {
     }
 }
 
-/// The `rel="next"` URL of a `Link` header.
-fn next_link(header: &str) -> Option<String> {
-    header.split(',').find_map(|part| {
-        let (url, params) = part.split_once(';')?;
-        let is_next = params
-            .split(';')
-            .any(|param| param.trim().replace(' ', "") == "rel=\"next\"");
-        let url = url.trim().strip_prefix('<')?.strip_suffix('>')?;
-        is_next.then(|| url.to_owned())
-    })
+/// Reads a GraphQL connection page by page. It owns the cursor variable and stops with an error
+/// when the host sends a cursor it sent before, which would loop forever.
+pub struct GraphqlPager<'a> {
+    transport: &'a dyn Transport,
+    /// Names the service in errors.
+    forge: Forge,
+    vars: Vec<Var>,
+    cursor_var: &'static str,
+    /// Where in `vars` the cursor goes; the end unless [`GraphqlPager::cursor_before`] says so.
+    cursor_slot: usize,
+    cursor: Option<String>,
+    seen: HashSet<String>,
+}
+
+impl<'a> GraphqlPager<'a> {
+    /// A pager that sends `vars` and the variable `cursor_var` from the second page on.
+    pub fn new(
+        transport: &'a dyn Transport,
+        forge: Forge,
+        cursor_var: &'static str,
+        vars: Vec<Var>,
+    ) -> Self {
+        Self {
+            transport,
+            forge,
+            cursor_slot: vars.len(),
+            vars,
+            cursor_var,
+            cursor: None,
+            seen: HashSet::new(),
+        }
+    }
+
+    /// Puts the cursor before the variable at index `slot` of `vars`.
+    pub fn cursor_before(mut self, slot: usize) -> Self {
+        self.cursor_slot = slot;
+        self
+    }
+
+    /// Whether a cursor was set, so the page to read is not the first.
+    pub fn started(&self) -> bool {
+        self.cursor.is_some()
+    }
+
+    /// The reply for the current page.
+    pub fn read(&self) -> std::result::Result<Value, TransportError> {
+        let mut vars = self.vars.clone();
+        if let Some(cursor) = &self.cursor {
+            vars.insert(self.cursor_slot, Var::text(self.cursor_var, cursor.clone()));
+        }
+        self.transport.json(&Request::graphql(vars))
+    }
+
+    /// Moves to the page after `connection`, the object with `pageInfo`; `false` after the last.
+    pub fn advance(&mut self, connection: &Value) -> std::result::Result<bool, TransportError> {
+        let name = service::kind(self.forge).name;
+        let has_next = connection
+            .pointer("/pageInfo/hasNextPage")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| {
+                TransportError::new(format!(
+                    "{name} connection has no boolean pageInfo.hasNextPage"
+                ))
+            })?;
+        if !has_next {
+            return Ok(false);
+        }
+        let cursor = connection
+            .pointer("/pageInfo/endCursor")
+            .and_then(Value::as_str)
+            .filter(|cursor| !cursor.is_empty())
+            .ok_or_else(|| {
+                TransportError::new(format!("{name} connection has no next page cursor"))
+            })?;
+        if !self.seen.insert(cursor.to_owned()) {
+            return Err(TransportError::new(format!(
+                "{name} connection repeated a page cursor"
+            )));
+        }
+        self.cursor = Some(cursor.to_owned());
+        Ok(true)
+    }
 }
 
 /// When the forge calls of the current command must be done. Only the auto-sync of a read sets
@@ -208,7 +259,12 @@ pub struct Cli {
     program: OsString,
     name: &'static str,
     env: Vec<(&'static str, String)>,
+    /// The host the tool is logged in to, for the login command a failure names.
+    host: Option<String>,
 }
+
+/// Words in a tool's error text that say it has no usable login.
+const LOGIN_MARKERS: &[&str] = &["auth login", "login add", "not logged in"];
 
 impl Cli {
     pub fn gh(host: &str) -> Self {
@@ -217,12 +273,14 @@ impl Cli {
             program: env::value_or("AGT_GH_BIN", name),
             name,
             env: vec![("GH_HOST", host.to_owned())],
+            host: Some(host.to_owned()),
         }
     }
 
     pub fn glab(host: &str) -> Self {
         Self {
             env: vec![("GITLAB_HOST", host.to_owned())],
+            host: Some(host.to_owned()),
             ..Self::glab_configured()
         }
     }
@@ -234,6 +292,7 @@ impl Cli {
             program: env::value_or("AGT_GLAB_BIN", name),
             name,
             env: Vec::new(),
+            host: None,
         }
     }
 
@@ -244,6 +303,7 @@ impl Cli {
             program: env::value_or("AGT_TEA_BIN", name),
             name,
             env: Vec::new(),
+            host: None,
         }
     }
 
@@ -254,6 +314,7 @@ impl Cli {
             program: env::value_or(over, name),
             name,
             env: Vec::new(),
+            host: None,
         }
     }
 
@@ -294,18 +355,45 @@ impl Cli {
         let output = captured.output;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(TransportError {
+            return Err(self.with_login_hint(TransportError {
                 status: status_in(&stderr),
                 message: format!(
                     "{name} {} failed: {}",
                     args.first().copied().unwrap_or_default(),
                     stderr.trim()
                 ),
-            });
+            }));
         }
         captured.input.map_err(ctx(format!("write to {name}")))?;
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         Ok((output.stdout, stderr))
+    }
+
+    /// `error` with the exact login command when the host refused the login (401) or the tool
+    /// says it has none.
+    fn with_login_hint(&self, mut error: TransportError) -> TransportError {
+        let Some(kind) = SERVICES.iter().find(|kind| kind.tool == self.name) else {
+            return error;
+        };
+        let command = kind.login_command(self.host.as_deref());
+        let logged_out = error.status == Some(401)
+            || LOGIN_MARKERS
+                .iter()
+                .any(|marker| error.message.contains(marker));
+        if logged_out && !error.message.contains(&command) {
+            error.message = format!("{}\nlog in with `{command}`", error.message);
+        }
+        error
+    }
+
+    /// The error for a tool that did not start; a missing one says where to install it.
+    fn spawn_failed(&self, error: &std::io::Error) -> TransportError {
+        let mut message = format!("run {}: {error}", self.name);
+        let kind = SERVICES.iter().find(|kind| kind.tool == self.name);
+        if let Some(kind) = kind.filter(|_| error.kind() == ErrorKind::NotFound) {
+            message = format!("{message}\ninstall {} from {}", self.name, kind.install);
+        }
+        TransportError::new(message)
     }
 
     fn capture(
@@ -323,7 +411,7 @@ impl Cli {
         )
         .map_err(|error| match deadline {
             Some((_, limit)) if error.kind() == ErrorKind::TimedOut => timed_out(self.name, limit),
-            _ => TransportError::new(format!("run {}: {error}", self.name)),
+            _ => self.spawn_failed(&error),
         })
     }
 }
@@ -369,8 +457,9 @@ impl TeaHost {
                     .map(|login| login.name.clone())
                     .ok_or_else(|| {
                         TransportError::new(format!(
-                            "tea has no login for {host}: run `tea login add --url https://{host}`",
-                            host = self.host
+                            "tea has no login for {}: run `{}`",
+                            self.host,
+                            service::kind(Forge::Forgejo).login_command(Some(&self.host))
                         ))
                     })
             })
@@ -398,7 +487,10 @@ impl CliTransport {
 
     pub fn tea(host: &str) -> Self {
         Self {
-            cli: Cli::tea(),
+            cli: Cli {
+                host: Some(host.to_owned()),
+                ..Cli::tea()
+            },
             forge: Forge::Forgejo,
             tea: Some(TeaHost {
                 host: host.to_owned(),
@@ -472,10 +564,9 @@ impl Transport for CliTransport {
         if self.tea.is_some()
             && let Some(refusal) = tea_refusal(&stderr, &output)
         {
-            return Err(refusal);
+            return Err(self.cli.with_login_hint(refusal));
         }
         Ok(Response {
-            headers: Vec::new(),
             body: read_body(self.cli.name, request, &output)?,
         })
     }
@@ -816,6 +907,7 @@ mod tests {
         let tool = Cli {
             program: "sh".into(),
             name: "test forge",
+            host: None,
             env: [
                 "HOME",
                 "XDG_STATE_HOME",
@@ -1049,13 +1141,8 @@ mod tests {
             let first = ((page - 1) * limit).min(self.total);
             let last = (first + limit).min(self.total);
             Ok(Response {
-                headers: Vec::new(),
                 body: Value::Array((first + 1..=last).map(|number| json!(number)).collect()),
             })
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
         }
     }
 
@@ -1101,6 +1188,133 @@ mod tests {
         assert_eq!((items.len(), asked.len()), (50, 2));
         let (items, asked) = read_numbered(1);
         assert_eq!((items.len(), asked.len()), (1, 1));
+    }
+
+    /// A host that answers every read with a page whose `endCursor` is `cursor`, and whose
+    /// `hasNextPage` is true for the first `pages` reads.
+    struct Cursors {
+        cursor: Vec<&'static str>,
+        asked: RefCell<Vec<Option<String>>>,
+    }
+
+    impl Transport for Cursors {
+        fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
+            let Endpoint::Graphql(vars) = &request.endpoint else {
+                unreachable!()
+            };
+            let mut asked = self.asked.borrow_mut();
+            asked.push(
+                vars.iter()
+                    .find(|var| var.name == "after")
+                    .map(|var| var.value.clone()),
+            );
+            let next = self.cursor.get(asked.len() - 1);
+            Ok(Response {
+                body: json!({"pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}}),
+            })
+        }
+    }
+
+    fn read_cursors(
+        cursor: Vec<&'static str>,
+    ) -> (
+        std::result::Result<usize, TransportError>,
+        Vec<Option<String>>,
+    ) {
+        let host = Cursors {
+            cursor,
+            asked: RefCell::new(Vec::new()),
+        };
+        let transport: &dyn Transport = &host;
+        let mut pager = GraphqlPager::new(
+            transport,
+            Forge::Github,
+            "after",
+            vec![Var::text("query", "q")],
+        );
+        let mut reads = 0;
+        let result = loop {
+            let page = match pager.read() {
+                Ok(page) => page,
+                Err(error) => break Err(error),
+            };
+            reads += 1;
+            match pager.advance(&page) {
+                Ok(true) => {}
+                Ok(false) => break Ok(reads),
+                Err(error) => break Err(error),
+            }
+        };
+        (result, host.asked.into_inner())
+    }
+
+    #[test]
+    fn a_graphql_pager_sends_each_cursor_once_until_the_last_page() {
+        let (result, asked) = read_cursors(vec!["a", "b"]);
+        assert_eq!(result.unwrap(), 3);
+        assert_eq!(asked, [None, Some("a".into()), Some("b".into())]);
+    }
+
+    #[test]
+    fn a_graphql_pager_stops_with_an_error_on_a_repeated_cursor() {
+        let (result, asked) = read_cursors(vec!["a", "b", "a", "c"]);
+        let error = result.unwrap_err();
+        assert!(error.message.contains("repeated a page cursor"), "{error}");
+        assert_eq!(asked.len(), 3);
+    }
+
+    #[test]
+    fn a_login_failure_names_the_login_command_for_its_host() {
+        let tool = |name, host: Option<&str>| Cli {
+            program: "sh".into(),
+            name,
+            env: Vec::new(),
+            host: host.map(str::to_owned),
+        };
+        let fails = |cli: &Cli, stderr: &str| {
+            cli.run(&["-c", &format!("echo '{stderr}' >&2; exit 1")], None)
+                .unwrap_err()
+                .message
+        };
+        let gh = fails(
+            &tool("gh", Some("ghe.test")),
+            "gh: Requires authentication (HTTP 401)",
+        );
+        assert!(gh.contains("`gh auth login --hostname ghe.test`"), "{gh}");
+        let glab = fails(
+            &tool("glab", Some("lab.test")),
+            "To log in, run: glab auth login",
+        );
+        assert!(
+            glab.contains("`glab auth login --hostname lab.test`"),
+            "{glab}"
+        );
+        let tea = fails(&tool("tea", Some("git.test")), "tea: not logged in");
+        assert!(
+            tea.contains("`tea login add --url https://git.test`"),
+            "{tea}"
+        );
+        let other = fails(&tool("gh", Some("ghe.test")), "gh: Not Found (HTTP 404)");
+        assert!(!other.contains("auth login"), "{other}");
+        let git = fails(&tool("git", None), "fatal: HTTP 401");
+        assert!(!git.contains("login"), "{git}");
+    }
+
+    #[test]
+    fn a_missing_tool_names_where_to_install_it() {
+        let tool = |name| Cli {
+            program: "/no/such/tool".into(),
+            name,
+            env: Vec::new(),
+            host: None,
+        };
+        let tea = tool("tea").run(&[], None).unwrap_err().message;
+        assert!(
+            tea.contains("install tea from https://gitea.com/gitea/tea"),
+            "{tea}"
+        );
+        let git = tool("git").run(&[], None).unwrap_err().message;
+        assert!(!git.contains("install"), "{git}");
     }
 
     #[test]
@@ -1188,94 +1402,5 @@ mod tests {
         for transient in [None, Some(408), Some(429), Some(500), Some(502), Some(503)] {
             assert!(!status(transient).refused(), "{transient:?}");
         }
-    }
-
-    struct Pages {
-        replies: RefCell<Vec<Response>>,
-        seen: RefCell<Vec<String>>,
-    }
-
-    impl Transport for Pages {
-        fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
-            let Endpoint::Rest(path) = &request.endpoint else {
-                unreachable!()
-            };
-            self.seen.borrow_mut().push(path.clone());
-            Ok(self.replies.borrow_mut().remove(0))
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
-        }
-    }
-
-    fn page(headers: &[(&str, &str)], body: Value) -> Response {
-        Response {
-            headers: headers
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-                .collect(),
-            body,
-        }
-    }
-
-    fn pages(replies: Vec<Response>) -> Pages {
-        Pages {
-            replies: RefCell::new(replies),
-            seen: RefCell::new(Vec::new()),
-        }
-    }
-
-    #[test]
-    fn link_headers_are_followed() {
-        let transport = pages(vec![
-            page(
-                &[(
-                    "link",
-                    "<https://h/a?page=2>; rel=\"next\", <https://h/a?page=9>; rel=\"last\"",
-                )],
-                json!([1, 2]),
-            ),
-            page(
-                &[("link", "<https://h/a?page=1>; rel=\"prev\"")],
-                json!([3]),
-            ),
-        ]);
-        let transport: &dyn Transport = &transport;
-        let items = transport
-            .items(&rest(Method::Get, "a", None), &Pagination::LinkHeader)
-            .unwrap();
-        assert_eq!(items, [json!(1), json!(2), json!(3)]);
-    }
-
-    #[test]
-    fn next_urls_in_the_body_are_followed() {
-        let strategy = Pagination::NextUrlInBody("/next");
-        let request = rest(Method::Get, "a", None);
-        let reply = page(&[], json!({ "values": [1], "next": "https://h/a?p=2" }));
-        assert_eq!(
-            next_page(&strategy, &request, &reply).map(|next| next.endpoint),
-            Some(Endpoint::Rest("https://h/a?p=2".into()))
-        );
-        assert!(next_page(&strategy, &request, &page(&[], json!({ "values": [] }))).is_none());
-    }
-
-    #[test]
-    fn continuation_tokens_are_appended_once() {
-        let strategy = Pagination::ContinuationHeader("x-ms-continuationtoken");
-        let request = rest(Method::Get, "a?top=100", None);
-        let reply = page(&[("x-ms-continuationtoken", "t1")], json!([]));
-        let next = next_page(&strategy, &request, &reply).unwrap();
-        assert_eq!(
-            next.endpoint,
-            Endpoint::Rest("a?top=100&continuationToken=t1".into())
-        );
-        let reply = page(&[("x-ms-continuationtoken", "t2")], json!([]));
-        let again = next_page(&strategy, &next, &reply).unwrap();
-        assert_eq!(
-            again.endpoint,
-            Endpoint::Rest("a?top=100&continuationToken=t2".into())
-        );
-        assert!(next_page(&strategy, &again, &page(&[], json!([]))).is_none());
     }
 }

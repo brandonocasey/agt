@@ -2014,7 +2014,10 @@ fn upload_names_a_logged_out_glab_as_other_commands_do() {
         "glab: 401 Unauthorized (HTTP 401)",
     );
     let message = err(&env, &["upload", "a.png"]);
-    assert!(message.contains("glab is not authenticated"), "{message}");
+    assert!(
+        message.contains("glab auth login --hostname gitlab.com"),
+        "{message}"
+    );
     assert!(message.contains("upload of a.png failed"), "{message}");
 }
 

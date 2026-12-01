@@ -10,6 +10,7 @@ use std::fs;
 use super::gates::Gates;
 use super::intent;
 use super::provider::{At, Capabilities, Filter, Outcome, Provider};
+use super::remote::Remote;
 use super::{How, Native, Pr, State};
 use crate::core::error::{Error, Result, fail};
 use crate::core::shell::quote;
@@ -244,24 +245,12 @@ fn branch_of(at: &At) -> Result<&str> {
 }
 
 impl Provider for Local<'_> {
-    fn at(&self, text: &str) -> Result<At> {
-        Ok(At::Branch(text.to_owned()))
+    fn remote(&self) -> Option<&Remote> {
+        None
     }
 
     fn key(&self, at: &At) -> String {
         format!("{}#{}", self.common, at.id())
-    }
-
-    fn place(&self) -> String {
-        "this repository".to_owned()
-    }
-
-    fn allow_write(&self, _what: &str) -> Result<()> {
-        Ok(())
-    }
-
-    fn explain(&self, error: Error) -> Error {
-        error
     }
 
     fn capabilities(&self) -> Capabilities {

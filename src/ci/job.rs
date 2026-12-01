@@ -16,6 +16,8 @@ use crate::forge::{forgejo, github, gitlab};
 use crate::git::Repo;
 use crate::store::model::Forge;
 
+const ACCEPTED_JOBS: &str = "https://github.com/OWNER/REPO/actions/runs/N/job/ID, https://github.com/OWNER/REPO/actions/runs/N/jobs/ID, https://HOST/GROUP/PROJECT/-/jobs/ID, https://HOST/OWNER/REPO/actions/runs/N/jobs/INDEX (Forgejo), /OWNER/REPO/actions/runs/N/jobs/INDEX (Forgejo), RUN/INDEX (Forgejo), ID";
+
 const NO_LOG: &str = " (or has no log)";
 
 static GITLAB_JOB: LazyLock<Regex> = LazyLock::new(|| {
@@ -92,9 +94,7 @@ pub fn locate_with_index(
     if let Some((repo, run, job_index)) = forgejo_job_path(arg) {
         let (host, _, forge) = target::tracker(None, remote)?;
         if forge != Forge::Forgejo {
-            return fail(format!(
-                "expected a GitLab job URL, a GitHub Actions job URL, a Forgejo Actions job URL or a job id, got '{arg}'"
-            ));
+            return unexpected_job(arg);
         }
         return Ok(Located {
             forge: Forge::Forgejo,
@@ -133,9 +133,7 @@ pub fn locate_with_index(
         });
     }
     if arg.is_empty() || !arg.bytes().all(|byte| byte.is_ascii_digit()) {
-        return fail(format!(
-            "expected a GitLab job URL, a GitHub Actions job URL, a Forgejo Actions job URL or a job id, got '{arg}'"
-        ));
+        return unexpected_job(arg);
     }
     let job = id(arg)?;
     let (host, repo, forge) = target::tracker(None, remote)?;
@@ -145,6 +143,12 @@ pub fn locate_with_index(
         repo,
         subject: Subject::Job(job),
     })
+}
+
+fn unexpected_job<T>(arg: &str) -> Result<T> {
+    fail(format!(
+        "expected a GitLab job URL, a GitHub Actions job URL, a Forgejo Actions job URL or a job id, got '{arg}'; accepted: {ACCEPTED_JOBS}"
+    ))
 }
 
 fn id(text: &str) -> Result<u64> {

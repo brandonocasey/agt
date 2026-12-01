@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use super::Github;
 use crate::forge::service::{Method, Pagination, Request, Var};
 use crate::forge::split_repo_strict;
-use crate::forge::transport::TransportError;
+use crate::forge::transport::{GraphqlPager, TransportError};
+use crate::store::model::Forge;
 
 const QUERY: &str = "query PullChecks($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){number url baseRefName state mergedAt closed headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{databaseId name status conclusion title detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state description targetUrl isRequired(pullRequestNumber:$number)}}}}}}}}}}";
 
@@ -124,7 +125,10 @@ impl Github {
     fn rollup(&self, repo: &str, read: &RollupRead) -> Result<Rollup, TransportError> {
         let (owner, name) = split_repo_strict(repo)
             .ok_or_else(|| TransportError::new(format!("not an owner/repo: {repo}")))?;
-        let mut cursor: Option<String> = None;
+        let mut vars = vec![Var::text("owner", owner), Var::text("name", name)];
+        vars.extend(read.subject.iter().cloned());
+        vars.push(Var::text("query", read.query));
+        let mut pager = GraphqlPager::new(&*self.transport, Forge::Github, "cursor", vars);
         let mut rollup = Rollup {
             root: Value::Null,
             required: Vec::new(),
@@ -133,11 +137,7 @@ impl Github {
             running: false,
         };
         loop {
-            let mut vars = vec![Var::text("owner", owner), Var::text("name", name)];
-            vars.extend(read.subject.iter().cloned());
-            vars.push(Var::text("query", read.query));
-            vars.extend(cursor.take().map(|cursor| Var::text("cursor", cursor)));
-            let reply = self.transport.send(&Request::graphql(vars))?.body;
+            let reply = pager.read()?;
             let Some(root) = reply.pointer(read.root).filter(|root| root.is_object()) else {
                 return Err(TransportError::new(read.not_found.clone()));
             };
@@ -154,13 +154,13 @@ impl Github {
             );
             rollup.all.extend(nodes.iter().filter_map(check));
             rollup.running |= nodes.iter().any(unfinished);
-            let next = contexts
-                .filter(|contexts| contexts["pageInfo"]["hasNextPage"] == true)
-                .and_then(|contexts| contexts["pageInfo"]["endCursor"].as_str());
+            let more = match contexts {
+                Some(contexts) => pager.advance(contexts)?,
+                None => false,
+            };
             rollup.root = root.clone();
-            match next {
-                Some(next) => cursor = Some(next.to_owned()),
-                None => return Ok(rollup),
+            if !more {
+                return Ok(rollup);
             }
         }
     }

@@ -4,9 +4,10 @@
 
 use std::fmt;
 
+use super::remote::Remote;
 use super::upload::Uploader;
 use super::{Changes, How, Pr, State, memo};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Result, fail};
 use crate::store::model::ReviewState;
 
 /// How a PR/MR is addressed: by number on a forge, by branch name locally.
@@ -45,6 +46,7 @@ pub enum Outcome {
 }
 
 /// What a provider can do that the shared flow must know before it calls.
+#[derive(Default)]
 pub struct Capabilities {
     /// `auto-merge on` over an auto-merge that is on does nothing.
     /// A provider that waits on gates itself waits again instead.
@@ -72,23 +74,42 @@ pub struct NewPr<'a> {
 }
 
 pub trait Provider {
+    /// The forge repository the provider works on; `None` for the local provider, which
+    /// overrides the methods below that read it.
+    fn remote(&self) -> Option<&Remote>;
+
     /// The address `text` (what the user typed) names.
     /// A forge refuses a PR/MR of another repository.
-    fn at(&self, text: &str) -> Result<At>;
+    fn at(&self, text: &str) -> Result<At> {
+        match self.remote() {
+            Some(remote) => remote.at(text),
+            None => Ok(At::Branch(text.to_owned())),
+        }
+    }
 
     /// Names the PR/MR in the paused auto-merge records.
-    fn key(&self, at: &At) -> String;
+    fn key(&self, at: &At) -> String {
+        self.remote()
+            .map_or_else(|| at.id(), |remote| remote.key(at))
+    }
 
     /// Where the PRs/MRs are, for messages.
-    fn place(&self) -> String;
+    fn place(&self) -> String {
+        self.remote().map_or_else(
+            || "this repository".to_owned(),
+            |remote| remote.origin.repo.clone(),
+        )
+    }
 
     /// Refuses `what` where writes are switched off.
-    fn allow_write(&self, what: &str) -> Result<()>;
+    fn allow_write(&self, what: &str) -> Result<()> {
+        self.remote()
+            .map_or(Ok(()), |remote| remote.allow_write(what))
+    }
 
-    /// Names a missing or unauthenticated tool instead of repeating its raw error.
-    fn explain(&self, error: Error) -> Error;
-
-    fn capabilities(&self) -> Capabilities;
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
 
     fn view(&self, at: &At) -> Result<Pr>;
 

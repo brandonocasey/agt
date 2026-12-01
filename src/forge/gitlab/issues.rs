@@ -253,14 +253,7 @@ mod tests {
                 }
                 _ => json!([]),
             };
-            Ok(Response {
-                headers: Vec::new(),
-                body,
-            })
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
+            Ok(Response { body })
         }
     }
 
@@ -292,14 +285,7 @@ mod tests {
             } else {
                 json!({"iid":3,"id":30,"web_url":"https://gitlab.test/g/p/-/issues/3", "created_at":"2026-01-01T00:00:00Z", "updated_at":"2026-01-01T00:00:00Z"})
             };
-            Ok(Response {
-                headers: Vec::new(),
-                body,
-            })
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
+            Ok(Response { body })
         }
     }
 

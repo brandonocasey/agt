@@ -3,7 +3,6 @@ mod issue_hierarchy;
 mod issues;
 
 use serde_json::Value;
-use std::collections::HashSet;
 
 use crate::core::clock;
 use crate::core::error::{Error, Result, fail};
@@ -12,7 +11,7 @@ use crate::forge::service::{
     ApproveCap, BatchPoster, Capabilities, Inline, Kind, Method, Pagination, Placement, Position,
     Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Var, Wanted,
 };
-use crate::forge::transport::{Cli, CliTransport, Transport};
+use crate::forge::transport::{Cli, CliTransport, GraphqlPager, Transport};
 use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, ThreadData};
 use crate::git::Repo;
 use crate::store::model::{
@@ -53,6 +52,9 @@ pub const KIND: Kind = Kind {
     head_ref_prefix: "refs/pull/",
     key_prefix: "gh",
     tool: "gh",
+    install: "https://cli.github.com",
+    login: "auth login",
+    login_host: "--hostname ",
     url_marker: "/pull/",
     pipeline_marker: None,
     commit_marker: "/commit/",
@@ -440,55 +442,56 @@ struct Pager<'a> {
 impl Pager<'_> {
     /// Fetches every node of one connection; returns the first response and all nodes.
     fn pages(&self, query: &str, connection: &str) -> Result<(Value, Vec<Value>)> {
-        let mut nodes = Vec::new();
-        let mut first = None;
-        let mut cursor: Option<String> = None;
-        let mut seen = HashSet::new();
-        loop {
-            let mut vars = vec![
+        let mut pager = GraphqlPager::new(
+            self.gh,
+            Forge::Github,
+            "cursor",
+            vec![
                 Var::text("owner", self.owner.clone()),
                 Var::text("name", self.name.clone()),
                 Var::typed("number", self.number.clone()),
                 Var::text("query", query),
-            ];
-            if let Some(cursor) = &cursor {
-                vars.push(Var::text("cursor", cursor.clone()));
-            }
-            let response = self.gh.json(&Request::graphql(vars))?;
-            let pointer = format!("/data/repository/{}/{connection}", self.root);
+            ],
+        );
+        let pointer = format!("/data/repository/{}/{connection}", self.root);
+        let mut nodes = Vec::new();
+        let mut first = None;
+        loop {
+            let response = pager.read()?;
             let page = response
                 .pointer(&pointer)
                 .ok_or_else(|| Error(format!("GitHub returned no {connection}")))?;
             nodes.extend(connection_nodes(page)?.iter().cloned());
-            cursor = next_cursor(page, &mut seen)?;
+            let more = pager.advance(page)?;
             if first.is_none() {
-                first = Some(response.clone());
+                first = Some(response);
             }
-            if cursor.is_none() {
-                break;
+            if !more {
+                return Ok((first.unwrap_or_default(), nodes));
             }
         }
-        Ok((first.unwrap_or_default(), nodes))
     }
 
-    fn thread_comments(&self, thread: &str, cursor: String) -> Result<Vec<Value>> {
+    /// The comments of `thread` after those in `inline`, its first page.
+    fn thread_comments(&self, thread: &str, inline: &Value) -> Result<Vec<Value>> {
         let query = format!(
             "query ThreadComments($id:ID!,$cursor:String){{node(id:$id){{... on PullRequestReviewThread{{comments(first:100,after:$cursor){{pageInfo{{hasNextPage endCursor}} nodes{{{COMMENT_FIELDS}}}}}}}}}}}"
         );
+        let mut pager = GraphqlPager::new(
+            self.gh,
+            Forge::Github,
+            "cursor",
+            vec![Var::text("id", thread), Var::text("query", query)],
+        );
         let mut nodes = Vec::new();
-        let mut seen = HashSet::from([cursor.clone()]);
-        let mut cursor = Some(cursor);
-        while let Some(after) = cursor {
-            let response = self.gh.json(&Request::graphql(vec![
-                Var::text("id", thread),
-                Var::text("query", query.clone()),
-                Var::text("cursor", after),
-            ]))?;
+        let mut more = pager.advance(inline)?;
+        while more {
+            let response = pager.read()?;
             let page = response
                 .pointer("/data/node/comments")
                 .ok_or_else(|| Error(format!("GitHub returned no comments for {thread}")))?;
             nodes.extend(connection_nodes(page)?.iter().cloned());
-            cursor = next_cursor(page, &mut seen)?;
+            more = pager.advance(page)?;
         }
         Ok(nodes)
     }
@@ -498,23 +501,6 @@ fn connection_nodes(page: &Value) -> Result<&Vec<Value>> {
     page["nodes"]
         .as_array()
         .ok_or_else(|| Error("GitHub connection nodes is not an array".into()))
-}
-
-fn next_cursor(page: &Value, seen: &mut HashSet<String>) -> Result<Option<String>> {
-    let has_next = page
-        .pointer("/pageInfo/hasNextPage")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| Error("GitHub connection has no boolean pageInfo.hasNextPage".into()))?;
-    if !has_next {
-        return Ok(None);
-    }
-    let cursor = forge::text(page, "/pageInfo/endCursor")
-        .filter(|cursor| !cursor.is_empty())
-        .ok_or_else(|| Error("GitHub connection has no next page cursor".into()))?;
-    if !seen.insert(cursor.clone()) {
-        return fail("GitHub connection repeated a page cursor");
-    }
-    Ok(Some(cursor))
 }
 
 fn comment(node: &Value) -> Result<CommentData> {
@@ -538,9 +524,7 @@ fn state(text: &str) -> ReviewState {
 fn review_thread(pager: &Pager, node: &Value) -> Result<ThreadData> {
     let id = forge::required(node, "/id", "GitHub review thread")?;
     let mut nodes = connection_nodes(&node["comments"])?.clone();
-    if let Some(cursor) = next_cursor(&node["comments"], &mut HashSet::new())? {
-        nodes.extend(pager.thread_comments(&id, cursor)?);
-    }
+    nodes.extend(pager.thread_comments(&id, &node["comments"])?);
     let comments = nodes.iter().map(comment).collect::<Result<Vec<_>>>()?;
     let side = match node["diffSide"].as_str() {
         Some("LEFT") => Some(Side::Old),

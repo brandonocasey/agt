@@ -23,7 +23,7 @@ static REPO_PATH: LazyLock<Regex> =
 // Anything else after the run id names more than one run or job.
 static ACTIONS_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^https?://([^/\s]+)/([^\s?#]+?)/actions/runs/(\d+)(?:/job/(\d+)|/jobs/(\d+)(?:/attempt/\d+)?)?(?:/attempts/\d+)?/?(?:[?#]\S*)?$",
+        r"^https?://([^/\s]+)/([^\s?#]+?)/actions/runs/(\d+)(?:/(job|jobs)/(\d+)(?:/attempt/\d+)?)?(?:/attempts/\d+)?/?(?:[?#]\S*)?$",
     )
     .expect("valid pattern")
 });
@@ -32,7 +32,10 @@ static FORGEJO_JOB_PATH: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid pattern")
 });
 static SHA: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[0-9a-fA-F]{4,64}$").expect("valid pattern"));
+    LazyLock::new(|| Regex::new(r"^(?:[0-9a-fA-F]{4,64}|HEAD)$").expect("valid pattern"));
+
+/// The `@HEAD` a target may name its commit by: the commit checked out in the current repository.
+const HEAD: &str = "HEAD";
 
 /// A target as written; `host` and `repo` are `None` when the argument leaves them to the
 /// current repository.
@@ -46,7 +49,7 @@ pub struct Target {
     /// The PR, MR, pipeline or run number; 0 for a commit.
     pub number: u64,
     pub sha: Option<String>,
-    /// `@SHA` on a PR or MR: the commit may not show on the host yet.
+    /// `@SHA` or `@HEAD` on a PR or MR: the commit may not show on the host yet.
     pub awaiting: bool,
     /// The target is the commit `sha` itself, not a PR, MR or pipeline.
     pub commit: bool,
@@ -64,32 +67,30 @@ pub struct ActionsUrl {
     pub job_index: Option<u64>,
 }
 
-/// The run and job an Actions URL names, else `None`. An unknown host is GitHub for a `/job/` URL
-/// or the default host, else Forgejo.
+/// The run and job an Actions URL names, else `None`. GitHub's own job URL has `/job/ID`; `/jobs/ID`
+/// is a job on GitHub too, and Forgejo's own form. An unknown host is GitHub for a `/job/` URL or
+/// the default host, else Forgejo.
 pub fn actions_url(value: &str) -> Option<ActionsUrl> {
     let found = ACTIONS_URL.captures(value)?;
     let host = found[1].to_ascii_lowercase();
-    let job = found
-        .get(4)
-        .map(|job| job.as_str().parse::<u64>())
-        .transpose()
-        .ok()?;
-    let job_index = found
-        .get(5)
-        .map(|index| index.as_str().parse::<u64>())
-        .transpose()
-        .ok()?;
     let run: u64 = found[3].parse().ok()?;
-    if run == 0 || job == Some(0) {
-        return None;
-    }
+    let singular = found.get(4).is_some_and(|kind| kind.as_str() == "job");
     let forge = match forge_of(&host) {
         Some(Forge::Gitlab) => return None,
         Some(forge) => forge,
-        None if job.is_some() || host == github::default_host() => Forge::Github,
+        None if singular || host == github::default_host() => Forge::Github,
         None => Forge::Forgejo,
     };
-    if job_index.is_some() && forge != Forge::Forgejo {
+    let id = found
+        .get(5)
+        .map(|id| id.as_str().parse::<u64>())
+        .transpose()
+        .ok()?;
+    let (job, job_index) = match id {
+        Some(id) if singular || forge == Forge::Github => (Some(id), None),
+        _ => (None, id),
+    };
+    if run == 0 || job == Some(0) {
         return None;
     }
     Some(ActionsUrl {
@@ -158,7 +159,7 @@ pub fn parse_as(arg: &str, bare_pipeline: bool) -> Result<Target> {
         return Ok(commit_target(value, sha));
     }
     fail(format!(
-        "invalid target: {arg} (expected OWNER/REPO#PR, GROUP/PROJECT!IID, OWNER/REPO@SHA, @SHA, #PR, !IID, a pipeline id or a URL)"
+        "invalid target: {arg} (expected OWNER/REPO#PR, GROUP/PROJECT!IID, OWNER/REPO@SHA, @SHA, @HEAD, #PR, !IID, a pipeline id or a URL)"
     ))
 }
 
@@ -319,6 +320,9 @@ fn commit_host(guess: Forge, repo: &str) -> Result<(String, Forge)> {
 /// Fills in the host and repository a target leaves out; `remote` picks the tracker for a target
 /// that names no repository.
 pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
+    if target.sha.as_deref() == Some(HEAD) {
+        target.sha = Some(Repo::discover()?.head()?);
+    }
     if target.platform == Forge::Forgejo && target.pipeline {
         return fail("agt ci wait takes a Forgejo pull request, not an Actions run URL");
     }
@@ -375,6 +379,35 @@ mod tests {
         assert!(names_same_forge(Forge::Github, Forge::Forgejo));
         assert!(!names_same_forge(Forge::Github, Forge::Gitlab));
         assert!(!names_same_forge(Forge::Forgejo, Forge::Github));
+    }
+
+    #[test]
+    fn head_names_a_commit_like_a_sha_does() {
+        let pull = parse("owner/repo#42@HEAD").unwrap();
+        assert_eq!((pull.number, pull.sha.as_deref()), (42, Some(HEAD)));
+        assert!(pull.awaiting);
+        let commit = parse("@HEAD").unwrap();
+        assert_eq!((commit.commit, commit.sha.as_deref()), (true, Some(HEAD)));
+        assert!(parse("@head").is_err());
+    }
+
+    #[test]
+    fn a_github_jobs_url_names_a_job_and_a_forgejo_one_does_not() {
+        let job = |url: &str| actions_url(url).map(|found| (found.forge, found.run, found.job));
+        let github = |run, job| Some((Forge::Github, run, job));
+        assert_eq!(
+            job("https://github.com/o/r/actions/runs/5/job/7"),
+            github(5, Some(7))
+        );
+        assert_eq!(
+            job("https://github.com/o/r/actions/runs/5/jobs/7"),
+            github(5, Some(7))
+        );
+        assert_eq!(job("https://github.com/o/r/actions/runs/5/jobs/0"), None);
+        assert_eq!(
+            job("https://codeberg.org/o/r/actions/runs/5/jobs/7"),
+            Some((Forge::Forgejo, 5, None))
+        );
     }
 
     #[test]
@@ -474,9 +507,8 @@ mod tests {
         assert_eq!(unknown.forge, Forge::Forgejo);
         let attempt = actions_url("https://github.com/o/r/actions/runs/5/attempts/2/").unwrap();
         assert_eq!((attempt.run, attempt.job), (5, None));
-        // Forgejo's `/jobs/N` is no GitHub URL, and nothing may trail a run or a job.
+        // Nothing may trail a run or a job.
         for bad in [
-            "https://github.com/o/r/actions/runs/5/jobs/7",
             "https://github.com/o/r/actions/runs/5/workflow",
             "https://github.com/o/r/actions/runs/5/job/7/extra",
             "https://codeberg.org/o/r/actions/runs/4/jobs/1/extra",

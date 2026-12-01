@@ -43,8 +43,9 @@ enum Command {
     ///
     /// A GitHub PR is OWNER/REPO#PR, #PR or a PR URL. It lists its failed checks with id, name
     /// and url. So does a Forgejo PR (a PR URL, or #PR in a Forgejo repository). On GitHub it
-    /// also lists the failing specs in the logs of failed Actions jobs. agt does not read job
-    /// logs on Forgejo, so it lists no specs there. A PR has no verdicts and ignores --limit.
+    /// also lists the failing specs in the logs of failed Actions jobs. On Forgejo it lists the
+    /// failing steps of failed Actions jobs when the server exposes the Actions jobs API. A PR
+    /// has no verdicts and ignores --limit.
     /// `agt ci log` and `agt ci retry` take the id of a GitHub check.
     ///
     /// GitLab verdicts:
@@ -70,13 +71,14 @@ enum Command {
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR[@SHA], GitLab GROUP/PROJECT!IID[@SHA], a PR or MR URL,
     /// #PR or !IID in the current repository, or a GitLab pipeline id or URL. Without @SHA, the
-    /// head read at the start is pinned. Right after a push, pass `<target>@$(git rev-parse HEAD)`
-    /// to wait for checks on that commit first (a PR or MR; a pipeline pins it only).
+    /// head read at the start is pinned. Right after a push, pass `<target>@HEAD` (the commit checked
+    /// out in the current repository) to wait for checks on that commit first (a PR or MR; a
+    /// pipeline pins it only).
     ///
     /// A commit is a target, so a push can be followed without a PR. OWNER/REPO@SHA is the
     /// checks and statuses of the commit on GitHub. GROUP/PROJECT@SHA is its pipelines on
     /// GitLab. @SHA is the commit in the current repository's tracker (GitHub, GitLab or
-    /// Forgejo). SHA is a full or abbreviated commit id.
+    /// Forgejo). SHA is a full or abbreviated commit id, or HEAD.
     /// A path of three or more parts is GitLab. A two-part path uses the forge of the current
     /// repository's tracker for it, else GitHub.
     /// A commit with no checks is pending for the first 120 seconds, then blocked. On GitLab
@@ -128,6 +130,7 @@ enum Command {
     /// <JOB> is one of:
     ///   a GitLab job URL (https://HOST/GROUP/PROJECT/-/jobs/N)
     ///   a GitHub Actions job URL (https://github.com/OWNER/REPO/actions/runs/N/job/M)
+    ///   a GitHub Actions job URL (https://github.com/OWNER/REPO/actions/runs/N/jobs/M)
     ///   a Forgejo/Gitea Actions job URL (https://HOST/OWNER/REPO/actions/runs/N/jobs/M)
     ///   a relative Forgejo/Gitea job link (/OWNER/REPO/actions/runs/N/jobs/M)
     ///   a Forgejo/Gitea run number and 0-based job index (RUN/JOB_INDEX or RUN JOB_INDEX)

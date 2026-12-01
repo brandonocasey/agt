@@ -157,9 +157,6 @@ pub fn capabilities(service: &dyn ReviewService) -> Value {
             Pagination::GraphqlCursor => "graphql_cursor",
             Pagination::CliPaginate => "cli_paginate",
             Pagination::PageNumbers(_) => "page_numbers",
-            Pagination::LinkHeader => "link_header",
-            Pagination::NextUrlInBody(_) => "next_url_in_body",
-            Pagination::ContinuationHeader(_) => "continuation_header",
         },
         "inline": match service.inline() {
             Inline::ReviewBatch(_) => "review_batch",
@@ -230,10 +227,7 @@ impl Transport for Replay {
             .find(|(args, _)| *args == key)
             .map(|(_, body)| body.clone())
             .ok_or_else(|| TransportError::new(format!("unexpected request: {key}")))?;
-        Ok(Response {
-            headers: Vec::new(),
-            body,
-        })
+        Ok(Response { body })
     }
 
     fn render(&self, request: &Request) -> Vec<String> {

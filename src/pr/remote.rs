@@ -5,11 +5,11 @@ use serde_json::json;
 
 use super::provider::At;
 use crate::core::config::{Config, Kind};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Result, fail};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::landed::Source;
 use crate::forge::select::{Selected, require_tracker};
-use crate::forge::service::{Method, Request, ReviewService, SERVICES, kind};
+use crate::forge::service::{Method, Request, ReviewService, kind};
 use crate::forge::transport::Transport;
 use crate::forge::{PrRef, parse_pr};
 use crate::git::Repo;
@@ -85,37 +85,4 @@ pub fn change_base(t: &dyn Transport, repo: &str, number: u64, base: &str) -> Re
         Some(json!({ "base": base })),
     ))?;
     Ok(())
-}
-
-/// Names a missing or unauthenticated gh/glab/tea instead of repeating the raw tool error.
-pub fn explain(error: Error) -> Error {
-    let message = &error.0;
-    for tool in SERVICES.iter().map(|kind| kind.tool) {
-        if message.starts_with(&format!("run {tool}:")) {
-            return Error(format!(
-                "{tool} is not installed or not on PATH (needed for this repository's forge)"
-            ));
-        }
-        if message.starts_with(&format!("{tool} "))
-            && [
-                "auth login",
-                "login add",
-                "HTTP 401",
-                "not logged in",
-                "authentication",
-            ]
-            .iter()
-            .any(|hint| message.contains(hint))
-        {
-            let login = if tool == "tea" {
-                "login add"
-            } else {
-                "auth login"
-            };
-            return Error(format!(
-                "{tool} is not authenticated: run `{tool} {login}`\n{message}"
-            ));
-        }
-    }
-    error
 }

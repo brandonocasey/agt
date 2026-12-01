@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::provider::{At, Capabilities, Filter, NewPr, Outcome, Provider, open_first};
+use super::provider::{At, Filter, NewPr, Outcome, Provider, open_first};
 use super::remote::{self, Remote};
 use super::upload::Uploader;
 use super::{Changes, How, Native, Pr, State};
@@ -220,31 +220,8 @@ pub fn disable_auto(t: &dyn Transport, repo: &str, number: u64) -> Result<bool> 
 pub struct Forgejo(pub Remote);
 
 impl Provider for Forgejo {
-    fn at(&self, text: &str) -> Result<At> {
-        self.0.at(text)
-    }
-
-    fn key(&self, at: &At) -> String {
-        self.0.key(at)
-    }
-
-    fn place(&self) -> String {
-        self.0.origin.repo.clone()
-    }
-
-    fn allow_write(&self, what: &str) -> Result<()> {
-        self.0.allow_write(what)
-    }
-
-    fn explain(&self, error: Error) -> Error {
-        remote::explain(error)
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            resumes_auto_merge: false,
-            no_text: None,
-        }
+    fn remote(&self) -> Option<&Remote> {
+        Some(&self.0)
     }
 
     fn view(&self, at: &At) -> Result<Pr> {

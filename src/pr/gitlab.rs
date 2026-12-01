@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::provider::{At, Capabilities, Filter, NewPr, Outcome, Provider};
+use super::provider::{At, Filter, NewPr, Outcome, Provider};
 use super::remote::{self, Remote};
 use super::upload::{Image, Uploaded, Uploader};
 use super::{Changes, How, Native, Pr, State};
@@ -278,31 +278,8 @@ pub fn disable_auto(t: &dyn Transport, repo: &str, number: u64) -> Result<()> {
 pub struct Gitlab(pub Remote);
 
 impl Provider for Gitlab {
-    fn at(&self, text: &str) -> Result<At> {
-        self.0.at(text)
-    }
-
-    fn key(&self, at: &At) -> String {
-        self.0.key(at)
-    }
-
-    fn place(&self) -> String {
-        self.0.origin.repo.clone()
-    }
-
-    fn allow_write(&self, what: &str) -> Result<()> {
-        self.0.allow_write(what)
-    }
-
-    fn explain(&self, error: Error) -> Error {
-        remote::explain(error)
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            resumes_auto_merge: false,
-            no_text: None,
-        }
+    fn remote(&self) -> Option<&Remote> {
+        Some(&self.0)
     }
 
     fn view(&self, at: &At) -> Result<Pr> {
