@@ -105,7 +105,7 @@ Environment variables agt reads, or sets for programs it runs:
 
 | Variable | Used by | Meaning | Kind |
 | --- | --- | --- | --- |
-| `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`, `AGT_HARNESS_VERSION`, `AGT_SESSION` | `review`, `qa` | The agent author's model, effort, harness, harness version and session when no flag or stored `--reviewer` gives them (see [Commands](#commands)); with no flag and no default author, `AGT_MODEL` and `AGT_HARNESS` together make the agent author | user |
+| `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`, `AGT_HARNESS_VERSION`, `AGT_SESSION` | `review`, `qa` | The agent author's model, effort, harness, harness version and session when no flag or stored `--reviewer` gives them, except that `AGT_EFFORT`, `AGT_HARNESS_VERSION` and `AGT_SESSION` do not fill when `AGT_HARNESS` names a different harness than the resolved one (see [Commands](#commands)); with no flag and no default author, `AGT_MODEL` and `AGT_HARNESS` together make the agent author | user |
 | `AGT_OFFLINE` | every command | Anything but empty, `0` or `false` acts as the root `--offline` flag, which every command that reaches a remote honours (see [Offline](#offline)) | user |
 | `AGT_PRICES` | `sessions` | Price file to use instead of `model-prices.json`; it must exist | user |
 | `AGT_LS_REMOTE_TIMEOUT` | `worktree`, `cleanup` | Seconds a remote check may take (default 10) | user |
@@ -345,9 +345,12 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   Order: a flag, then the stored reviewer `--reviewer` names, then `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`,
   `AGT_HARNESS_VERSION` and `AGT_SESSION`, then what Claude Code's environment gives: with `CLAUDECODE=1`, the harness
   `claude-code`, the version (the last part of `CLAUDE_CODE_EXECPATH`, when it looks like one), `CLAUDE_CODE_SESSION_ID`
-  and `CLAUDE_EFFORT`. Each source fills only what the earlier ones leave, except that the effort, version and session
-  of the environment fill only when the author has no harness yet or the environment names the same one: `--model gpt-5
-  --harness codex` under Claude Code takes none of Claude Code's. The model comes only from `--model`, `AGT_MODEL` or a
+  and `CLAUDE_EFFORT`. Each source fills only what the earlier ones leave, except that a source that names a harness different from the one
+  already resolved gives no effort, version or session: `AGT_EFFORT`, `AGT_HARNESS_VERSION` and `AGT_SESSION` fill unless
+  `AGT_HARNESS` is set and names another harness than the flags or stored reviewer gave, and Claude Code's effort,
+  version and session fill only when the harness is `claude-code` or still unset. So `--model gpt-5 --harness codex`
+  keeps `AGT_EFFORT` and `AGT_SESSION` but takes none of Claude Code's, and with `AGT_HARNESS=mine` it takes
+  none of either. The model comes only from `--model`, `AGT_MODEL` or a
   stored `--reviewer`; Claude Code does not name it, and agt cannot tell a sub-agent from the main session, so set
   `AGT_MODEL`. Codex is not detected. A flag is what makes the author an agent, so `--author` never conflicts with the
   environment. Only with no flag, no `--author` and no default author (no forge login that `sync` last authenticated as

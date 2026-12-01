@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::error::{Error, Result, fail};
-use crate::core::harness::{self, Identity};
+use crate::core::harness::Identity;
 use crate::core::text::{cut, short};
 use crate::forge;
 use crate::review::cli::{AuthorArgs, CommentArgs, ReplyArgs, ResolveArgs};
@@ -164,7 +164,7 @@ fn expand_reviewer_id(target: &Target, id: &str) -> Result<String> {
 
 /// The identity of the agent that no flag names, when the environment names one in full.
 fn detected_author(target: &Target, workflow: Workflow) -> Result<Author> {
-    let found = harness::current();
+    let found = Identity::default().or_current_environment();
     match (found.model, found.harness) {
         (Some(model), Some(harness)) => Ok(Author::Agent {
             model,
@@ -272,7 +272,7 @@ pub(super) fn author(
     // Flags, then the stored reviewer, then the environment and Claude Code; each fills only a gap.
     let identity = flag_identity(args)
         .or(stored_identity(stored))
-        .or_detected(harness::current());
+        .or_current_environment();
     Ok(Author::Agent {
         model: identity.model.ok_or_else(|| needs("--model"))?,
         effort: identity.effort.unwrap_or_else(|| "default".to_owned()),

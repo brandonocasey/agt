@@ -170,27 +170,28 @@ impl Identity {
         }
     }
 
-    /// This identity with the gaps filled from what the environment `detected`. Effort, version
-    /// and session describe the detected harness, so they fill only when this identity has no
-    /// harness or names the same one.
-    pub fn or_detected(self, detected: Identity) -> Identity {
-        let same_harness = self.harness.is_none() || self.harness == detected.harness;
-        let (effort, harness_version, session) = if same_harness {
-            (
-                self.effort.or(detected.effort),
-                self.harness_version.or(detected.harness_version),
-                self.session.or(detected.session),
-            )
-        } else {
-            (self.effort, self.harness_version, self.session)
-        };
-        Identity {
-            model: self.model.or(detected.model),
-            effort,
-            harness: self.harness.or(detected.harness),
-            harness_version,
-            session,
+    /// This identity with the gaps filled from `other`, except that when both name a harness and
+    /// they differ, `other`'s effort, version and session describe another harness and do not
+    /// fill.
+    fn or_same_harness(self, mut other: Identity) -> Identity {
+        if self.harness.is_some() && other.harness.is_some() && self.harness != other.harness {
+            other.effort = None;
+            other.harness_version = None;
+            other.session = None;
         }
+        self.or(other)
+    }
+
+    /// This identity with the gaps filled from the environment `var` reads: `AGT_*` first, then
+    /// Claude Code's.
+    fn or_environment(self, var: &dyn Fn(&str) -> Option<String>) -> Identity {
+        self.or_same_harness(env_identity(var))
+            .or_same_harness(claude_identity(var).unwrap_or_default())
+    }
+
+    /// This identity with the gaps filled from the process environment.
+    pub fn or_current_environment(self) -> Identity {
+        self.or_environment(&|name| std::env::var(name).ok())
     }
 }
 
@@ -236,13 +237,6 @@ fn claude_identity(var: &dyn Fn(&str) -> Option<String>) -> Option<Identity> {
         harness_version: version,
         session: set(var, "CLAUDE_CODE_SESSION_ID"),
     })
-}
-
-/// The identity of the running agent for the gaps flags leave: `AGT_*` first, then Claude
-/// Code's environment.
-pub fn current() -> Identity {
-    let var = |name: &str| std::env::var(name).ok();
-    env_identity(&var).or_detected(claude_identity(&var).unwrap_or_default())
 }
 
 #[cfg(test)]

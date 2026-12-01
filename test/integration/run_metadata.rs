@@ -1253,13 +1253,60 @@ fn claude_code_gives_harness_version_session_and_effort_only_to_its_own_harness(
     assert_eq!(who["effort"], "default");
     assert!(who["harness_version"].is_null(), "{who}");
     assert!(who["session"].is_null(), "{who}");
-    // So does an AGT_HARNESS that names another harness, and a path that is no version gives none.
+    // So does an AGT_HARNESS that names another harness.
     let mut vars = CLAUDE_ENV.to_vec();
     vars.push(("AGT_HARNESS", "mine"));
-    vars[3] = ("CLAUDE_CODE_EXECPATH", "/opt/claude/bin/claude");
     let who = tester(&env, &["--model", "m1"], &vars);
     assert_eq!(who["harness"], "mine");
     assert_eq!(who["effort"], "default");
     assert!(who["harness_version"].is_null(), "{who}");
     assert!(who["session"].is_null(), "{who}");
+}
+
+#[test]
+fn a_claude_code_path_that_is_no_version_gives_no_harness_version() {
+    let env = changed_branch();
+    let mut vars = CLAUDE_ENV.to_vec();
+    vars.retain(|(name, _)| *name != "CLAUDE_CODE_EXECPATH");
+    vars.push(("CLAUDE_CODE_EXECPATH", "/usr/local/bin/claude"));
+    let who = tester(&env, &["--model", "m1"], &vars);
+    assert_eq!(who["harness"], "claude-code", "{who}");
+    assert_eq!(who["session"], "11111111-aaaa", "{who}");
+    assert!(who["harness_version"].is_null(), "{who}");
+}
+
+#[test]
+fn agt_variables_fill_for_a_flag_harness_unless_agt_harness_names_another() {
+    let env = changed_branch();
+    let flags = ["--model", "gpt-5", "--harness", "codex"];
+    let filled = |extra: &[(&str, &str)]| {
+        let mut vars = vec![
+            ("AGT_EFFORT", "xhigh"),
+            ("AGT_HARNESS_VERSION", "9.9"),
+            ("AGT_SESSION", "s1"),
+        ];
+        vars.extend_from_slice(extra);
+        tester(&env, &flags, &vars)
+    };
+    // No AGT_HARNESS: the variables fill what the flags leave.
+    let who = filled(&[]);
+    assert_eq!(who["effort"], "xhigh", "{who}");
+    assert_eq!(who["harness_version"], "9.9", "{who}");
+    assert_eq!(who["session"], "s1", "{who}");
+    // The same harness fills too.
+    let who = filled(&[("AGT_HARNESS", "codex")]);
+    assert_eq!(who["session"], "s1", "{who}");
+    // Another harness: the variables describe it, not the flag's.
+    let who = filled(&[("AGT_HARNESS", "mine")]);
+    assert_eq!(who["harness"], "codex", "{who}");
+    assert_eq!(who["effort"], "default", "{who}");
+    assert!(who["harness_version"].is_null(), "{who}");
+    assert!(who["session"].is_null(), "{who}");
+    // Under Claude Code the flag's harness takes the AGT_ variables but none of Claude Code's.
+    let mut vars = CLAUDE_ENV.to_vec();
+    vars.extend([("AGT_EFFORT", "xhigh"), ("AGT_SESSION", "s1")]);
+    let who = tester(&env, &flags, &vars);
+    assert_eq!(who["effort"], "xhigh", "{who}");
+    assert_eq!(who["session"], "s1", "{who}");
+    assert!(who["harness_version"].is_null(), "{who}");
 }
