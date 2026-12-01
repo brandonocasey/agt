@@ -50,10 +50,10 @@ pub fn backups() -> Result<Vec<Backup>> {
 /// How old a worktree backup must be before `agt cleanup --only worktree-backups` deletes it.
 const BACKUP_MIN_DAYS: i64 = 30;
 
-/// Deletes (with `yes`) or lists each worktree backup at least [`BACKUP_MIN_DAYS`] old whose
-/// recorded head is in its repository's default branch or a remote branch and that holds
-/// nothing beyond that head. An old backup that fails either test, or that cannot be checked,
-/// is listed as kept with the reason.
+/// Lists each worktree backup at least [`BACKUP_MIN_DAYS`] old that may go, and deletes it
+/// with `yes`. A backup may go when its head is in its repository's default branch or a remote
+/// branch, and it holds nothing beyond that head. An old backup that fails either test, or
+/// cannot be checked, is listed as kept with the reason.
 pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
     let (mut removing, mut kept) = (Vec::new(), Vec::new());
     for (record, path) in backup::all()? {
@@ -87,8 +87,8 @@ pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
     Ok(json!({ key: removing, "kept": kept }))
 }
 
-/// `None` for a backup younger than [`BACKUP_MIN_DAYS`]; else its evidence for deletion or the
-/// reason it stays.
+/// `None` for a backup younger than [`BACKUP_MIN_DAYS`].
+/// Otherwise its evidence for deletion, or the reason it stays.
 fn expiry(record: &Record, path: &Path, now: i64) -> Option<std::result::Result<String, String>> {
     match clock::parse(&record.created) {
         Ok(made) if now - made < BACKUP_MIN_DAYS * clock::SECS_PER_DAY => None,
@@ -107,14 +107,14 @@ fn backup_row(record: &Record, path: &Path) -> Value {
     })
 }
 
-/// Deletes the backup. Why it is still there, when the delete failed. A backup that vanished
-/// since it was listed is as good as deleted.
+/// Deletes the backup, and returns why it is still there if that failed.
+/// A backup that vanished since it was listed counts as deleted.
 fn delete_failure(record: &Record, path: &Path) -> Option<String> {
     let error = backup::delete(record, path).err()?;
     path.exists().then(|| format!("not deleted: {error}"))
 }
 
-/// Why the head of `record` is safe to lose with its backup, or why the backup stays.
+/// Evidence that `record`'s head is landed, or why the backup stays.
 fn landed(record: &Record) -> std::result::Result<String, String> {
     let head = &record.head;
     if !record.repository.is_dir() {
@@ -138,8 +138,8 @@ fn landed(record: &Record) -> std::result::Result<String, String> {
         .ok_or_else(|| "its head is in no default or remote branch".into())
 }
 
-/// Whether the backup at `path` is safe to lose: it holds no change, file or deletion beyond
-/// its head, so git already has all of it. Else the reason it stays.
+/// `Ok` when the backup at `path` holds nothing beyond its head, so git has all of it.
+/// Otherwise the reason it stays.
 fn spare(record: &Record, path: &Path) -> std::result::Result<(), String> {
     match extras::beyond_head(record, path) {
         Ok(None) => Ok(()),

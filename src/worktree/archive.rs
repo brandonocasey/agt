@@ -175,7 +175,7 @@ pub fn read_record(path: &Path) -> Result<Record> {
 /// A worktree file of an archive, read in place.
 pub struct Stored<'a> {
     pub path: &'a [u8],
-    /// The mode git would give the file in a tree; `None` for an entry git stores as no file.
+    /// Its mode in a git tree; `None` for an entry git stores as no file.
     pub mode: Option<&'static str>,
     /// The size of `contents` in bytes.
     pub size: u64,
@@ -183,9 +183,8 @@ pub struct Stored<'a> {
     pub contents: Box<dyn Read + 'a>,
 }
 
-/// Calls `check` on each file or symlink under `files/` in file order, without unpacking the
-/// archive, and returns the first `Some` it answers. Directory entries are skipped, as restore
-/// skips them.
+/// Returns the first `Some` that `check` gives for a file or symlink under `files/`.
+/// It reads the archive in place and skips directories, as `restore` does.
 pub fn find_file<F>(path: &Path, mut check: F) -> Result<Option<String>>
 where
     F: FnMut(Stored) -> Result<Option<String>>,
@@ -233,8 +232,8 @@ where
     Ok(None)
 }
 
-/// Whether the archive holds a per-worktree git file. The git files are written right after the
-/// record and before `files/`, so the scan stops at the first `files/` entry.
+/// Whether the archive holds a per-worktree git file.
+/// Git files are written before `files/`, so the scan stops at the first `files/` entry.
 pub fn holds_git_file(path: &Path) -> Result<bool> {
     let mut archive = open(path)?;
     for entry in archive.entries().map_err(reading(path))? {
@@ -250,7 +249,7 @@ pub fn holds_git_file(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// The name of the per-worktree git file an archive entry `name` holds, if it holds one.
+/// The per-worktree git file that archive entry `name` holds, if any.
 fn saved_git_file(name: &[u8]) -> Option<&[u8]> {
     let relative = name.strip_prefix(format!("{GIT}/").as_bytes())?;
     SAVED_GIT_FILES

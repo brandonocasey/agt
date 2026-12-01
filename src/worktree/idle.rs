@@ -108,10 +108,8 @@ struct Where {
     session: bool,
 }
 
-/// Programs that serve one directory and start again on demand: the only processes
-/// `--stop-daemons` ever stops, matched by the program name in `argv[0]`. Both are Node
-/// programs that set `process.title` to their name, which replaces `argv[0]` in `ps`; the
-/// scripts they run (`daemon.js`) do not carry the name.
+/// Per-directory programs that start again on demand: the only ones `--stop-daemons` stops.
+/// Both set `process.title` to their name, so `argv[0]` holds it, not a script path.
 const DAEMONS: [&str; 2] = ["eslint_d", "prettierd"];
 
 /// A process or live session that keeps a worktree in use.
@@ -135,8 +133,8 @@ impl Hold {
         Self { here, proc, argv0 }
     }
 
-    /// Whether `--stop-daemons` may stop it: its program is a daemon, wherever it lives and
-    /// whatever its arguments or directory say.
+    /// Whether `--stop-daemons` may stop it.
+    /// Only the program name in `argv[0]` counts, not its path, arguments or directory.
     fn daemon(&self) -> bool {
         let program = self
             .argv0
@@ -166,8 +164,8 @@ impl Cwds {
         }
     }
 
-    /// Why `root` is not idle: every process in it that is not the calling session's, or the
-    /// reason this cannot be checked. Daemons do not count when they may be stopped.
+    /// Names each process in `root` outside the calling session, or why they cannot be read.
+    /// Daemons do not count when they may be stopped.
     pub fn busy(&mut self, root: &Path) -> Option<String> {
         self.holding(root, self.stop_daemons)
     }
@@ -214,9 +212,8 @@ impl Cwds {
             .collect()
     }
 
-    /// Stops the daemons in `root`, then reads the processes again: the daemons that stopped,
-    /// or the reason `root` is still busy. Any process left, a daemon or not, keeps it busy.
-    /// A daemon that could not be stopped warns with its cause.
+    /// Stops the daemons in `root`, then returns those stopped or why it is still busy.
+    /// Any process left keeps it busy, and an unstopped daemon warns with its cause.
     pub fn stop_daemons(&mut self, root: &Path) -> Result<Vec<Proc>, String> {
         let daemons = self.daemons(root);
         if daemons.is_empty() {
@@ -240,8 +237,7 @@ impl Cwds {
         }
     }
 
-    /// The calling session's own processes inside `root`, which do not block it: stop them
-    /// before removing it.
+    /// The calling session's own processes inside `root`, which do not block it.
     pub fn own_in(&mut self, root: &Path) -> Vec<String> {
         let Ok(inside) = self.inside(root) else {
             return Vec::new();
@@ -293,7 +289,6 @@ impl Cwds {
     }
 }
 
-/// How a hold is named in a plan: `pid` and `command`.
 /// Sets `row[key]` to the listed processes; a row with none gets no key.
 pub fn note_listed(row: &mut Value, key: &str, procs: &[Proc]) {
     if !procs.is_empty() {
@@ -301,6 +296,7 @@ pub fn note_listed(row: &mut Value, key: &str, procs: &[Proc]) {
     }
 }
 
+/// How a hold is named in a plan: `pid` and `command`.
 pub fn listed(procs: &[Proc]) -> Vec<Value> {
     procs
         .iter()

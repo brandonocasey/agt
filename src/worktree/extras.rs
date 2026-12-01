@@ -1,5 +1,5 @@
-//! Whether a worktree backup holds anything beyond its head commit, judged from the backup
-//! alone. Only a backup that holds nothing more is a copy of what git already has.
+//! Whether a backup holds anything beyond its head commit, judged from the backup alone.
+//! Only a backup that holds nothing more copies what git already has.
 
 use std::collections::HashMap;
 use std::io::{self, Read};
@@ -17,9 +17,8 @@ use crate::git::{Repo, nul_fields};
 /// The mode and object id of each file in a commit, by path.
 type HeadFiles = HashMap<Vec<u8>, (String, String)>;
 
-/// Why `record`'s backup at `path` is more than a copy of its head commit, or `None` when it
-/// holds only files and links the head has with the same content, and no per-worktree git
-/// file. A backup that cannot be read or compared is an error.
+/// Why `record`'s backup at `path` holds more than its head commit, or `None`.
+/// A backup that cannot be read or compared is an error.
 pub(super) fn beyond_head(record: &Record, path: &Path) -> Result<Option<String>> {
     if !record.copied.is_empty() {
         return Ok(Some("holds copied ignored files".into()));
@@ -38,8 +37,8 @@ pub(super) fn beyond_head(record: &Record, path: &Path) -> Result<Option<String>
     }
 }
 
-/// Whether the backup keeps the worktree's sparse-checkout patterns or its own config, which
-/// restore reapplies and git does not have.
+/// Whether the backup keeps the worktree's own sparse-checkout patterns or config.
+/// `restore` reapplies them, and git has no copy.
 fn holds_git_files(path: &Path) -> Result<bool> {
     let saved = |name: &str| Path::new(SAVED_GIT_DIR).join(name);
     if !backup::is_archive(path) {
@@ -50,8 +49,8 @@ fn holds_git_files(path: &Path) -> Result<bool> {
     archive::holds_git_file(path)
 }
 
-/// A directory backup pins a snapshot commit of the whole worktree: it holds nothing more
-/// than the head when the snapshot's tree is the head's.
+/// A directory backup pins a snapshot commit of the whole worktree.
+/// It holds nothing more than the head when that commit's tree is the head's.
 fn in_directory(repo: &Repo, record: &Record) -> Result<Option<String>> {
     let snapshot = record.snapshot.as_deref().unwrap_or_default();
     let tree = |commit: &str| {
@@ -95,7 +94,7 @@ fn head_files(repo: &Repo, head: &str) -> Result<HeadFiles> {
         .collect())
 }
 
-/// A running hash of a blob, in the hash the repository's object ids use.
+/// A running hash of a blob, using the hash function of the repository's object ids.
 enum Blob {
     Sha1(Sha1),
     Sha256(Sha256),
@@ -117,8 +116,8 @@ impl Blob {
     }
 }
 
-/// The object id git gives `file`'s bytes as a blob, in a repository whose ids are
-/// `id_len` hex digits long (40 for SHA-1, 64 for SHA-256).
+/// The object id git gives `file`'s bytes as a blob.
+/// Ids are `id_len` hex digits long: 40 for SHA-1, 64 for SHA-256.
 fn blob_id(mut file: Stored, id_len: usize) -> Result<String> {
     let mut blob = if id_len == 64 {
         Blob::Sha256(Sha256::new())

@@ -20,9 +20,8 @@ pub fn slow_tool(env: &Env) -> (String, PathBuf) {
     (tool.display().to_string(), pid)
 }
 
-/// Starts a stand-in for a per-directory daemon, running in `dir` and sleeping for a minute: the
-/// test binary's `cleanup::sleeper`, since a copy of a system program may not run on macOS. Its
-/// `argv[0]` is `program`, as a Node daemon's is once it sets `process.title`, and `args` follow.
+/// Starts a stand-in daemon in `dir` that sleeps for a minute, with `argv[0]` set to `program`.
+/// It runs the test binary, as a copied system program may not run on macOS.
 pub fn daemon(dir: &Path, program: &str, args: &[&str]) -> std::process::Child {
     use std::os::unix::process::CommandExt;
     std::process::Command::new(std::env::current_exe().unwrap())
@@ -76,8 +75,8 @@ fn cwd_of(pid: u32) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Waits until the process table shows `dir` as the current directory of `pid`, which is when
-/// `agt` can see the process too.
+/// Waits until the process table shows `dir` as the current directory of `pid`.
+/// `agt` can then see the process too.
 pub fn wait_for_cwd(pid: u32, dir: &Path) {
     let dir = dir.canonicalize().unwrap();
     wait_until("the process directory is not visible", || {
@@ -85,8 +84,8 @@ pub fn wait_for_cwd(pid: u32, dir: &Path) {
     });
 }
 
-/// Waits for the process in `pid` to exit; a process still running after 5 seconds is killed
-/// and the test fails. Only for a process the test started.
+/// Waits up to 5 seconds for the process whose pid is in file `pid` to exit.
+/// A process still running then is killed and the test fails.
 pub fn assert_gone(pid: &Path) {
     let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
     for _ in 0..100 {

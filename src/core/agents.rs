@@ -1,5 +1,6 @@
-//! Running processes and the live Claude Code sessions recorded for them. `agt cleanup`, `agt ps` and
-//! `agt worktree` read them here; `agt cleanup` and `agt worktree` also stop processes here.
+//! Running processes and the live Claude Code sessions recorded for them.
+//! `agt cleanup`, `agt ps` and `agt worktree` read them here.
+//! `agt cleanup` and `agt worktree` also stop processes here.
 
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -293,9 +294,10 @@ mod os {
         split_procargs(&buffer[..size])
     }
 
-    /// argv and environment from a `KERN_PROCARGS2` buffer, split as `ps` splits it. The buffer
-    /// does not mark where argv ends, so a title longer than the old argv, or a leading empty
-    /// argument, moves environment entries into argv.
+    /// argv and environment from a `KERN_PROCARGS2` buffer, split as `ps` splits it.
+    /// The buffer does not mark where argv ends, so the split takes `argc` entries.
+    /// A title longer than the argv it replaced, or a leading empty argument, then puts
+    /// environment entries in argv.
     fn split_procargs(buffer: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let Some((count, rest)) = buffer.split_first_chunk::<4>() else {
             return (Vec::new(), Vec::new());
@@ -523,8 +525,9 @@ fn same(proc: &Proc) -> bool {
     read(proc.pid).is_some_and(|now| now.start_key == proc.start_key)
 }
 
-/// Sends SIGTERM to each process that is still the one planned, waits up to ten seconds, then
-/// sends SIGKILL to those still running. Returns, per process, whether it was signalled.
+/// Sends SIGTERM to each process that is still the one planned.
+/// Sends SIGKILL to any still running after ten seconds.
+/// Returns, per process, the signal sent or why none was.
 pub fn stop(procs: &[Proc]) -> Vec<(Proc, std::result::Result<&'static str, String>)> {
     let mut results = Vec::new();
     let mut waiting = Vec::new();

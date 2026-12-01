@@ -1,5 +1,5 @@
-//! What keeps `agt worktree remove` from removing a worktree: every blocking process is named,
-//! and `--stop-daemons` stops only the daemons on its allowlist.
+//! Tests of the processes that keep `agt worktree remove` from removing a worktree.
+//! Every blocking process is named, and `--stop-daemons` stops only the allowlisted daemons.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -127,10 +127,8 @@ fn stop_daemons_leaves_a_worktree_with_another_blocker_alone() {
     assert!(f.wt.exists());
 }
 
-/// Not a test of its own: with `AGT_TEST_RESPAWN` and `AGT_TEST_RESPAWN_READY` set to file paths
-/// it stands in for a daemon that starts again when stopped. Once it handles SIGTERM it writes
-/// its own pid to the ready file. On SIGTERM it starts another `eslint_d` in its directory,
-/// writes that one's pid to the first file, and exits.
+/// Not a test: it needs `AGT_TEST_RESPAWN` and `AGT_TEST_RESPAWN_READY` set to file paths.
+/// It stands in for a daemon that starts again when stopped.
 #[test]
 fn respawner() {
     static TERMINATED: AtomicBool = AtomicBool::new(false);
@@ -150,13 +148,14 @@ fn respawner() {
             on_term as extern "C" fn(libc::c_int) as usize,
         )
     };
+    // The ready file gets this pid once the SIGTERM handler is installed.
     std::fs::write(ready_file, std::process::id().to_string()).unwrap();
     while !TERMINATED.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(10));
     }
     let again = process::daemon(&std::env::current_dir().unwrap(), "eslint_d", &[]);
     std::fs::write(pid_file, again.id().to_string()).unwrap();
-    // The new daemon outlives this one, as a daemon an editor starts again does.
+    // The pid file gets the new daemon's pid, and the new daemon outlives this process.
     std::mem::forget(again);
 }
 
@@ -208,8 +207,7 @@ fn a_daemon_that_starts_again_keeps_the_worktree() {
 fn only_the_allowlist_is_stopped() {
     let f = Fixture::new();
     let wt = f.wt.to_string_lossy().into_owned();
-    // `npm ci`, a watcher or an editor helper is real work, whatever it is named, and so is a
-    // program that only mentions a daemon in its arguments or sits under a path that names one.
+    // Each decoy is real work, whatever its name. Some only mention a daemon in an argument.
     let decoys: [(&str, &[&str]); 4] = [
         ("file-watch", &[]),
         ("node", &["/src/prettierd-config/node_modules/.bin/vite"]),

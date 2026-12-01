@@ -45,7 +45,7 @@ fn kept_reason(report: &Value) -> String {
     kept[0]["reason"].as_str().unwrap().to_owned()
 }
 
-/// Adds a `files/` entry to the archive at `path`, as a backup that kept a file its head lacks.
+/// Adds the file `name` under `files/` in the archive at `path`.
 fn add_backup_file(path: &Path, name: &str, contents: &[u8]) {
     let mut archive =
         tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(path).unwrap()));
@@ -69,7 +69,8 @@ fn add_backup_file(path: &Path, name: &str, contents: &[u8]) {
     fs::write(path, rewritten.into_inner().unwrap().finish().unwrap()).unwrap();
 }
 
-/// A landed, old backup whose cleanup report keeps it for `reason`, with the file still there.
+/// Lands the head, then asserts that cleanup keeps backup `id` for `reason`.
+/// The backup file must still exist.
 fn assert_kept(f: &Fixture, id: &str, reason: &str) {
     f.env.git(&["merge", "-q", "feat"]);
     let report = cleanup(f, 31, &["--only", "worktree-backups", "--yes"]);

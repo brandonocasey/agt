@@ -24,7 +24,8 @@ pub struct Cli {
     #[arg(long)]
     yes: bool,
     /// Limit the pass to these kinds of thing; repeat for several. Default: all but
-    /// `worktrees` and `worktree-backups`. `--yes` signals processes only when `processes` is named here.
+    /// `worktrees` and `worktree-backups`. `--yes` signals processes only when `processes` is
+    /// named here.
     #[arg(long, value_enum, value_name = "KIND")]
     only: Vec<Only>,
     /// Print how many leftovers the last `--yes` run listed for you to remove, from its saved
@@ -63,11 +64,11 @@ enum Only {
     /// repository. Only when named: `--yes` then removes each worktree after a snapshot
     /// backup and deletes its branch.
     Worktrees,
-    /// Worktree backups (archives and older directory backups) 30 days old or more whose
-    /// recorded head is in the default branch or a remote branch and that hold nothing beyond
-    /// that head: no changed, extra, copied or deleted file, and no sparse-checkout or
-    /// per-worktree config. Only when named: `--yes` then deletes them. Older backups that fail
-    /// either test stay, listed with their reason; younger ones are not listed.
+    /// Worktree backups, archives and older directory backups, 30 days old or more. Each must
+    /// have a recorded head in the default branch or a remote branch. It must also hold nothing
+    /// beyond that head. That means no changed, extra, copied or deleted file. It also means no
+    /// sparse-checkout or per-worktree config. Only when named: `--yes` then deletes them. An
+    /// older backup that fails a test stays, listed with its reason. A younger one is not listed.
     WorktreeBackups,
 }
 
@@ -99,8 +100,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     } else {
         None
     };
-    // Removing worktrees and deleting branches or their backups is never part of the default
-    // pass.
+    // Removing worktrees, or deleting branches or backups, is never in the default pass.
     let only = |kind: Only| {
         cli.only.contains(&kind)
             || (cli.only.is_empty() && !matches!(kind, Only::Worktrees | Only::WorktreeBackups))
