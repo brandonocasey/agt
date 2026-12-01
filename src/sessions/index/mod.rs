@@ -1,4 +1,4 @@
-//! The private session index (`agents/tasks/session-index/index.json`, version 4) and the
+//! The private session index (`agents/tasks/session-index/index.json`, version 5) and the
 //! `search` command built on it.
 
 use std::collections::HashMap;
@@ -29,7 +29,9 @@ pub use self::args::SearchArgs;
 use self::discover::{Coverage, Unreadable, discover, unique};
 use self::scan::{FileState, Stat, scan_file, visible_turns};
 
-const INDEX_VERSION: u64 = 4;
+const INDEX_VERSION: u64 = 5;
+/// Numbers from here up are Unix milliseconds, below it Unix seconds.
+const EPOCH_MILLIS_FLOOR: f64 = 1e12;
 const CONTEXT_TURNS: usize = 2;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The longest session id or query accepted.
@@ -149,18 +151,67 @@ fn resolve_path(path: &str) -> String {
 }
 
 fn timestamp_key(timestamp: &Value) -> String {
+    if let Some(value) = epoch_number(timestamp) {
+        let seconds = if value < EPOCH_MILLIS_FLOOR {
+            value
+        } else {
+            value / 1_000.0
+        };
+        return format!("{}", seconds.floor());
+    }
     match timestamp {
-        Value::Number(number) => {
-            let value = number.as_f64().unwrap_or_default();
-            let seconds = if value < 1e12 { value } else { value / 1_000.0 };
-            format!("{}", seconds.floor())
-        }
         Value::String(text) => {
             clock::parse(text).map_or_else(|_| text.clone(), |seconds| seconds.to_string())
         }
         Value::Null => String::new(),
         other => other.to_string(),
     }
+}
+
+/// A number or string of digits and `.`: Unix seconds, or milliseconds from 1e12 up.
+fn epoch_number(timestamp: &Value) -> Option<f64> {
+    match timestamp {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) if is_epoch_text(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Unix seconds, or from 1e12 up milliseconds, as milliseconds.
+fn epoch_millis(value: f64) -> i128 {
+    let millis = if value < EPOCH_MILLIS_FLOOR {
+        value * 1_000.0
+    } else {
+        value
+    };
+    millis.round() as i128
+}
+
+/// Whether `text` is a number written out, digits and `.` only.
+fn is_epoch_text(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
+/// Formats a timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`. Other values are returned unchanged.
+fn display_timestamp(timestamp: &Value) -> Value {
+    let millis = epoch_number(timestamp).map(epoch_millis).or_else(|| {
+        let micros = clock::parse_micros(timestamp.as_str()?)?;
+        Some(micros.div_euclid(1_000))
+    });
+    let Some(millis) = millis else {
+        return timestamp.clone();
+    };
+    let Ok(secs) = i64::try_from(millis.div_euclid(1_000)) else {
+        return timestamp.clone();
+    };
+    json!(format!(
+        "{}.{:03}Z",
+        clock::format(secs).trim_end_matches('Z'),
+        millis.rem_euclid(1_000)
+    ))
 }
 
 fn event_key(turn: &Turn) -> Option<String> {
@@ -378,7 +429,7 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
         Some(session) => Some(required(Some(session), "session")?),
         None => None,
     };
-    let query = match args.query.as_deref() {
+    let query = match args.text() {
         Some(query) => Some(required(Some(query), "query")?.to_lowercase()),
         None => None,
     };
@@ -431,7 +482,7 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
                 json!({
                     "role": item.role,
                     "text": head(&item.text, 500),
-                    "timestamp": item.timestamp,
+                    "timestamp": display_timestamp(&item.timestamp),
                     "offset": item.offset,
                 })
             })
@@ -443,7 +494,7 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
             "source_type": turn.source_type,
             "host": turn.host,
             "session_id": turn.session_id,
-            "timestamp": turn.timestamp,
+            "timestamp": display_timestamp(&turn.timestamp),
             "role": turn.role,
             "text": turn.text.chars().skip(start).take(500).collect::<String>(),
             "offset": turn.offset,

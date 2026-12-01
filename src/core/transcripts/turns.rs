@@ -36,6 +36,7 @@ pub struct ScanState {
     pub session_id: Option<String>,
     pub forked_from: Option<String>,
     pub history_start: Option<i64>,
+    pub subagent: bool,
     pub malformed: u64,
     pub oversized: u64,
 }
@@ -144,6 +145,15 @@ pub fn parse_line(line: &[u8], state: &mut ScanState, file: &str, offset: u64) {
     }
 }
 
+/// Whether a Codex fork replays this line from the session it forked from.
+fn is_inherited(entry: &Value, state: &ScanState) -> bool {
+    let ordinal = entry.get("ordinal").and_then(Value::as_i64);
+    state.forked_from.is_some()
+        && state
+            .history_start
+            .is_some_and(|start| ordinal.is_some_and(|ordinal| ordinal < start))
+}
+
 fn read_entry(entry: &Value, line: &[u8], state: &mut ScanState, file: &str, offset: u64) {
     if text(entry, "type") == "session_meta" {
         let ids = Ids::of(get(entry, "payload"));
@@ -152,6 +162,7 @@ fn read_entry(entry: &Value, line: &[u8], state: &mut ScanState, file: &str, off
         }
         state.forked_from = ids.forked_from.or(ids.parent).map(str::to_owned);
         state.history_start = ids.history_start;
+        state.subagent |= ids.subagent;
     }
     for key in ["sessionId", "session_id"] {
         if let Some(id) = entry.get(key).and_then(Value::as_str) {
@@ -164,11 +175,12 @@ fn read_entry(entry: &Value, line: &[u8], state: &mut ScanState, file: &str, off
     if message.text.is_empty() || is_injected(&message, entry) {
         return;
     }
-    let ordinal = entry.get("ordinal").and_then(Value::as_i64);
-    let inherited = state.forked_from.is_some()
-        && state
-            .history_start
-            .is_some_and(|start| ordinal.is_some_and(|ordinal| ordinal < start));
+    let inherited = is_inherited(entry, state);
+    // A subagent's user messages are what its parent sent, not what a person typed.
+    let from_parent = state.subagent || truthy(get(entry, "isSidechain"));
+    if message.role == "user" && from_parent && !inherited {
+        return;
+    }
     let maximum = if message.role == "user" {
         MAX_TEXT
     } else {
