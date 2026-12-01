@@ -109,6 +109,7 @@ fn printed_timestamps_are_one_rfc_3339_format_and_the_index_keeps_the_original()
                 json!("2026-01-01T00:00:03.250Z"),
                 "string reply",
             ),
+            at("assistant", json!("1767225604"), "digits reply"),
         ]),
     );
     let file = source.to_str().unwrap();
@@ -127,7 +128,8 @@ fn printed_timestamps_are_one_rfc_3339_format_and_the_index_keeps_the_original()
             "2026-01-01T00:00:00.000Z",
             "2026-01-01T00:00:01.500Z",
             "2026-01-01T00:00:02.000Z",
-            "2026-01-01T00:00:03.250Z"
+            "2026-01-01T00:00:03.250Z",
+            "2026-01-01T00:00:04.000Z"
         ]
     );
     let index: Value = serde_json::from_str(

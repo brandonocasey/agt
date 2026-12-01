@@ -169,18 +169,31 @@ fn timestamp_key(timestamp: &Value) -> String {
     }
 }
 
-/// A transcript timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`: numbers are Unix seconds or, from
-/// 1e12 up, milliseconds. A value that is no timestamp is returned as it is.
+/// Unix seconds, or from 1e12 up milliseconds, as milliseconds.
+fn epoch_millis(value: f64) -> i128 {
+    let millis = if value < EPOCH_MILLIS_FLOOR {
+        value * 1_000.0
+    } else {
+        value
+    };
+    millis.round() as i128
+}
+
+/// Whether `text` is a number written out, digits and `.` only.
+fn is_epoch_text(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
+/// A transcript timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`: numbers, also written as a string of
+/// digits, are Unix seconds or, from 1e12 up, milliseconds. A value that is no timestamp is
+/// returned as it is.
 fn display_timestamp(timestamp: &Value) -> Value {
     let millis = match timestamp {
-        Value::Number(number) => number.as_f64().map(|value| {
-            let millis = if value < EPOCH_MILLIS_FLOOR {
-                value * 1_000.0
-            } else {
-                value
-            };
-            millis.round() as i128
-        }),
+        Value::Number(number) => number.as_f64().map(epoch_millis),
+        Value::String(text) if is_epoch_text(text) => text.parse().ok().map(epoch_millis),
         Value::String(text) => clock::parse_micros(text).map(|micros| micros.div_euclid(1_000)),
         _ => None,
     };
