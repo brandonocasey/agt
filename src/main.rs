@@ -43,10 +43,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Parses argv. A flag and its value can reach agt as one element
-/// (`T="--target gl-78"; agt qa check $T` under zsh), so when clap reports an
-/// unknown argument the elements that start with a long flag and hold whitespace
-/// (see [`is_joined`]) are split and parsed once more. Valid command lines never reach the split.
+/// Parses argv. zsh passes an unquoted `$VAR` as one element, so an unknown argument
+/// triggers a split of the [`is_joined`] elements and a second parse.
 fn parse_args(args: &[OsString]) -> cli::Cli {
     let error = match cli::Cli::try_parse_from(args) {
         Ok(parsed) => return parsed,
@@ -66,6 +64,7 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
             note_split(&joined);
             parsed
         }
+        // clap reports --help and --version as errors; print them as a successful parse would.
         Err(shown)
             if matches!(
                 shown.kind(),
@@ -96,9 +95,8 @@ fn note_split(joined: &[String]) {
     }
 }
 
-/// Whether `arg` starts with a long flag (`--name`) and holds whitespace after a first
-/// token without `=`. A value such as `"-x y"` after `--body` is not one, and neither is
-/// `"--reply=Fixed now"`, which is one valid argument.
+/// Whether `arg` is a long flag with whitespace, and its first token has no `=`.
+/// Values such as `"-x y"` after `--body` are not joined, and neither is `"--reply=Fixed now"`.
 fn is_joined(arg: &OsString) -> bool {
     arg.to_str().is_some_and(|text| {
         let starts_with_long_flag = text
