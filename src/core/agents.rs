@@ -293,8 +293,9 @@ mod os {
         split_procargs(&buffer[..size])
     }
 
-    /// argv and environment from a `KERN_PROCARGS2` buffer. A process that rewrote its title
-    /// leaves empty argv strings, which MUST NOT pull environment entries into argv.
+    /// argv and environment from a `KERN_PROCARGS2` buffer, split as `ps` splits it. The buffer
+    /// does not mark where argv ends, so a title longer than the old argv, or a leading empty
+    /// argument, moves environment entries into argv.
     fn split_procargs(buffer: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let Some((count, rest)) = buffer.split_first_chunk::<4>() else {
             return (Vec::new(), Vec::new());
