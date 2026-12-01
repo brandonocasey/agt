@@ -1,6 +1,6 @@
 [tools]
 rust = { version = "1.97.1", components = "rustfmt,clippy" }
-"ubi:nextest-rs/nextest" = { version = "cargo-nextest-0.9.140", exe = "cargo-nextest" }
+"github:nextest-rs/nextest" = { version = "0.9.140", version_prefix = "cargo-nextest-" }
 
 [tasks.fmt]
 description = "Check Rust formatting"

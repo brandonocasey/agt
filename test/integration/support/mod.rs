@@ -600,6 +600,18 @@ pub fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
     found
 }
 
+/// Appends every `.rs` file under `dir` to `out`, recursing into subdirectories.
+pub fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            sources(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
 /// A TCP host on a free local port and the ssh URL that reaches it. `accepted` receives a
 /// message for each connection, which is how a test sees that agt reached a remote.
 pub struct Host {

@@ -56,8 +56,8 @@ Tests must opt in when checking automatic behavior and isolate HOME/XDG/git/forg
 
 ## Release
 
-Bump `version` in `Cargo.toml`, land it on `main`, then push a `v<version>` tag;
-the release workflow builds `agt-<tag>-<target>.tar.gz`, one `agt` file each. Hosts install the version pinned in
+Bump `version` in `Cargo.toml`, land it on `main`, wait for its `ci` run on `main` to pass, then push a
+`v<version>` tag; the release workflow refuses a commit without that run, and builds `agt-<tag>-<target>.tar.gz`, one `agt` file each. Hosts install the version pinned in
 the dotfiles mise config (`home/dot_config/mise/config.toml` in the chezmoi
 source), so bump that pin, and the minimum version in the skill file `shared/agt.md`
 (`home/dot_config/exact_agents/exact_skills/exact_shared/agt.md` in the chezmoi source) when

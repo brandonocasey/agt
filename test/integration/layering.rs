@@ -278,7 +278,7 @@ fn every_top_level_module_is_classified() {
 fn modules_respect_the_import_direction() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    crate::agt::sources(&root, &mut files);
+    crate::support::sources(&root, &mut files);
     assert!(
         files.len() > 10,
         "found no sources under {}",

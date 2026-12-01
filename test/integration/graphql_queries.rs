@@ -85,7 +85,7 @@ fn documents(code: &str) -> Vec<String> {
 fn every_graphql_document_in_the_sources_has_balanced_brackets() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    crate::agt::sources(&root, &mut files);
+    crate::support::sources(&root, &mut files);
     let mut checked = 0;
     let mut bad = Vec::new();
     for file in files {

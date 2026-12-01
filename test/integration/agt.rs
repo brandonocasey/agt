@@ -1,7 +1,7 @@
-//! The `agt` binary itself: its top-level contract, the 0.4.0 store, the module boundaries.
+//! The `agt` binary itself: its top-level contract and the 0.4.0 store.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::support::Env;
 
@@ -87,17 +87,6 @@ fn a_0_4_0_store_reads_and_updates_unchanged() {
     env.run(&["--target", KEY, "delete", "--force", "h2/c2"]);
     let document: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert!(!document.to_string().contains("agreed"));
-}
-
-pub(crate) fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            sources(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            out.push(path);
-        }
-    }
 }
 
 #[test]
