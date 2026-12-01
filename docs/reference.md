@@ -1300,10 +1300,11 @@ cannot merge) and `already_in_target` (commits of the branch whose patch the tar
 ## CI
 
 `agt ci` waits for the checks of PRs, MRs, commits and Actions runs.
+It can also wait for PRs and MRs to merge or close.
 It also lists failed checks and failing specs, reads one job's log and retries jobs.
 
 ```sh
-agt ci wait TARGET... [--job NAME]... [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
+agt ci wait TARGET... [--job NAME... | --merged] [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
 agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
 agt ci retry <TARGET> [--remote NAME|HOST/REPO]
@@ -1355,6 +1356,18 @@ It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
 
 `--job NAME` (repeatable, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
+
+`--merged` waits for each PR or MR to merge or close, whatever its checks do.
+A merged target is complete. A closed one needs action and stops the wait (exit 1).
+A target that cannot be read stops it as above.
+So does an unknown PR or MR state (exit 1).
+Other states, such as `check_failed`, show as `pending` with their own reason.
+No head is pinned: a push or rebase before the merge does not end the wait.
+On GitLab it reads the pipeline's own status, not its jobs.
+GitLab can hide jobs from users who can see the MR.
+The `final` event's reason is `merged` once every target merged.
+`--merged` takes only PRs and MRs without `@SHA`.
+It cannot combine with `--job` (exit 2).
 
 Compared with the removed `agt watch`, query-failure events no longer carry `command`, `exitCode` or `signal` (only `detail`), a deadline exits 3 instead of 124, usage errors exit 2 instead of 64, and a target needing action exits 1 instead of 2.
 

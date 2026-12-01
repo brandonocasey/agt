@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::classify::{State, blocked, failed_checks, is_query_error, is_waiting, status};
+use super::classify::{
+    State, blocked, failed_checks, is_query_error, is_waiting, status, until_merged,
+};
 use super::poll::snapshot;
 use super::target::Resolved;
 use crate::core::clock;
@@ -19,6 +21,19 @@ pub struct Options {
     pub timeout: Duration,
     pub interval: Duration,
     pub max_interval: Duration,
+    /// Wait for each PR or MR to merge or close instead of for its checks.
+    pub merged: bool,
+}
+
+impl Options {
+    /// The reason of the `final` event once every target is complete.
+    fn complete_reason(&self) -> &'static str {
+        if self.merged {
+            "merged"
+        } else {
+            "checks_complete"
+        }
+    }
 }
 
 /// Exit status when a target needs action.
@@ -90,7 +105,7 @@ fn sleep(duration: Duration) {
 struct Tracked {
     target: Resolved,
     /// The head the target is pinned to: its `@SHA` (expanded to the full head it abbreviates
-    /// once a poll reads it), else the head the first poll read.
+    /// once a poll reads it), else the head the first poll read; none with `--merged`.
     head: Option<String>,
     /// The pinned head came from `@SHA` and the host may not show it yet.
     awaiting: bool,
@@ -217,7 +232,7 @@ struct Round {
 }
 
 /// Polls each unfinished target once and writes the events for the states it reads.
-fn poll_round(tracked: &mut [Tracked], deadline: Instant) -> Round {
+fn poll_round(tracked: &mut [Tracked], deadline: Instant, merged: bool) -> Round {
     let mut round = Round {
         blocker: false,
         query_error: false,
@@ -225,6 +240,12 @@ fn poll_round(tracked: &mut [Tracked], deadline: Instant) -> Round {
     };
     for entry in tracked.iter_mut().filter(|entry| !entry.done) {
         let state = match poll(entry, deadline) {
+            Polled::Read(state) if merged => {
+                // A pinned head would turn a push or rebase before the merge into
+                // `head_changed`. That hides the merge.
+                entry.head = None;
+                until_merged(state)
+            }
             Polled::Read(state) => state,
             Polled::Retry => continue,
             Polled::Interrupted => break,
@@ -271,7 +292,7 @@ pub fn run(options: &Options) -> u8 {
         if Instant::now() >= deadline {
             return finish(&tracked, "deadline_exceeded", TIMED_OUT);
         }
-        let round = poll_round(&mut tracked, deadline);
+        let round = poll_round(&mut tracked, deadline, options.merged);
         if round.reader_closed {
             // The wait has no result yet, so there is no status to report.
             return 0;
@@ -290,7 +311,7 @@ pub fn run(options: &Options) -> u8 {
             );
         }
         if tracked.iter().all(|entry| entry.done) {
-            return finish(&tracked, "checks_complete", 0);
+            return finish(&tracked, options.complete_reason(), 0);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         sleep(backoff(attempt, options.interval, options.max_interval).min(remaining));

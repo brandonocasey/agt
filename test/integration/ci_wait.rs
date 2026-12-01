@@ -570,6 +570,92 @@ fn reports_merged_and_closed_pull_requests() {
 }
 
 #[test]
+fn merged_ends_only_when_the_pull_request_merges_closes_or_cannot_be_read() {
+    let failed = open(&[run_node("t", "COMPLETED", Some("FAILURE"))]);
+    let pushed = pull(
+        json!({"headRefOid": "def456"}),
+        &[run_node("t", "IN_PROGRESS", None)],
+    );
+    let merged = pull(
+        json!({"state": "MERGED", "mergedAt": "2026-10-02T12:00:00Z", "closed": true,
+            "headRefOid": "def456"}),
+        &[],
+    );
+    let closed = pull(json!({"state": "CLOSED", "closed": true}), &[]);
+    let cases = [
+        (
+            vec![
+                step("PullChecks", &failed),
+                step("PullChecks", &pushed),
+                step("PullChecks", &merged),
+            ],
+            0,
+            vec!["check_failed", "checks_pending", "merged", "merged"],
+        ),
+        (
+            vec![step("PullChecks", &failed), step("PullChecks", &closed)],
+            1,
+            vec!["check_failed", "closed", "action_required"],
+        ),
+        (
+            vec![failing(
+                "PullChecks",
+                "authentication required: run gh auth login",
+                1,
+            )],
+            2,
+            vec!["authentication_error", "action_required"],
+        ),
+        (
+            vec![step("PullChecks", &pull(json!({"state": "MYSTERY"}), &[]))],
+            1,
+            vec!["unknown_pull_request_state", "action_required"],
+        ),
+        (
+            vec![step("PullChecks", &pull(json!({"headRefOid": null}), &[]))],
+            1,
+            vec!["missing_pull_request_data", "action_required"],
+        ),
+    ];
+    for (steps, status, expected) in cases {
+        let outcome = run_with(&steps, GITHUB_TARGET, &["--merged"], &[]);
+        assert_eq!(outcome.status, status, "{}", outcome.stderr);
+        assert_eq!(reasons(&outcome), expected);
+        if status == 0 {
+            assert_eq!(outcome.events[0]["status"], "pending");
+            assert_eq!(outcome.events[1]["status"], "pending");
+        }
+    }
+}
+
+#[test]
+fn merged_refuses_targets_that_cannot_merge() {
+    let cases = [
+        (vec!["owner/repo#42@abc123"], "without @SHA"),
+        (vec!["owner/repo@abc1234"], "takes a PR or MR"),
+        (
+            vec!["https://github.com/owner/repo/actions/runs/5"],
+            "takes a PR or MR",
+        ),
+        (
+            vec!["https://gitlab.example.test/group/sub/project/-/pipelines/99"],
+            "takes a PR or MR",
+        ),
+        (vec![GITHUB_TARGET, "--job", "t"], "--job"),
+    ];
+    for (args, message) in cases {
+        let outcome = run_args(&[], &args, &["--merged"], &[]);
+        assert_eq!(outcome.status, 2, "{args:?}: {}", outcome.stderr);
+        assert!(
+            outcome.stderr.contains(message),
+            "{args:?}: {}",
+            outcome.stderr
+        );
+        assert!(outcome.events.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
 fn optional_checks_wait_until_terminal_without_required_contexts() {
     for (conclusion, status) in [("SUCCESS", 0), ("FAILURE", 1)] {
         let optional = |state, conclusion| {
@@ -1182,6 +1268,26 @@ fn reports_gitlab_merge_request_states_without_querying_jobs() {
         assert_eq!(outcome.status, status, "{reason}: {}", outcome.stderr);
         assert_eq!(outcome.events[0]["reason"], reason);
     }
+}
+
+#[test]
+fn a_gitlab_merge_wait_reads_the_pipeline_status_not_its_jobs() {
+    let mr = format!("{GET} {}", mr_path("merge_requests/7"));
+    let failed = merge_request(json!({
+        "head_pipeline": {"id": 99, "status": "failed", "web_url": "https://gitlab.example.test/p/99"},
+    }));
+    let outcome = run_with(
+        &[
+            step(&mr, &failed),
+            step(&mr, &merge_request(json!({"state": "merged"}))),
+        ],
+        GITLAB_TARGET,
+        &["--merged"],
+        &[("GITLAB_HOST", "gitlab.example.test")],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(reasons(&outcome), ["check_failed", "merged", "merged"]);
+    assert_eq!(outcome.events[0]["status"], "pending");
 }
 
 #[test]
