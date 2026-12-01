@@ -2032,10 +2032,11 @@ where both files set the same `push`, the higher of `off`, `manual`, `auto` wins
 `[[tracker]]` in the repository file whose host and repository match no remote of that
 repository is ignored, with a warning.
 
-These old keys were removed. A file that still has one fails with an error that names the file,
-the key and what replaces it for the value the file gives it. Commands that never load the
-configuration (`issue list`, a local `issue create`, `worktree list`) still run; `issue status`
-warns with the error and shows the push flag stored at the last sync.
+These old keys were removed. A file with one fails. The error names the file, the key, and what
+to do with its value. `issue create` without a tracker filter and `worktree list` do not read the
+configuration, so they still run. `issue list`, `issue show` and `issue status` still show local
+data and warn when they read it. `issue status` then shows the push flag stored at the last sync.
+`worktree list --all-repos` fails with the error.
 
 - `[forge] post = true`: `[sync] push = "manual"`, or `"auto"` if `[sync] auto_push = true` was
   also set. `post = false`: remove it, since `push` is off by default.
@@ -2043,9 +2044,10 @@ warns with the error and shows the push flag stored at the last sync.
   `auto_push` did nothing, so remove it. `auto_push = false`: remove it.
 - `[sync] auto_pull = true`: `[sync] pull = "auto"`. `auto_pull = false`: remove it, since `pull`
   is `manual` by default.
-- `[[issues.tracker]]`: `[[tracker]]` with `pull_requests = false`, which keeps it issues only
-  (leave that out where the repository is a git remote whose pull requests you use), `scope` and
-  `since_days` in `issues = { ... }`, and `push = false` as `issues = { push = "off" }`.
+- `[[issues.tracker]]`: use `[[tracker]]` with `pull_requests = false` for issues only. Leave
+  `pull_requests = false` out where the repository is a git remote whose pull requests you use.
+  Move `scope` and `since_days` into `issues = { ... }`. Write `push = false` as
+  `issues = { push = "off" }`.
 
 `involved` includes issues you created, are assigned or (GitHub and Forgejo) are mentioned in.
 GitLab has no mentions filter. Credentials come from `gh`, `glab` and `tea`.

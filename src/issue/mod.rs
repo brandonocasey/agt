@@ -69,8 +69,8 @@ fn push_after_pull(
     )
 }
 
-/// The issue trackers the configuration gives now. Without a readable configuration the push
-/// flag is the one stored at the last sync; say why, as it may differ from what the file gives.
+/// The issue trackers from the configuration, or `None` with a warning when it cannot be read.
+/// Push then shows the flag stored at the last sync.
 fn current_issue_trackers(repo: &Repo) -> Option<Vec<crate::core::config::Tracker>> {
     match Config::load_for_repo(repo)
         .and_then(|config| config.trackers_for(repo, crate::core::config::Kind::Issues))

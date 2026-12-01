@@ -689,7 +689,7 @@ fn check_choices(value: &toml::Value, path: &Path) -> Result<()> {
 /// The advice for the value a removed key was given.
 type Advice = fn(&toml::Value) -> &'static str;
 
-/// Old keys that are refused: table, key, name and advice.
+/// Removed keys, which are refused: table, key, name and advice.
 const REMOVED_KEYS: &[(&str, &str, &str, Advice)] = &[
     ("forge", "post", "[forge] post", post_advice),
     ("sync", "auto_push", "[sync] auto_push", auto_push_advice),
@@ -701,8 +701,8 @@ const REMOVED_KEYS: &[(&str, &str, &str, Advice)] = &[
     }),
 ];
 
-// Each advice keeps what the old key did for its value: `post` and `auto_push` only ever turned
-// pushing on, and `auto_pull = false` was the `manual` default.
+// Each advice keeps what the key's value meant. `post` and `auto_push` could only turn pushing on;
+// `auto_pull = false` meant `manual`.
 fn post_advice(value: &toml::Value) -> &'static str {
     match value.as_bool() {
         Some(true) => {

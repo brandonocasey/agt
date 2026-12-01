@@ -298,7 +298,7 @@ fn status_push_follows_the_current_mode(fake: Fake) {
 }
 
 fn status_with_a_refused_config_warns_with_the_cause_and_keeps_the_stored_flag(fake: Fake) {
-    // Synced while push was on; the file then gains a removed key, so the mode cannot be read.
+    // Synced while push was on. Then the file gains a removed key, so the mode cannot be read.
     let env = Env::new();
     env.write_config(&fake.config(true));
     fake.serve(&env, &two_issues());

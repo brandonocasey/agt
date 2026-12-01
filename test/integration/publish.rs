@@ -16,8 +16,8 @@ use crate::support::{Env, args, executable, fixture, numbered, strs};
 
 // GitHub
 
-/// Without `[sync] push` set to manual or auto a publish succeeds locally: it sends nothing, says why, and
-/// `--approve` still records the approval; a dry run still shows the payloads.
+/// With `[sync] push` unset or `off`, publish succeeds locally, sends nothing, and says why.
+/// `--approve` still records the approval, and a dry run still shows the payloads.
 #[test]
 fn publish_stays_local_while_push_is_off() {
     let svc = Github::new();
