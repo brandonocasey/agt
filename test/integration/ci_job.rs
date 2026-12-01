@@ -4,7 +4,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::forge::argv::{gh_get, gh_raw, glab_get};
+use crate::support::forge::argv::{gh_get, gh_raw, glab_get, tea_get};
 use crate::support::forge::forgejo;
 use crate::support::{Env, args, strs};
 
@@ -197,26 +197,45 @@ fn log_of_an_unknown_job_exits_2_and_says_so() {
 }
 
 #[test]
-fn log_refuses_a_forgejo_job_without_calling_tea() {
-    let env = Env::new();
-    for job in [FORGEJO_JOB, "https://codeberg.org/o/r/actions/runs/4"] {
-        let output = ci(&env, &["log", job]);
-        assert_eq!(output.status.code(), Some(2), "{job}");
-        assert!(
-            stderr(&output).contains("agt does not support reading job logs on Forgejo"),
-            "{}",
-            stderr(&output)
-        );
-    }
+fn log_reads_a_forgejo_job_by_url_relative_link_run_index_and_id() {
     let env = in_repo("https://codeberg.org/o/r.git");
-    let output = ci(&env, &["log", "9"]);
+    forgejo::logins(&env);
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/runs"),
+        r#"{"total_count":1,"workflow_runs":[{"id":4621,"index_in_repo":4,"status":"failure"}]}"#,
+    );
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/runs/4621/jobs"),
+        r#"[{"id":8070,"run_id":4621,"name":"lint","html_url":"https://codeberg.org/o/r/actions/runs/4/jobs/0/attempt/1","status":"success"},{"id":8071,"run_id":4621,"name":"check","html_url":"https://codeberg.org/o/r/actions/runs/4/jobs/1/attempt/1","status":"failure"}]"#,
+    );
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/jobs/8071/logs"),
+        &lines(6),
+    );
+
+    for argv in [
+        vec!["log", FORGEJO_JOB, "--tail", "2"],
+        vec!["log", "/o/r/actions/runs/4/jobs/1", "--tail", "2"],
+        vec!["log", "4/1", "--tail", "2"],
+        vec!["log", "4", "1", "--tail", "2"],
+        vec!["log", "8071", "--tail", "2"],
+    ] {
+        let output = ci(&env, &argv);
+        assert!(output.status.success(), "{argv:?}: {}", stderr(&output));
+        assert_eq!(stdout(&output), "line 5\nline 6\n", "{argv:?}");
+    }
+
+    // A Forgejo run URL without a job index is still rejected as a run, not a job.
+    let output = ci(&env, &["log", "https://codeberg.org/o/r/actions/runs/4"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("agt does not support reading job logs on Forgejo"),
+        stderr(&output).contains("takes a job, not a run"),
         "{}",
         stderr(&output)
     );
-    assert!(env.forge_calls().is_empty());
 }
 
 #[test]

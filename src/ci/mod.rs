@@ -120,19 +120,24 @@ enum Command {
     /// <JOB> is one of:
     ///   a GitLab job URL (https://HOST/GROUP/PROJECT/-/jobs/N)
     ///   a GitHub Actions job URL (https://github.com/OWNER/REPO/actions/runs/N/job/M)
-    ///   a job id in the current repository's tracker (GitLab or GitHub; see --remote)
+    ///   a Forgejo/Gitea Actions job URL (https://HOST/OWNER/REPO/actions/runs/N/jobs/M)
+    ///   a relative Forgejo/Gitea job link (/OWNER/REPO/actions/runs/N/jobs/M)
+    ///   a Forgejo/Gitea run number and 0-based job index (RUN/JOB_INDEX or RUN JOB_INDEX)
+    ///   a job id in the current repository's tracker (GitLab, GitHub or Forgejo; see --remote)
     ///
     /// On GitHub the id is that of an Actions check run in `agt ci failures`.
-    /// An unknown job exits 2. agt does not read job logs on Forgejo, so a Forgejo job is
-    /// refused.
+    /// An unknown job exits 2.
     #[command(verbatim_doc_comment)]
     Log {
         #[arg(value_name = "JOB")]
         job: String,
+        /// Optional 0-based job index when <JOB> is a Forgejo/Gitea run number.
+        #[arg(value_name = "JOB_INDEX")]
+        job_index: Option<u64>,
         /// How many of the last lines to print.
         #[arg(long, value_name = "N", default_value_t = 200, value_parser = at_least_one)]
         tail: usize,
-        /// Tracker for a job id: a git remote name or `host/repo`.
+        /// Tracker for a job id, run/index, or relative link: a git remote name or `host/repo`.
         /// Default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
@@ -235,8 +240,13 @@ fn execute(cli: Cli) -> Result<Output> {
             };
             wait_targets(&targets, &jobs, &pace, remote.as_deref())?
         }
-        Command::Log { job, tail, remote } => {
-            let at = job::locate(&job, remote.as_deref())?;
+        Command::Log {
+            job,
+            job_index,
+            tail,
+            remote,
+        } => {
+            let at = job::locate_with_index(&job, job_index, remote.as_deref())?;
             return Ok(Output::Text(job::log(&at, tail)?));
         }
         Command::Retry { target, remote } => {

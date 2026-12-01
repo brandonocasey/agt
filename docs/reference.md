@@ -1370,20 +1370,21 @@ An Actions run URL or a commit is not a `failures` target.
 
 On GitHub a PR also lists the failing specs in logs of failed Actions jobs.
 A cancelled job's log is not read.
-agt does not read job logs on Forgejo, so a Forgejo PR lists no specs.
+On Forgejo a PR lists the failing steps of failed Actions jobs when the server exposes the Actions jobs API.
 The id of a GitHub check is the job id that `log` and `retry` take.
 
-`log <JOB>` prints the last `--tail` (200) lines of one job's log.
+`log <JOB> [JOB_INDEX]` prints the last `--tail` (200) lines of one job's log.
 It removes terminal escape sequences and other control characters.
 It keeps tabs and newlines, and turns a lone carriage return into a line break.
 `<JOB>` is one of:
 
 - a GitLab job URL (`https://HOST/GROUP/PROJECT/-/jobs/N`)
 - a GitHub Actions job URL (`.../actions/runs/N/job/M`)
+- a Forgejo/Gitea Actions job URL (`.../actions/runs/N/jobs/M`) or relative link (`/OWNER/REPO/actions/runs/N/jobs/M`)
+- a Forgejo/Gitea run number and 0-based job index (`RUN/JOB_INDEX` or `RUN JOB_INDEX`)
 - a job id in the current repository's tracker (as for `wait`, `--remote` picks it)
 
 An unknown job exits 2, and a run is not a job.
-agt does not read job logs on Forgejo, so a Forgejo job is refused.
 
 `retry <TARGET>` prints JSON that names what was retried.
 The target is one of:
@@ -1428,8 +1429,8 @@ on GitHub and GitLab, with these differences:
   GitHub and GitLab a same-named fork PR still counts.
 - `agt ci wait` reads the combined commit status of the PR head, or of a commit given as `@SHA`. Every status counts, a `warning` or `skipped` one as `skipping` (it passes); there is no
   required-check logic. Name the PR as `#<number>`; an Actions run URL is refused.
-  `agt ci failures` lists the failed statuses of a PR but no specs.
-  `agt ci log` and `agt ci retry` refuse a Forgejo target. agt does not support them there.
+  `agt ci failures` lists the failed statuses of a PR and the failing steps of failed Actions jobs.
+  `agt ci log` reads Forgejo/Gitea job logs via `/api/v1/repos/{owner}/{repo}/actions/jobs/{job_id}/logs`. `agt ci retry` refuses a Forgejo target.
 - Issues have no parent or child: `--parent` stays local and `issue push` skips it. Labels are set by name.
 - The lists the API pages (pull requests, reviews, issues, labels, commit statuses) are read page by page
   (`limit` and `page`) until a short page; the page size is 50. The comments of an issue or PR and

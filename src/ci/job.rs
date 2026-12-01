@@ -6,13 +6,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::target::{self, actions_url};
+use super::target::{self, actions_url, forgejo_job_path};
 use crate::core::config::{Config, Kind};
 use crate::core::error::{Error, Result, fail};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::select::at_location;
 use crate::forge::transport::TransportError;
-use crate::forge::{github, gitlab};
+use crate::forge::{forgejo, github, gitlab};
 use crate::git::Repo;
 use crate::store::model::Forge;
 
@@ -27,8 +27,13 @@ static GITLAB_JOB: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Subject {
     Job(u64),
-    /// A GitHub Actions run.
+    /// A GitHub Actions run (or Forgejo Actions run).
     Run(u64),
+    /// A Forgejo Actions job by run number (`index_in_repo`) and 0-based job index.
+    RunJob {
+        run: u64,
+        job_index: u64,
+    },
 }
 
 /// A job or run with the host and repository it is in.
@@ -40,18 +45,62 @@ pub struct Located {
     pub subject: Subject,
 }
 
-/// The job or run `arg` names. A bare job id is read in the tracker `agt pr` picks.
+/// The job or run `arg` names. A bare job id, `RUN/JOB_INDEX`, or relative Forgejo job path is
+/// read in the tracker `agt pr` picks.
 pub fn locate(arg: &str, remote: Option<&str>) -> Result<Located> {
+    locate_with_index(arg, None, remote)
+}
+
+/// Like [`locate`], with an optional separate 0-based `job_index` for Forgejo (`RUN JOB_INDEX`).
+pub fn locate_with_index(
+    arg: &str,
+    job_index: Option<u64>,
+    remote: Option<&str>,
+) -> Result<Located> {
+    if let Some(index) = job_index {
+        let run = id(arg)?;
+        let (host, repo, forge) = target::tracker(None, remote)?;
+        if forge != Forge::Forgejo {
+            return fail("run number and job index are only used on Forgejo");
+        }
+        return Ok(Located {
+            forge,
+            host,
+            repo,
+            subject: Subject::RunJob {
+                run,
+                job_index: index,
+            },
+        });
+    }
     if let Some(run) = actions_url(arg) {
-        let subject = match run.job {
-            Some(job) => Subject::Job(job),
-            None => Subject::Run(run.run),
+        let subject = match (run.job, run.job_index) {
+            (Some(job), _) => Subject::Job(job),
+            (_, Some(job_index)) => Subject::RunJob {
+                run: run.run,
+                job_index,
+            },
+            (None, None) => Subject::Run(run.run),
         };
         return Ok(Located {
             forge: run.forge,
             host: run.host,
             repo: run.repo,
             subject,
+        });
+    }
+    if let Some((repo, run, job_index)) = forgejo_job_path(arg) {
+        let (host, _, forge) = target::tracker(None, remote)?;
+        if forge != Forge::Forgejo {
+            return fail(format!(
+                "expected a GitLab job URL, a GitHub Actions job URL, a Forgejo Actions job URL or a job id, got '{arg}'"
+            ));
+        }
+        return Ok(Located {
+            forge: Forge::Forgejo,
+            host,
+            repo,
+            subject: Subject::RunJob { run, job_index },
         });
     }
     if let Some(found) = GITLAB_JOB.captures(arg) {
@@ -62,9 +111,30 @@ pub fn locate(arg: &str, remote: Option<&str>) -> Result<Located> {
             subject: Subject::Job(id(&found[3])?),
         });
     }
+    if let Some((run_str, idx_str)) = arg.split_once('/')
+        && !run_str.is_empty()
+        && !idx_str.is_empty()
+        && run_str.bytes().all(|b| b.is_ascii_digit())
+        && idx_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        let run = id(run_str)?;
+        let job_index: u64 = idx_str
+            .parse()
+            .map_err(|_| Error(format!("invalid job index: {idx_str}")))?;
+        let (host, repo, forge) = target::tracker(None, remote)?;
+        if forge != Forge::Forgejo {
+            return fail("run/job_index is only used on Forgejo");
+        }
+        return Ok(Located {
+            forge,
+            host,
+            repo,
+            subject: Subject::RunJob { run, job_index },
+        });
+    }
     if arg.is_empty() || !arg.bytes().all(|byte| byte.is_ascii_digit()) {
         return fail(format!(
-            "expected a GitLab job URL, a GitHub Actions job URL or a job id, got '{arg}'"
+            "expected a GitLab job URL, a GitHub Actions job URL, a Forgejo Actions job URL or a job id, got '{arg}'"
         ));
     }
     let job = id(arg)?;
@@ -97,6 +167,7 @@ fn explain(error: TransportError, at: &Located, detail: &str) -> Error {
         let what = match at.subject {
             Subject::Job(id) => format!("job {id}"),
             Subject::Run(id) => format!("run {id}"),
+            Subject::RunJob { run, job_index } => format!("run {run} job {job_index}"),
         };
         return Error(format!(
             "{what} was not found in {}/{}{detail}",
@@ -109,7 +180,6 @@ fn explain(error: TransportError, at: &Located, detail: &str) -> Error {
 /// The last `tail` lines of the log of the job `at` names.
 pub fn log(at: &Located, tail: usize) -> Result<String> {
     let text = match (at.forge, at.subject) {
-        (Forge::Forgejo, _) => return Err(forgejo_refusal("reading job logs", at)),
         (_, Subject::Run(_)) => {
             return fail("agt ci log takes a job, not a run: give a job URL or id");
         }
@@ -119,6 +189,27 @@ pub fn log(at: &Located, tail: usize) -> Result<String> {
         (Forge::Github, Subject::Job(job)) => github::connect(&at.host)
             .job_log(&at.repo, job)
             .map_err(|error| explain(error, at, NO_LOG))?,
+        (Forge::Forgejo, Subject::Job(job)) => forgejo::connect(&at.host)
+            .job_log(&at.repo, job)
+            .map_err(|error| explain(error, at, NO_LOG))?,
+        (Forge::Forgejo, Subject::RunJob { run, job_index }) => {
+            let client = forgejo::connect(&at.host);
+            let job_id = client
+                .resolve_job_id(&at.repo, run, job_index)
+                .map_err(|error| explain(error, at, NO_LOG))?
+                .ok_or_else(|| {
+                    Error(format!(
+                        "run {run} job {job_index} was not found in {}/{}{NO_LOG}",
+                        at.host, at.repo
+                    ))
+                })?;
+            client
+                .job_log(&at.repo, job_id)
+                .map_err(|error| explain(error, at, NO_LOG))?
+        }
+        (_, Subject::RunJob { .. }) => {
+            return fail("run number and job index are only used on Forgejo");
+        }
     };
     Ok(last_lines(&text, tail))
 }
@@ -178,6 +269,9 @@ pub fn retry(at: &Located) -> Result<Value> {
                 .map_err(|error| explain(error, at, ""))?;
             done["retried"] = json!("failed_jobs");
             done["run"] = json!(run);
+        }
+        (_, Subject::RunJob { .. }) => {
+            return fail("run number and job index are only used on Forgejo");
         }
     }
     Ok(done)

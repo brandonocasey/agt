@@ -23,9 +23,13 @@ static REPO_PATH: LazyLock<Regex> =
 // Anything else after the run id names more than one run or job.
 static ACTIONS_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^https?://([^/\s]+)/([^\s?#]+?)/actions/runs/(\d+)(?:/job/(\d+)|(/jobs/\d+))?(?:/attempts/\d+)?/?(?:[?#]\S*)?$",
+        r"^https?://([^/\s]+)/([^\s?#]+?)/actions/runs/(\d+)(?:/job/(\d+)|/jobs/(\d+)(?:/attempt/\d+)?)?(?:/attempts/\d+)?/?(?:[?#]\S*)?$",
     )
     .expect("valid pattern")
+});
+static FORGEJO_JOB_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^/([^\s?#]+?)/actions/runs/(\d+)/jobs/(\d+)(?:/attempt/\d+)?/?(?:[?#]\S*)?$")
+        .expect("valid pattern")
 });
 static SHA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9a-fA-F]{4,64}$").expect("valid pattern"));
@@ -54,8 +58,10 @@ pub struct ActionsUrl {
     pub host: String,
     pub repo: String,
     pub run: u64,
-    /// The job of a GitHub URL; Forgejo's `/jobs/` URLs name none here.
+    /// The job id of a GitHub URL; Forgejo's `/jobs/` URLs use `job_index`.
     pub job: Option<u64>,
+    /// The 0-based job index of a Forgejo `/jobs/<index>` URL.
+    pub job_index: Option<u64>,
 }
 
 /// The run and job an Actions URL names, else `None`. An unknown host is GitHub for a `/job/` URL
@@ -68,6 +74,11 @@ pub fn actions_url(value: &str) -> Option<ActionsUrl> {
         .map(|job| job.as_str().parse::<u64>())
         .transpose()
         .ok()?;
+    let job_index = found
+        .get(5)
+        .map(|index| index.as_str().parse::<u64>())
+        .transpose()
+        .ok()?;
     let run: u64 = found[3].parse().ok()?;
     if run == 0 || job == Some(0) {
         return None;
@@ -78,7 +89,7 @@ pub fn actions_url(value: &str) -> Option<ActionsUrl> {
         None if job.is_some() || host == github::default_host() => Forge::Github,
         None => Forge::Forgejo,
     };
-    if found.get(5).is_some() && forge != Forge::Forgejo {
+    if job_index.is_some() && forge != Forge::Forgejo {
         return None;
     }
     Some(ActionsUrl {
@@ -87,7 +98,20 @@ pub fn actions_url(value: &str) -> Option<ActionsUrl> {
         repo: found[2].to_owned(),
         run,
         job,
+        job_index,
     })
+}
+
+/// A relative Forgejo job path (`/<owner>/<repo>/actions/runs/<run>/jobs/<index>`), as printed by
+/// `agt ci failures` when the status `target_url` is relative.
+pub fn forgejo_job_path(value: &str) -> Option<(String, u64, u64)> {
+    let found = FORGEJO_JOB_PATH.captures(value)?;
+    let run: u64 = found[2].parse().ok()?;
+    if run == 0 {
+        return None;
+    }
+    let job_index: u64 = found[3].parse().ok()?;
+    Some((found[1].to_owned(), run, job_index))
 }
 
 /// A target with its host and repository known.
@@ -420,8 +444,25 @@ mod tests {
         );
         let forgejo = actions_url("https://codeberg.org/o/r/actions/runs/4/jobs/1").unwrap();
         assert_eq!(
-            (forgejo.forge, forgejo.run, forgejo.job),
-            (Forge::Forgejo, 4, None)
+            (forgejo.forge, forgejo.run, forgejo.job, forgejo.job_index),
+            (Forge::Forgejo, 4, None, Some(1))
+        );
+        let forgejo_zero = actions_url(
+            "https://forgejo.koof.win/bcasey/takehelm/actions/runs/308/jobs/0/attempt/1",
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                forgejo_zero.forge,
+                forgejo_zero.run,
+                forgejo_zero.job,
+                forgejo_zero.job_index
+            ),
+            (Forge::Forgejo, 308, None, Some(0))
+        );
+        assert_eq!(
+            forgejo_job_path("/bcasey/takehelm/actions/runs/308/jobs/0"),
+            Some(("bcasey/takehelm".to_owned(), 308, 0))
         );
         // Only GitHub spells a job `/job/`, so a host nothing names is GitHub's with one.
         let unknown = actions_url("https://git.example.invalid/o/r/actions/runs/4/job/1").unwrap();
