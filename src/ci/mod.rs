@@ -66,7 +66,7 @@ enum Command {
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
     },
-    /// Poll PRs, MRs and pipelines until their checks finish, fail or change.
+    /// Poll PRs, MRs and pipelines until their checks finish, fail or change, or PRs merge.
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR[@SHA], GitLab GROUP/PROJECT!IID[@SHA], a PR or MR URL,
     /// #PR or !IID in the current repository, or a GitLab pipeline id or URL. Without @SHA, the
@@ -95,9 +95,10 @@ enum Command {
     /// runs. A named job that is absent while checks still run is pending; once they are idle
     /// (GitLab: the pipeline stopped running) it is `job_not_found` (exit 1).
     ///
-    /// With --merged, each PR or MR is watched until it merges (exit 0) or closes (exit 1).
-    /// Failed checks and new heads do not end the wait; they show as `pending` with their own
-    /// reason. It takes only PRs and MRs, with no @SHA, and no --job.
+    /// With --merged, the wait ends once every PR or MR merged (exit 0), or when one closes
+    /// (exit 1). Failed checks and new heads do not end it; they show as `pending` with their
+    /// own reason. On GitLab only the pipeline's status is read, not its jobs. It takes only
+    /// PRs and MRs, with no @SHA, and no --job.
     #[command(verbatim_doc_comment)]
     Wait {
         #[arg(value_name = "TARGET", required = true)]
@@ -118,7 +119,7 @@ enum Command {
         /// Wait only for the job or check with this exact name; repeat for several.
         #[arg(long = "job", value_name = "NAME")]
         jobs: Vec<String>,
-        /// Wait until each PR or MR merges or closes, whatever its checks do.
+        /// Wait until every PR or MR merged, or one closed, whatever the checks do.
         #[arg(long, conflicts_with = "jobs")]
         merged: bool,
     },
@@ -319,6 +320,7 @@ fn wait_targets(
             }
             let mut resolved = target::resolve(parsed, remote)?;
             resolved.jobs = jobs.to_vec();
+            resolved.merged = merged;
             Ok(resolved)
         })
         .collect::<Result<Vec<_>>>()?;

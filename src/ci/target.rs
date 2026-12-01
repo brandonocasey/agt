@@ -125,6 +125,8 @@ pub struct Resolved {
     pub key: String,
     /// The job or check names to wait for; empty waits for every checked job.
     pub jobs: Vec<String>,
+    /// Wait for the PR or MR to merge or close, so GitLab jobs are not read.
+    pub merged: bool,
 }
 
 fn number(text: &str) -> Result<u64> {
@@ -356,6 +358,7 @@ pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
         repo,
         key,
         jobs: Vec::new(),
+        merged: false,
     })
 }
 

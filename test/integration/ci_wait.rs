@@ -1271,6 +1271,26 @@ fn reports_gitlab_merge_request_states_without_querying_jobs() {
 }
 
 #[test]
+fn a_gitlab_merge_wait_reads_the_pipeline_status_not_its_jobs() {
+    let mr = format!("{GET} {}", mr_path("merge_requests/7"));
+    let failed = merge_request(json!({
+        "head_pipeline": {"id": 99, "status": "failed", "web_url": "https://gitlab.example.test/p/99"},
+    }));
+    let outcome = run_with(
+        &[
+            step(&mr, &failed),
+            step(&mr, &merge_request(json!({"state": "merged"}))),
+        ],
+        GITLAB_TARGET,
+        &["--merged"],
+        &[("GITLAB_HOST", "gitlab.example.test")],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(reasons(&outcome), ["check_failed", "merged", "merged"]);
+    assert_eq!(outcome.events[0]["status"], "pending");
+}
+
+#[test]
 fn a_gitlab_head_change_after_the_first_read_is_reported() {
     let mr = mr_path("merge_requests/7");
     let outcome = gitlab(&[

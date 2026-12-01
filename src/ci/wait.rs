@@ -105,7 +105,7 @@ fn sleep(duration: Duration) {
 struct Tracked {
     target: Resolved,
     /// The head the target is pinned to: its `@SHA` (expanded to the full head it abbreviates
-    /// once a poll reads it), else the head the first poll read.
+    /// once a poll reads it), else the head the first poll read; none with `--merged`.
     head: Option<String>,
     /// The pinned head came from `@SHA` and the host may not show it yet.
     awaiting: bool,

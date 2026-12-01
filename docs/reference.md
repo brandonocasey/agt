@@ -1361,6 +1361,8 @@ A merged target is complete. A closed one needs action and stops the wait (exit 
 A target that cannot be read stops it as above.
 Every other state, such as `check_failed` or `required_checks_passed`, is reported as `pending` with its own reason.
 No head is pinned, so a push or rebase before the merge does not end the wait.
+On GitLab it reads the pipeline's own status, not its jobs.
+GitLab can hide jobs from users who can see the MR.
 The `final` event's reason is `merged` once every target merged.
 `--merged` takes only PRs and MRs, with no `@SHA`, and cannot combine with `--job` (exit 2).
 

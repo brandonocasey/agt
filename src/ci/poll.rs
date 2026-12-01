@@ -430,6 +430,14 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
     if mr["sha"] != expected || mr["state"] != "opened" || !present(id) {
         return Ok((classify_gitlab(&pending, &mr, None, &target.jobs), head));
     }
+    // GitLab can hide an MR's jobs from a user who sees the MR. A merge wait needs only the
+    // pipeline's own status, so a refused job read cannot end it.
+    if target.merged {
+        return Ok((
+            classify_gitlab(&pending, &mr, Some(&[]), &target.jobs),
+            head,
+        ));
+    }
     // A fork MR pipeline runs in the source project, so its jobs are not under the target project.
     let pipeline_base = mr["head_pipeline"]["project_id"]
         .as_i64()
