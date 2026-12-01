@@ -153,8 +153,6 @@ pub struct GraphqlPager<'a> {
     forge: Forge,
     vars: Vec<Var>,
     cursor_var: &'static str,
-    /// Where in `vars` the cursor goes; the end unless [`GraphqlPager::cursor_before`] says so.
-    cursor_slot: usize,
     cursor: Option<String>,
     seen: HashSet<String>,
 }
@@ -170,18 +168,11 @@ impl<'a> GraphqlPager<'a> {
         Self {
             transport,
             forge,
-            cursor_slot: vars.len(),
             vars,
             cursor_var,
             cursor: None,
             seen: HashSet::new(),
         }
-    }
-
-    /// Puts the cursor before the variable at index `slot` of `vars`.
-    pub fn cursor_before(mut self, slot: usize) -> Self {
-        self.cursor_slot = slot;
-        self
     }
 
     /// Whether a cursor was set, so the page to read is not the first.
@@ -193,7 +184,7 @@ impl<'a> GraphqlPager<'a> {
     pub fn read(&self) -> std::result::Result<Value, TransportError> {
         let mut vars = self.vars.clone();
         if let Some(cursor) = &self.cursor {
-            vars.insert(self.cursor_slot, Var::text(self.cursor_var, cursor.clone()));
+            vars.push(Var::text(self.cursor_var, cursor.clone()));
         }
         self.transport.json(&Request::graphql(vars))
     }
@@ -1190,8 +1181,8 @@ mod tests {
         assert_eq!((items.len(), asked.len()), (1, 1));
     }
 
-    /// A host that answers every read with a page whose `endCursor` is `cursor`, and whose
-    /// `hasNextPage` is true for the first `pages` reads.
+    /// A host whose reads answer with `endCursor` set to each entry of `cursor` in turn, and
+    /// `hasNextPage` true until the entries run out.
     struct Cursors {
         cursor: Vec<&'static str>,
         asked: RefCell<Vec<Option<String>>>,

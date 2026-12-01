@@ -1870,7 +1870,7 @@ fn github_upload_says_which_token_it_needs_when_refused() {
     );
     let message = err(&env, &["upload", "my shot [1].PNG"]);
     assert!(message.contains("need a user token"), "{message}");
-    assert!(!message.contains("not authenticated"), "{message}");
+    assert!(!message.contains("auth login"), "{message}");
 }
 
 #[test]

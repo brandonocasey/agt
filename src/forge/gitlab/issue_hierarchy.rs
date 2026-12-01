@@ -25,8 +25,7 @@ impl Gitlab {
             Forge::Gitlab,
             "after",
             hierarchy_vars(subject),
-        )
-        .cursor_before(2);
+        );
         loop {
             let Some(item) = work_item(&pager.read()?)? else {
                 if pager.started() {
