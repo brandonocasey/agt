@@ -1664,8 +1664,9 @@ turns and unreadable sources). With `--session ID` and no query it prints the se
 sources and turn count and fails when the session is not found. With a query, given as the argument or
 as `--query` (not both), it prints up to `--limit` (1 to 1000, 20) user turns that contain the
 text, case-insensitively, newest first, with the turns around each, and the coverage as one JSON
-line on stderr. Every `timestamp` is an RFC 3339 UTC string with milliseconds, whatever form the
-transcript wrote. A subagent's user turns (Claude Code `isSidechain` records, Codex `subagent`
+line on stderr. A `timestamp` stored as epoch seconds or milliseconds (a number or a string of
+digits) or as a date string prints as an RFC 3339 UTC string with milliseconds; any other value
+prints as the transcript wrote it. A subagent's user turns (Claude Code `isSidechain` records, Codex `subagent`
 rollouts) are what its parent sent, so they are not indexed as human turns. `--session` limits the
 search to that session, whose transcripts are found wherever they are, and turns a fork replays
 from its parent (marked `inherited`) are left out of a search without it.
