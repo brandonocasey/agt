@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::backup::{self, Record};
 use super::extras;
+use super::gate;
 use super::info;
 use super::landed::Scene;
 use super::roots;
@@ -67,12 +68,18 @@ pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
             }
             Ok(evidence) => {
                 row["evidence"] = json!(evidence);
-                let rows = if still_there(&record, &path, yes, &mut row) {
-                    &mut kept
+                let failure = if yes {
+                    delete_failure(&record, &path)
                 } else {
-                    &mut removing
+                    None
                 };
-                rows.push(row);
+                match failure {
+                    Some(reason) => {
+                        row["reason"] = json!(reason);
+                        kept.push(row);
+                    }
+                    None => removing.push(row),
+                }
             }
         }
     }
@@ -100,17 +107,11 @@ fn backup_row(record: &Record, path: &Path) -> Value {
     })
 }
 
-/// Deletes the backup when `yes`. `true`, with the reason set on `row`, when it is still there.
-/// A backup that vanished since it was listed is as good as deleted.
-fn still_there(record: &Record, path: &Path, yes: bool, row: &mut Value) -> bool {
-    if yes
-        && let Err(error) = backup::delete(record, path)
-        && path.exists()
-    {
-        row["reason"] = json!(format!("not deleted: {error}"));
-        return true;
-    }
-    false
+/// Deletes the backup. Why it is still there, when the delete failed. A backup that vanished
+/// since it was listed is as good as deleted.
+fn delete_failure(record: &Record, path: &Path) -> Option<String> {
+    let error = backup::delete(record, path).err()?;
+    path.exists().then(|| format!("not deleted: {error}"))
 }
 
 /// Why the head of `record` is safe to lose with its backup, or why the backup stays.
@@ -129,17 +130,9 @@ fn landed(record: &Record) -> std::result::Result<String, String> {
     {
         return Ok(format!("its head is in {default}"));
     }
-    let remote = repo
-        .git(&[
-            "for-each-ref",
-            "--contains",
-            head,
-            "--format=%(refname:short)",
-            "refs/remotes",
-        ])
-        .map_err(unchecked)?;
+    let remote = gate::branches_holding(&repo, head, &["refs/remotes"]).map_err(unchecked)?;
     remote
-        .lines()
+        .iter()
         .find(|name| !name.ends_with("/HEAD") && name.contains('/'))
         .map(|name| format!("its head is in {name}"))
         .ok_or_else(|| "its head is in no default or remote branch".into())

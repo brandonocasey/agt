@@ -20,18 +20,20 @@ pub fn slow_tool(env: &Env) -> (String, PathBuf) {
     (tool.display().to_string(), pid)
 }
 
-/// Starts a stand-in for a per-directory daemon with `name` on its command line, running in `dir`
-/// and sleeping for a minute: the test binary's `cleanup::sleeper`, since a copy of a system
-/// program may not run on macOS.
-pub fn daemon(dir: &Path, name: &str) -> std::process::Child {
+/// Starts a stand-in for a per-directory daemon, running in `dir` and sleeping for a minute: the
+/// test binary's `cleanup::sleeper`, since a copy of a system program may not run on macOS. Its
+/// `argv[0]` is `program`, as a Node daemon's is once it sets `process.title`, and `args` follow.
+pub fn daemon(dir: &Path, program: &str, args: &[&str]) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
     std::process::Command::new(std::env::current_exe().unwrap())
+        .arg0(program)
         .args([
             "--exact",
             "cleanup::sleeper",
             "--nocapture",
             "--test-threads=1",
         ])
-        .arg(name)
+        .args(args)
         .env("AGT_TEST_SLEEP", "1")
         .current_dir(dir)
         .stdout(std::process::Stdio::null())

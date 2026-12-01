@@ -1048,7 +1048,7 @@ fn started_in(wt: &Path, daemon: Option<&str>) -> Vec<super::Reaped> {
     let mut children = Vec::new();
     for name in [daemon, None] {
         let child = match name {
-            Some(name) => process::daemon(wt, name),
+            Some(name) => process::daemon(wt, name, &[]),
             None => std::process::Command::new("sleep")
                 .arg("60")
                 .current_dir(wt)
@@ -1086,7 +1086,7 @@ fn stop_daemons_stops_only_daemons_and_only_with_yes() {
     let site = Site::new();
     let wt = site.branch("served");
     site.env.git(&["merge", "-q", "served"]);
-    let mut daemon = super::Reaped::new(process::daemon(&wt, "eslint_d"));
+    let mut daemon = super::Reaped::new(process::daemon(&wt, "eslint_d", &[]));
     process::wait_for_cwd(daemon.0.id(), &wt);
 
     // Without the flag the daemon keeps the worktree, and the reason says how to proceed.

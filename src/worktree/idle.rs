@@ -109,7 +109,9 @@ struct Where {
 }
 
 /// Programs that serve one directory and start again on demand: the only processes
-/// `--stop-daemons` ever stops, matched by their command line.
+/// `--stop-daemons` ever stops, matched by the program name in `argv[0]`. Both are Node
+/// programs that set `process.title` to their name, which replaces `argv[0]` in `ps`; the
+/// scripts they run (`daemon.js`) do not carry the name.
 const DAEMONS: [&str; 2] = ["eslint_d", "prettierd"];
 
 /// A process or live session that keeps a worktree in use.
@@ -117,6 +119,8 @@ struct Hold {
     here: Where,
     /// The process, when it runs as the calling user and can be read.
     proc: Option<Proc>,
+    /// The first element of its argv.
+    argv0: Option<String>,
 }
 
 impl Hold {
@@ -126,14 +130,19 @@ impl Hold {
         } else {
             agents::read(here.pid)
         };
-        Self { here, proc }
+        let argv0 = proc.as_ref().and_then(|proc| agents::argv0(proc.pid));
+        Self { here, proc, argv0 }
     }
 
-    /// Whether `--stop-daemons` may stop it.
+    /// Whether `--stop-daemons` may stop it: its program is a daemon, wherever it lives and
+    /// whatever its arguments or directory say.
     fn daemon(&self) -> bool {
-        self.proc
-            .as_ref()
-            .is_some_and(|proc| DAEMONS.iter().any(|name| proc.args.contains(name)))
+        let program = self
+            .argv0
+            .as_deref()
+            .map(Path::new)
+            .and_then(Path::file_name);
+        program.is_some_and(|program| DAEMONS.iter().any(|name| program == *name))
     }
 }
 
@@ -159,22 +168,31 @@ impl Cwds {
     /// Why `root` is not idle: every process in it that is not the calling session's, or the
     /// reason this cannot be checked. Daemons do not count when they may be stopped.
     pub fn busy(&mut self, root: &Path) -> Option<String> {
+        self.holding(root, self.stop_daemons)
+    }
+
+    /// Like [`busy`](Self::busy), with `daemons_pass` saying whether daemons are let through.
+    fn holding(&mut self, root: &Path, daemons_pass: bool) -> Option<String> {
         let holds = match self.holds(root) {
             Err(why) => return Some(format!("cannot check running processes: {why}")),
             Ok(holds) => holds,
         };
-        if holds.iter().all(|hold| self.stop_daemons && hold.daemon()) {
+        if holds.iter().all(|hold| daemons_pass && hold.daemon()) {
             return None;
         }
+        let daemon_tag = match (self.stop_daemons, daemons_pass) {
+            (true, true) => " [stoppable]",
+            (true, false) => " [still running after it was stopped]",
+            (false, _) => " [stoppable with --stop-daemons]",
+        };
         let tagged = holds.iter().any(Hold::daemon);
         let lines: Vec<String> = holds
             .iter()
             .map(|hold| {
-                let tag = match (tagged, hold.daemon(), self.stop_daemons) {
-                    (false, ..) => "",
-                    (_, true, true) => " [stoppable]",
-                    (_, true, false) => " [stoppable with --stop-daemons]",
-                    (_, false, _) => " [blocking]",
+                let tag = match (tagged, hold.daemon()) {
+                    (false, _) => "",
+                    (true, true) => daemon_tag,
+                    (true, false) => " [blocking]",
                 };
                 format!("{}{tag}", describe(hold, true))
             })
@@ -195,17 +213,30 @@ impl Cwds {
             .collect()
     }
 
-    /// Stops the daemons in `root`, then reads the processes again: the reason `root` is still
-    /// busy, if it is.
-    pub fn stop_daemons(&mut self, root: &Path) -> Option<String> {
+    /// Stops the daemons in `root`, then reads the processes again: the daemons that stopped,
+    /// or the reason `root` is still busy. Any process left, a daemon or not, keeps it busy.
+    /// A daemon that could not be stopped warns with its cause.
+    pub fn stop_daemons(&mut self, root: &Path) -> Result<Vec<Proc>, String> {
         let daemons = self.daemons(root);
         if daemons.is_empty() {
-            return None;
+            return Ok(daemons);
         }
-        agents::stop(&daemons);
+        let mut stopped = Vec::new();
+        for (proc, result) in agents::stop(&daemons) {
+            match result {
+                Ok(_) => stopped.push(proc),
+                Err(why) => eprintln!(
+                    "agt: could not stop {} (pid {}): {why}",
+                    proc.comm, proc.pid
+                ),
+            }
+        }
         self.all = None;
         self.session = None;
-        self.busy(root)
+        match self.holding(root, false) {
+            Some(why) => Err(why),
+            None => Ok(stopped),
+        }
     }
 
     /// The calling session's own processes inside `root`, which do not block it: stop them

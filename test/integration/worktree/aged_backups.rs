@@ -281,6 +281,37 @@ fn an_older_directory_backup_with_edits_or_copied_files_stays() {
 }
 
 #[test]
+fn a_backup_with_sparse_checkout_or_worktree_config_stays() {
+    // `sparse-checkout set` writes both per-worktree files; `--worktree` config only its own.
+    let setups: [&[&[&str]]; 2] = [
+        &[&["sparse-checkout", "set", "--no-cone", "/*"]],
+        &[
+            &["config", "extensions.worktreeConfig", "true"],
+            &["config", "--worktree", "agt.example", "1"],
+        ],
+    ];
+    for setup in setups {
+        for directory in [false, true] {
+            let f = Fixture::new();
+            for args in setup {
+                wgit(&f.env, &f.wt, args);
+            }
+            let reason = "holds sparse-checkout or per-worktree config";
+            if !directory {
+                let id = archived(&f);
+                assert_kept(&f, &id, reason);
+                continue;
+            }
+            let (id, dir) = legacy_backup(&f, json!([]));
+            f.env.git(&["merge", "-q", "feat"]);
+            let report = cleanup(&f, 31, &["--only", "worktree-backups", "--yes"]);
+            assert!(kept_reason(&report).contains(reason), "{setup:?}: {report}");
+            assert!(dir.exists(), "{id}");
+        }
+    }
+}
+
+#[test]
 fn a_backup_that_cannot_be_compared_with_its_head_stays() {
     let f = Fixture::new();
     let (id, dir) = legacy_backup(&f, json!([]));

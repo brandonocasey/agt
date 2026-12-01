@@ -2,14 +2,17 @@
 //! alone. Only a backup that holds nothing more is a copy of what git already has.
 
 use std::collections::HashMap;
-use std::io::{self, Read};
+use std::fs::File;
+use std::io::{self, BufReader, Read};
 use std::path::Path;
 
+use flate2::read::GzDecoder;
 use sha1_smol::Sha1;
 use sha2::{Digest, Sha256};
 
 use super::archive::{self, Stored};
 use super::backup::{self, Record};
+use super::snapshot::{SAVED_GIT_DIR, SAVED_GIT_FILES};
 use crate::core::error::{Result, ctx};
 use crate::git::{Repo, nul_fields};
 
@@ -17,8 +20,8 @@ use crate::git::{Repo, nul_fields};
 type HeadFiles = HashMap<Vec<u8>, (String, String)>;
 
 /// Why `record`'s backup at `path` is more than a copy of its head commit, or `None` when it
-/// holds only files and links the head has with the same content. A backup that cannot be read
-/// or compared is an error.
+/// holds only files and links the head has with the same content, and no per-worktree git
+/// file. A backup that cannot be read or compared is an error.
 pub(super) fn beyond_head(record: &Record, path: &Path) -> Result<Option<String>> {
     if !record.copied.is_empty() {
         return Ok(Some("holds copied ignored files".into()));
@@ -26,12 +29,37 @@ pub(super) fn beyond_head(record: &Record, path: &Path) -> Result<Option<String>
     if !record.deleted.is_empty() {
         return Ok(Some("holds deleted paths".into()));
     }
+    if holds_git_files(path)? {
+        return Ok(Some("holds sparse-checkout or per-worktree config".into()));
+    }
     let repo = Repo::at(&record.repository);
     if backup::is_archive(path) {
         in_archive(&repo, record, path)
     } else {
         in_directory(&repo, record)
     }
+}
+
+/// Whether the backup keeps the worktree's sparse-checkout patterns or its own config, which
+/// restore reapplies and git does not have.
+fn holds_git_files(path: &Path) -> Result<bool> {
+    let saved = |name: &str| Path::new(SAVED_GIT_DIR).join(name);
+    if !backup::is_archive(path) {
+        return Ok(SAVED_GIT_FILES
+            .iter()
+            .any(|name| path.join(saved(name)).is_file()));
+    }
+    let reading = |error: io::Error| ctx(format!("read {}", path.display()))(error);
+    let file = File::open(path).map_err(reading)?;
+    let mut archive = tar::Archive::new(GzDecoder::new(BufReader::new(file)));
+    for entry in archive.entries().map_err(reading)? {
+        let entry = entry.map_err(reading)?;
+        let name = entry.path().map_err(reading)?.into_owned();
+        if SAVED_GIT_FILES.iter().any(|file| name == saved(file)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A directory backup pins a snapshot commit of the whole worktree: it holds nothing more

@@ -96,11 +96,12 @@ pub fn run(cli: Cli) -> Result<Output> {
         return Ok(Output::Json(plan));
     }
 
-    if let Some(why) = cwds.stop_daemons(&path) {
-        return fail(format!("{} is in use: {why}", path.display()));
-    }
+    let stopped = match cwds.stop_daemons(&path) {
+        Ok(stopped) => stopped,
+        Err(why) => return fail(format!("{} is in use: {why}", path.display())),
+    };
     let mut done = removal(&main, &path, entry, !cli.no_hooks, mode)?;
-    note_listed(&mut done, "stopped", &daemons);
+    note_listed(&mut done, "stopped", &stopped);
     done["warnings"] = json!(warnings);
     Ok(Output::Json(done))
 }

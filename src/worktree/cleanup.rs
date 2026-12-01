@@ -519,14 +519,17 @@ fn remove_worktree(
         real.display(),
         subject.finding.verdict.as_str()
     );
-    if let Some(why) = cwds.stop_daemons(&real) {
-        report.kept.push(kept(
-            subject,
-            Some(path),
-            &format!("in use after stopping daemons: {why}"),
-        ));
-        return Ok(false);
-    }
+    let stopped = match cwds.stop_daemons(&real) {
+        Ok(stopped) => stopped,
+        Err(why) => {
+            report.kept.push(kept(
+                subject,
+                Some(path),
+                &format!("in use after stopping daemons: {why}"),
+            ));
+            return Ok(false);
+        }
+    };
     // No snapshot keeps untracked files: they go only with `--dirty`, and a hook that writes
     // one keeps the worktree.
     let untracked = if cli.dirty {
@@ -546,7 +549,7 @@ fn remove_worktree(
                 "ignored_lost": done["ignored_lost"],
                 "untracked_lost": done["untracked_lost"],
             });
-            note_listed(&mut row, "stopped", &daemons);
+            note_listed(&mut row, "stopped", &stopped);
             if done.get("hooks").is_some() {
                 row["hooks"] = done["hooks"].clone();
             }

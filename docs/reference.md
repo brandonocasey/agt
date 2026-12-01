@@ -667,14 +667,17 @@ and no `copied` file. A directory backup qualifies when its snapshot commit has 
 and its record lists no `deleted` path and no `copied` file. A tracked edit (a file the head
 lacks, or has with other content or mode), a deleted path, a copied ignored file, or a file whose
 bytes differ from the head's because a filter such as `autocrlf` or LFS rewrites them on
-commit all make the backup stay. Untracked and ignored files are not kept by a backup, so
-they are never what decides. Without `--yes` the
+commit all make the backup stay, and so does a backup that holds the worktree's sparse-checkout
+patterns or its own config (`worktree-git/info/sparse-checkout`, `worktree-git/config.worktree`),
+which `restore` reapplies and git does not have. Untracked files are never kept by a backup, so
+they never decide. Ignored files are kept only by backups from agt 0.20.0 and older (`copied`); a
+copied one makes the backup stay, as above. Without `--yes` the
 output's `worktree_backups` has `remove` (each with its `evidence`) and `kept`; with `--yes` it
 has `removed` and `kept`. A backup older than 30 days stays, with a `reason` under `kept` (for
-example `holds uncommitted changes to a.txt`, `holds deleted paths`, or `holds a file its head
-lacks: new.txt`), when it holds more than its head, its head is in neither branch, or its
-repository is gone or the backup or its head cannot be checked. A younger one
-is not listed. The kind is never part of the default pass, and `--yes` deletes only the backups
+example `holds uncommitted changes to a.txt`, `holds deleted paths`, `holds a file its head
+lacks: new.txt`, or `holds sparse-checkout or per-worktree config`), when it holds more than its
+head, its head is in neither branch, or its repository is gone or the backup or its head cannot be
+checked. A younger one is not listed. The kind is never part of the default pass, and `--yes` deletes only the backups
 it lists under `removed`, and only when the kind is named.
 
 Each item is deleted under its own lock without waiting; one that another agt process
@@ -1806,14 +1809,17 @@ roots = ["~/Projects/*/*", "~/projects/*/*"]
 A branch gets a verdict, strongest evidence first. `merged`: its tip is an ancestor of the local default branch; it is deleted with `git branch -d`, so git can still refuse. Otherwise, unless `--offline` or the repository has no tracker that serves pull requests (every git remote on a known GitHub, GitLab or Forgejo host is one under the default `[sync] remotes = "all"`; `pull = "off"` drops one), the PRs/MRs for that source branch are listed on every such tracker (GitHub GraphQL through `gh`, GitLab REST through `glab`, Forgejo REST through `tea`; every page, and on Forgejo the open PRs first, then every state only when none of them is the repository's own). A PR merged on any one tracker lands the branch, even when another tracker has a PR open for it; when none landed it, an open PR on any tracker gives `open` (on one tracker an open PR wins over that tracker's older merged PRs; kept); a PR closed without merging gives `closed` (kept unless the `matched` check below holds, with its number and URL). A merged PR counts only when it merged into the default branch, its source branch is the local branch, it is from the same repository (not a fork), its head commit is local (else `refs/pull/<n>/head` or `refs/merge-requests/<iid>/head` is fetched from the tracker's git remote and must equal the head SHA) and the local tip is the PR head or an ancestor of it: `squash-merged`, deleted with `git branch -D` after re-reading the tip, and the tip is reported. A tip past or beside the merged head is `diverged` (kept unless the `matched` check below holds, `diverged from merged PR #<n>`). A failed forge call, a head SHA mismatch or anything unexpected is `unknown` (kept), and no evidence is `unmerged` (kept unless the `matched` check below holds). Only `agt cleanup --only worktrees` then goes on to commit facts, since a rebase or a squash merge changes commit ids; an `open` or `unknown` verdict keeps the branch. The verdict is `matched` when the branch has no merge commit past its merge base with the default branch and merging it into the default branch changes nothing. Each of its commits there also needs a commit on the default branch with the same author email, subject and changed paths, each used once. It is deleted with `git branch -D`, and the tip is reported. A later edit of the same lines on the default branch makes the merge conflict. The branch then keeps its verdict. Each forge host is found as `agt review` finds it, including its `hosts.json`.
 
 `--stop-daemons` (on `remove` and on `cleanup --only worktrees`) stops the per-directory daemons that
-run in the worktree, so they do not block it: a process of the calling user whose command line contains
-`eslint_d` or `prettierd`. Each gets SIGTERM, then SIGKILL after 10 seconds, and only if it is still the
+run in the worktree, so they do not block it: a process of the calling user whose program is
+`eslint_d` or `prettierd`, by the name in the first element of its command line (the daemons set
+it as their process title); what its arguments or directory contain does not matter. Each gets SIGTERM, then SIGKILL after 10 seconds, and only if it is still the
 process that was listed. Nothing else is stopped (npm, watchers, Xcode helpers, agent sessions), and
 a worktree with any other blocker is left as it is, with no daemon stopped. Without `--yes` the plan
 lists the daemons under `stop` (on `cleanup`, in the row to remove); with it the result lists them
 under `stopped`. A refusal that names a daemon marks each blocker `[stoppable]` or `[blocking]`, or
 `[stoppable with --stop-daemons]` when the flag was not given. After the daemons stop, the processes
-are checked again.
+are checked again, and any process still there, a daemon that survived or started again included,
+keeps the worktree. `stopped` lists only the daemons that stopped; one that could not be
+stopped warns on stderr with its cause.
 
 A linked worktree whose branch is `merged`, `squash-merged` or `matched`, or whose detached HEAD is in the default branch, is removed first, as `remove --yes` does (`--dirty` stands for `remove --force` for untracked files: it deletes untracked files with the worktree, since no snapshot keeps them; snapshot backup, then `git worktree remove --force` once), and then its branch is deleted. It is kept when it is locked, missing, holds a submodule or a nested git repository `remove` would refuse, has a live Claude Code session in it (as `remove`), or any process with its current directory inside it (native process APIs on macOS, `/proc/*/cwd` on Linux; unreadable individual processes are skipped, but a failed process enumeration keeps the worktree and reports the reason). It is kept as `recent` when anything in it changed in the last 3 days (its HEAD commit time, the mtime of its git dir's `HEAD`, `index` or `logs/HEAD`, or of any tracked or untracked non-ignored file), so a worktree just made by `create` survives, unless `--recent` is passed. It is also kept as `dirty` when it has modified tracked files or untracked files, unless `--dirty` is passed: tracked edits are then backed up, and untracked files (any non-ignored one except OS junk, disposable-looking `build/`, `vendor/` and `*.log` paths included) are deleted with the worktree. An untracked file a remove hook writes keeps the worktree too. Ignored files never keep a worktree: they go with it, and each `remove` row lists them as `ignored_lost`. A kept worktree keeps its branch, and each `caches` row below applies to it. Each `remove` row also lists `ignored_lost` and `untracked_lost` (cut to 100 entries), as `remove` does. With `--yes`, stderr announces each step as it starts (`agt: removing <path> (<verdict>)`, `agt: deleting branch <branch>`); stdout keeps the JSON report.
 

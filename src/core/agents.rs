@@ -401,6 +401,13 @@ pub fn read_argv(pid: i32) -> Option<(Proc, Vec<String>)> {
     os::read(pid)
 }
 
+/// The first element of the process's argv, which a Node program that sets `process.title`
+/// replaces with the title. `None` when it cannot be read.
+pub fn argv0(pid: i32) -> Option<String> {
+    let (_, argv) = read_argv(pid)?;
+    argv.into_iter().next().filter(|argv0| !argv0.is_empty())
+}
+
 pub fn pids() -> Vec<i32> {
     os::pids()
 }
