@@ -14,6 +14,7 @@ mod timing;
 mod tools;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -24,8 +25,8 @@ use crate::core::local;
 use crate::core::output::{Output, write_stdout};
 
 /// Cost, time, tools, cache gaps, errors, friction, sub-agent spawns and hook context from Claude Code and Codex transcripts in
-/// `~/.claude*/projects` and `~/.codex`. Prices come from
-/// `$XDG_CONFIG_HOME/agt/model-prices.json` (override: `AGT_PRICES`). Scratch and probe projects
+/// `~/.claude*/projects` and `~/.codex`. Prices are built in;
+/// `$XDG_CONFIG_HOME/agt/model-prices.json` (override: `AGT_PRICES`) changes them per model. Scratch and probe projects
 /// are skipped unless `--scratch` is given. `search` keeps a private index of the transcripts
 /// to find sessions and what was typed in them.
 #[derive(Args)]
@@ -242,21 +243,34 @@ fn scope(common: Common, files: Vec<String>) -> Result<Scope> {
     })
 }
 
+/// The price table, read the first time a section needs it.
+fn shared(prices: &mut Option<Rc<prices::Prices>>) -> Result<Rc<prices::Prices>> {
+    if let Some(loaded) = prices {
+        return Ok(Rc::clone(loaded));
+    }
+    let loaded = Rc::new(prices::Prices::load()?);
+    Ok(Rc::clone(prices.insert(loaded)))
+}
+
 /// Runs the selected sections over one transcript scan. A single section prints bare, so
 /// its output (JSON or TSV included) can be parsed; several print under their headings.
 fn report(args: ReportArgs) -> Result<String> {
     let scope = scope(args.common, args.files)?;
+    let mut prices = None;
     let mut reports = args
         .sections
         .into_iter()
         .map(|section| {
             Ok(match section {
-                Section::Cost => ("Cost", Report::Cost(spend::Cost::new(&args.by)?, args.json)),
+                Section::Cost => (
+                    "Cost",
+                    Report::Cost(spend::Cost::new(&args.by, shared(&mut prices)?)?, args.json),
+                ),
                 Section::Time => ("Time", Report::Time(timing::Time::new(&args.by)?)),
                 Section::Tools => ("Tools", Report::Tools(tools::Tools::new())),
                 Section::CacheGaps => (
                     "Cache gaps",
-                    Report::CacheGaps(tools::CacheGaps::new(args.gap)?),
+                    Report::CacheGaps(tools::CacheGaps::new(args.gap, shared(&mut prices)?)?),
                 ),
                 Section::Errors => (
                     "Errors",

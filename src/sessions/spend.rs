@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
@@ -57,7 +58,7 @@ struct Row {
 }
 
 pub struct Cost {
-    prices: Prices,
+    prices: Rc<Prices>,
     keys: Vec<String>,
     groups: IndexMap<Vec<String>, Group>,
     unpriced: IndexMap<String, i64>,
@@ -67,9 +68,9 @@ pub struct Cost {
 }
 
 impl Cost {
-    pub fn new(by: &str) -> Result<Self> {
+    pub fn new(by: &str, prices: Rc<Prices>) -> Result<Self> {
         Ok(Self {
-            prices: Prices::load()?,
+            prices,
             keys: by_keys(by)?,
             groups: IndexMap::new(),
             unpriced: IndexMap::new(),
@@ -223,8 +224,7 @@ pub struct SessionCost {
 }
 
 /// The cost of the session with this full id, across its transcripts and its subagents'.
-pub fn session_cost(session: &str) -> Result<SessionCost> {
-    let prices = Prices::load()?;
+pub fn session_cost(session: &str, prices: &Prices) -> Result<SessionCost> {
     let mut seen = HashSet::new();
     let mut cost = SessionCost::default();
     let mut group = Group::default();
@@ -240,7 +240,7 @@ pub fn session_cost(session: &str) -> Result<SessionCost> {
             cost.last = Some((call.model.clone(), context(&call.usage)));
         }
         for call in calls {
-            match group.add(&call, &prices) {
+            match group.add(&call, prices) {
                 Some(parts) => cost.usd += parts.total(),
                 None => cost.unpriced_calls += 1,
             }

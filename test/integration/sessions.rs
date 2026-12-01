@@ -303,18 +303,29 @@ fn bad_input_fails_with_a_reason() {
         err.contains("not a file; --root takes a directory"),
         "{err}"
     );
-    let mut missing = sessions(&env, &["cost", "--root", "projects"]);
-    missing.env("AGT_PRICES", "/nonexistent/prices.json");
-    let (code, _, err) = run(missing);
+    let broken = env.path("broken-prices.json");
+    std::fs::write(&broken, "not json").unwrap();
+    let mut invalid = sessions(&env, &["cost", "--root", "projects"]);
+    invalid.env("AGT_PRICES", &broken);
+    let (code, _, err) = run(invalid);
     assert_eq!(code, Some(1));
     assert!(
-        err.contains("cannot read prices from /nonexistent/prices.json"),
+        err.contains(&format!("cannot read prices from {}", broken.display())),
+        "{err}"
+    );
+    let missing = env.path("no-such-prices.json");
+    let mut named = sessions(&env, &["cost", "--root", "projects"]);
+    named.env("AGT_PRICES", &missing);
+    let (code, _, err) = run(named);
+    assert_eq!(code, Some(1));
+    assert!(
+        err.contains(&format!("cannot read prices from {}", missing.display())),
         "{err}"
     );
 }
 
 #[test]
-fn prices_come_from_the_agt_config_directory_else_the_older_agents_one() {
+fn prices_are_built_in_and_the_agt_config_directory_overrides_them_per_model() {
     let env = Env::new();
     let args = ["cost", "--root", "projects"];
     let wanted = run(sessions(&env, &args));
@@ -326,6 +337,28 @@ fn prices_come_from_the_agt_config_directory_else_the_older_agents_one() {
         run(command)
     };
 
+    let (code, built_in, err) = default_prices(&env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(built_in.contains("claude-opus-4-8"), "{built_in}");
+    assert!(
+        built_in.contains("Unpriced models (add them to the price file): claude-mystery-1: 1"),
+        "known models are priced and only the unknown one is not: {built_in}"
+    );
+    assert_ne!(
+        built_in, wanted.1,
+        "the built-in rates differ from the fixture's"
+    );
+
+    let older = env.path("home/.config/agents");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("model-prices.json"), &fixture).unwrap();
+    let (code, older_read, err) = default_prices(&env);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(older_read, built_in, "the older location is not read");
+
+    let current = env.path("config/agt");
+    std::fs::create_dir_all(&current).unwrap();
+    std::fs::write(current.join("model-prices.json"), "{}").unwrap();
     let (code, _, err) = default_prices(&env);
     assert_eq!(code, Some(1));
     assert!(
@@ -333,19 +366,16 @@ fn prices_come_from_the_agt_config_directory_else_the_older_agents_one() {
         "{err}"
     );
 
-    let older = env.path("home/.config/agents");
-    std::fs::create_dir_all(&older).unwrap();
-    std::fs::write(older.join("model-prices.json"), &fixture).unwrap();
-    let (code, _, err) = default_prices(&env);
-    assert_eq!(code, Some(1), "the older location is no longer read");
-    assert!(err.contains("config/agt/model-prices.json"), "{err}");
+    std::fs::write(
+        current.join("model-prices.json"),
+        r#"{"models": {"claude-mystery-1": {"input": 1, "output": 2}}}"#,
+    )
+    .unwrap();
+    let (code, one_more, err) = default_prices(&env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!one_more.contains("Unpriced"), "{one_more}");
+    assert!(one_more.contains("claude-sonnet-4-6"), "{one_more}");
 
-    let current = env.path("config/agt");
-    std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(current.join("model-prices.json"), "{}").unwrap();
-    let (code, _, err) = default_prices(&env);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("config/agt/model-prices.json"), "{err}");
     std::fs::write(current.join("model-prices.json"), &fixture).unwrap();
     assert_eq!(default_prices(&env), wanted);
 }

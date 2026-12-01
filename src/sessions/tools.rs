@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -291,7 +292,7 @@ pub(super) fn gap_tool(block: &Value) -> String {
 }
 
 pub struct CacheGaps {
-    prices: Prices,
+    prices: Rc<Prices>,
     gap: Option<f64>,
     gaps: i64,
     expired: i64,
@@ -303,9 +304,9 @@ pub struct CacheGaps {
 }
 
 impl CacheGaps {
-    pub fn new(gap: Option<f64>) -> Result<Self> {
+    pub fn new(gap: Option<f64>, prices: Rc<Prices>) -> Result<Self> {
         Ok(Self {
-            prices: Prices::load()?,
+            prices,
             gap,
             gaps: 0,
             expired: 0,
