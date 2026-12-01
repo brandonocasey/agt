@@ -315,33 +315,6 @@ mod os {
         (argv, parts.filter(|part| !part.is_empty()).collect())
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn a_retitled_process_keeps_its_environment_out_of_argv() {
-            let procargs = |argc: i32, body: &[u8]| [&argc.to_ne_bytes()[..], body].concat();
-            let strings = |parts: Vec<Vec<u8>>| -> Vec<String> {
-                parts
-                    .into_iter()
-                    .map(|part| String::from_utf8(part).unwrap())
-                    .collect()
-            };
-            // `node -e x` after `process.title = 'prettierd'`: the title, then NULs where argv was.
-            let (argv, env) = split_procargs(&procargs(
-                3,
-                b"/usr/bin/node\0\0\0prettierd\0\0\0\0\0\0TOKEN=secret\0HOME=/h\0",
-            ));
-            assert_eq!(strings(argv), ["prettierd", "", ""]);
-            assert_eq!(strings(env), ["TOKEN=secret", "HOME=/h"]);
-            let (argv, env) = split_procargs(&procargs(2, b"/bin/sleep\0\0sleep\0600\0A=1\0"));
-            assert_eq!(strings(argv), ["sleep", "600"]);
-            assert_eq!(strings(env), ["A=1"]);
-            assert_eq!(split_procargs(b"\x01\0"), (Vec::new(), Vec::new()));
-        }
-    }
-
     pub fn cwd(pid: i32) -> Option<std::path::PathBuf> {
         cwd_checked(pid).ok()
     }
@@ -396,6 +369,33 @@ mod os {
         };
         Some((proc, argv))
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_retitled_process_keeps_its_environment_out_of_argv() {
+            let procargs = |argc: i32, body: &[u8]| [&argc.to_ne_bytes()[..], body].concat();
+            let strings = |parts: Vec<Vec<u8>>| -> Vec<String> {
+                parts
+                    .into_iter()
+                    .map(|part| String::from_utf8(part).unwrap())
+                    .collect()
+            };
+            // `node -e x` after `process.title = 'prettierd'`: the title, then NULs where argv was.
+            let (argv, env) = split_procargs(&procargs(
+                3,
+                b"/usr/bin/node\0\0\0prettierd\0\0\0\0\0\0TOKEN=secret\0HOME=/h\0",
+            ));
+            assert_eq!(strings(argv), ["prettierd", "", ""]);
+            assert_eq!(strings(env), ["TOKEN=secret", "HOME=/h"]);
+            let (argv, env) = split_procargs(&procargs(2, b"/bin/sleep\0\0sleep\x0060\0A=1\0"));
+            assert_eq!(strings(argv), ["sleep", "60"]);
+            assert_eq!(strings(env), ["A=1"]);
+            assert_eq!(split_procargs(b"\x01\0"), (Vec::new(), Vec::new()));
+        }
+    }
 }
 
 /// Enumeration errors MUST reach callers that use current directories to permit deletion.
@@ -437,13 +437,6 @@ pub fn read(pid: i32) -> Option<Proc> {
 /// `read`, plus the process's argv elements, which `Proc::args` joins with spaces.
 pub fn read_argv(pid: i32) -> Option<(Proc, Vec<String>)> {
     os::read(pid)
-}
-
-/// The first element of the process's argv, which a Node program that sets `process.title`
-/// replaces with the title. `None` when it cannot be read.
-pub fn argv0(pid: i32) -> Option<String> {
-    let (_, argv) = read_argv(pid)?;
-    argv.into_iter().next().filter(|argv0| !argv0.is_empty())
 }
 
 pub fn pids() -> Vec<i32> {

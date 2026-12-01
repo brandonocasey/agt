@@ -127,16 +127,20 @@ fn stop_daemons_leaves_a_worktree_with_another_blocker_alone() {
     assert!(f.wt.exists());
 }
 
-/// Not a test of its own: with `AGT_TEST_RESPAWN` set to a file path it stands in for a daemon
-/// that starts again when stopped. On SIGTERM it starts another `eslint_d` in its directory,
-/// writes that one's pid to the file, and exits.
+/// Not a test of its own: with `AGT_TEST_RESPAWN` and `AGT_TEST_RESPAWN_READY` set to file paths
+/// it stands in for a daemon that starts again when stopped. Once it handles SIGTERM it writes
+/// its own pid to the ready file. On SIGTERM it starts another `eslint_d` in its directory,
+/// writes that one's pid to the first file, and exits.
 #[test]
 fn respawner() {
     static TERMINATED: AtomicBool = AtomicBool::new(false);
     extern "C" fn on_term(_: libc::c_int) {
         TERMINATED.store(true, Ordering::SeqCst);
     }
-    let Some(pid_file) = std::env::var_os("AGT_TEST_RESPAWN") else {
+    let (Some(pid_file), Some(ready_file)) = (
+        std::env::var_os("AGT_TEST_RESPAWN"),
+        std::env::var_os("AGT_TEST_RESPAWN_READY"),
+    ) else {
         return;
     };
     // SAFETY: the handler only stores to an atomic.
@@ -146,6 +150,7 @@ fn respawner() {
             on_term as extern "C" fn(libc::c_int) as usize,
         )
     };
+    std::fs::write(ready_file, std::process::id().to_string()).unwrap();
     while !TERMINATED.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -161,6 +166,7 @@ fn a_daemon_that_starts_again_keeps_the_worktree() {
     let f = Fixture::new();
     let wt = f.wt.to_string_lossy().into_owned();
     let pid_file = f.env.path("respawn.pid");
+    let ready_file = f.env.path("respawn.ready");
     let first = std::process::Command::new(std::env::current_exe().unwrap())
         .arg0("eslint_d")
         .args([
@@ -170,6 +176,7 @@ fn a_daemon_that_starts_again_keeps_the_worktree() {
             "--test-threads=1",
         ])
         .env("AGT_TEST_RESPAWN", &pid_file)
+        .env("AGT_TEST_RESPAWN_READY", &ready_file)
         .current_dir(&f.wt)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -177,6 +184,8 @@ fn a_daemon_that_starts_again_keeps_the_worktree() {
         .unwrap();
     process::wait_for_cwd(first.id(), &f.wt);
     let first = Reaped::new(first);
+    // The cwd is set before exec, so only the ready file shows SIGTERM is handled.
+    process::wait_for_pid(&ready_file);
 
     let error = refusal(&f, &["remove", &wt, "--yes", "--stop-daemons"]);
     // The second daemon is not the test's child: stop it by its pid before asserting.

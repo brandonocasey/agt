@@ -2,11 +2,9 @@
 //! alone. Only a backup that holds nothing more is a copy of what git already has.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 use std::path::Path;
 
-use flate2::read::GzDecoder;
 use sha1_smol::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -49,17 +47,7 @@ fn holds_git_files(path: &Path) -> Result<bool> {
             .iter()
             .any(|name| path.join(saved(name)).is_file()));
     }
-    let reading = |error: io::Error| ctx(format!("read {}", path.display()))(error);
-    let file = File::open(path).map_err(reading)?;
-    let mut archive = tar::Archive::new(GzDecoder::new(BufReader::new(file)));
-    for entry in archive.entries().map_err(reading)? {
-        let entry = entry.map_err(reading)?;
-        let name = entry.path().map_err(reading)?.into_owned();
-        if SAVED_GIT_FILES.iter().any(|file| name == saved(file)) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    archive::holds_git_file(path)
 }
 
 /// A directory backup pins a snapshot commit of the whole worktree: it holds nothing more

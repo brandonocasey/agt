@@ -125,12 +125,13 @@ struct Hold {
 
 impl Hold {
     fn new(here: Where) -> Self {
-        let proc = if here.session {
+        let read = if here.session {
             None
         } else {
-            agents::read(here.pid)
+            agents::read_argv(here.pid)
         };
-        let argv0 = proc.as_ref().and_then(|proc| agents::argv0(proc.pid));
+        let (proc, argv) = read.unzip();
+        let argv0 = argv.and_then(|argv| argv.into_iter().next());
         Self { here, proc, argv0 }
     }
 

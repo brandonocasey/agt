@@ -233,6 +233,32 @@ where
     Ok(None)
 }
 
+/// Whether the archive holds a per-worktree git file. The git files are written right after the
+/// record and before `files/`, so the scan stops at the first `files/` entry.
+pub fn holds_git_file(path: &Path) -> Result<bool> {
+    let mut archive = open(path)?;
+    for entry in archive.entries().map_err(reading(path))? {
+        let entry = entry.map_err(reading(path))?;
+        let name = entry.path_bytes();
+        if name.starts_with(format!("{FILES}/").as_bytes()) {
+            break;
+        }
+        if saved_git_file(&name).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The name of the per-worktree git file an archive entry `name` holds, if it holds one.
+fn saved_git_file(name: &[u8]) -> Option<&[u8]> {
+    let relative = name.strip_prefix(format!("{GIT}/").as_bytes())?;
+    SAVED_GIT_FILES
+        .iter()
+        .any(|saved| saved.as_bytes() == relative)
+        .then_some(relative)
+}
+
 /// Writes the archive's files under `target` and its per-worktree git files under `git_to`.
 /// A path that leaves its root or runs through a symlink is an error.
 pub fn unpack(path: &Path, target: &Path, git_to: &Path) -> Result<()> {
@@ -242,11 +268,7 @@ pub fn unpack(path: &Path, target: &Path, git_to: &Path) -> Result<()> {
         let name = entry.path_bytes().into_owned();
         if let Some(relative) = name.strip_prefix(format!("{FILES}/").as_bytes()) {
             place(&mut entry, target, relative)?;
-        } else if let Some(relative) = name.strip_prefix(format!("{GIT}/").as_bytes())
-            && SAVED_GIT_FILES
-                .iter()
-                .any(|saved| saved.as_bytes() == relative)
-        {
+        } else if let Some(relative) = saved_git_file(&name) {
             place(&mut entry, git_to, relative)?;
         }
     }

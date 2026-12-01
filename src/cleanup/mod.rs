@@ -65,9 +65,9 @@ enum Only {
     Worktrees,
     /// Worktree backups (archives and older directory backups) 30 days old or more whose
     /// recorded head is in the default branch or a remote branch and that hold nothing beyond
-    /// that head: no changed, extra, copied or deleted file. Only when named: `--yes` then
-    /// deletes them. Older backups that fail either test stay, listed with their reason; younger
-    /// ones are not listed.
+    /// that head: no changed, extra, copied or deleted file, and no sparse-checkout or
+    /// per-worktree config. Only when named: `--yes` then deletes them. Older backups that fail
+    /// either test stay, listed with their reason; younger ones are not listed.
     WorktreeBackups,
 }
 
