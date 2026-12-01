@@ -7,13 +7,14 @@ use serde_json::Value;
 use crate::core::error::{Error, Result};
 use crate::core::text::prefix;
 use crate::core::transcripts::json::text;
+use crate::forge::transport::TransportError;
 use crate::forge::{forgejo, github};
 use crate::store::model::Forge;
 
 use super::api::{id_text, parallel};
 use super::specs::parse_github_specs;
 use super::table::{Out, table};
-use super::target::Resolved;
+use super::target::{Resolved, actions_url, forgejo_job_path};
 
 /// Jobs whose logs are read at once.
 const LOG_THREADS: usize = 8;
@@ -78,7 +79,8 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
     }
     match target.target.platform {
         Forge::Github => specs(target, &blocking, out),
-        _ => out.line("\nagt does not read job logs on Forgejo, so no failing specs are listed."),
+        Forge::Forgejo => forgejo_steps(target, &blocking, out),
+        Forge::Gitlab => {}
     }
     Ok(())
 }
@@ -130,4 +132,73 @@ fn failing_specs(log: &str, repo: &str) -> Vec<String> {
         .filter(|(_, state)| *state == "failed")
         .map(|(spec, _)| spec)
         .collect()
+}
+
+fn forgejo_run_job(link: &str) -> Option<(u64, u64)> {
+    if let Some(url) = actions_url(link)
+        && let Some(job_index) = url.job_index
+    {
+        return Some((url.run, job_index));
+    }
+    let (_, run, job_index) = forgejo_job_path(link)?;
+    Some((run, job_index))
+}
+
+/// Lists the failing steps of failed Forgejo Actions jobs. Prints a note only when the server
+/// does not expose the Actions jobs route (404) or refuses access (401/403).
+fn forgejo_steps(target: &Resolved, blocking: &[&Value], out: &Out) {
+    let jobs: Vec<(&str, u64, u64)> = blocking
+        .iter()
+        .filter(|check| check["bucket"] == "fail")
+        .filter_map(|check| {
+            let (run, index) = forgejo_run_job(text(check, "link"))?;
+            Some((text(check, "name"), run, index))
+        })
+        .collect();
+    if jobs.is_empty() {
+        return;
+    }
+    let results: Vec<std::result::Result<Vec<String>, TransportError>> =
+        parallel(&jobs, LOG_THREADS, |(_, run, index)| {
+            let client = forgejo::connect(&target.host);
+            let Some(job_id) = client.resolve_job_id(&target.repo, *run, *index)? else {
+                return Ok(Vec::new());
+            };
+            let details = client.job(&target.repo, job_id)?;
+            Ok(forgejo::ci::failing_steps(&details))
+        });
+    let mut found: IndexMap<String, Vec<&str>> = IndexMap::new();
+    let mut unavailable: Option<u16> = None;
+    for ((name, _, _), result) in jobs.iter().zip(results) {
+        match result {
+            Ok(steps) => {
+                for step in steps {
+                    found.entry(step).or_default().push(name);
+                }
+            }
+            Err(error) if matches!(error.status, Some(401 | 403 | 404)) => {
+                unavailable = unavailable.or(error.status);
+            }
+            Err(error) => {
+                eprintln!("agt: could not read the job details of {name}: {error}");
+            }
+        }
+    }
+    if !found.is_empty() {
+        out.line("");
+        let rows: Vec<Vec<String>> = found
+            .into_iter()
+            .map(|(step, jobs)| vec![step, jobs.join(", ")])
+            .collect();
+        table(out, &["step", "jobs"], &rows);
+        return;
+    }
+    if let Some(status) = unavailable {
+        let reason = match status {
+            404 => "the Actions jobs API route is unavailable on this server (HTTP 404)",
+            401 => "authentication failed (HTTP 401)",
+            _ => "permission denied (HTTP 403)",
+        };
+        out.line(&format!("\ncannot read job logs on Forgejo: {reason}."));
+    }
 }

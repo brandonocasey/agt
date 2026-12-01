@@ -315,7 +315,7 @@ fn failures_takes_a_pr_not_a_run_or_a_commit() {
 }
 
 #[test]
-fn a_forgejo_pr_lists_failed_statuses_and_no_specs() {
+fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
     let env = Env::new();
     forgejo::logins(&env);
     let sha = "0123456789abcdef0123456789abcdef01234567";
@@ -331,10 +331,39 @@ fn a_forgejo_pr_lists_failed_statuses_and_no_specs() {
         &strs(&tea_get(&format!("repos/o/r/commits/{sha}/status"))),
         &json!({"statuses": [
             {"id": 31, "context": "ci/build", "status": "failure", "description": "",
-             "target_url": "https://codeberg.org/o/r/actions/runs/1"},
+             "target_url": "/o/r/actions/runs/308/jobs/0"},
             {"id": 32, "context": "ci/lint", "status": "success", "description": "",
-             "target_url": "https://codeberg.org/o/r/actions/runs/2"},
+             "target_url": "/o/r/actions/runs/309/jobs/0"},
         ]})
+        .to_string(),
+    );
+    env.respond(
+        &strs(&tea_get("repos/o/r/actions/runs")),
+        &json!({
+            "total_count": 1,
+            "workflow_runs": [{"id": 4621, "index_in_repo": 308, "status": "failure"}]
+        })
+        .to_string(),
+    );
+    env.respond(
+        &strs(&tea_get("repos/o/r/actions/runs/4621/jobs")),
+        &json!([
+            {"id": 8071, "run_id": 4621, "name": "check",
+             "html_url": "https://codeberg.org/o/r/actions/runs/308/jobs/0/attempt/1",
+             "status": "failure"}
+        ])
+        .to_string(),
+    );
+    env.respond(
+        &strs(&tea_get("repos/o/r/actions/jobs/8071")),
+        &json!({
+            "id": 8071,
+            "steps": [
+                {"number": 0, "name": "Set up job", "status": "success"},
+                {"number": 7, "name": "Check and test Rust", "status": "failure"},
+                {"number": 12, "name": "Complete job", "status": "failure"}
+            ]
+        })
         .to_string(),
     );
     let output = failures(&env, "https://codeberg.org/o/r/pulls/5");
@@ -346,15 +375,51 @@ fn a_forgejo_pr_lists_failed_statuses_and_no_specs() {
     );
     let row = text.lines().find(|line| line.contains("ci/build")).unwrap();
     assert!(
-        row.contains("31") && row.contains("https://codeberg.org/o/r/actions/runs/1"),
+        row.contains("31") && row.contains("/o/r/actions/runs/308/jobs/0"),
         "{row}"
     );
     assert!(!text.contains("ci/lint"), "{text}");
     assert!(
-        text.contains("agt does not read job logs on Forgejo"),
+        text.contains("Check and test Rust"),
+        "expected failing step in output:\n{text}"
+    );
+    assert!(!text.contains("Complete job"), "{text}");
+    assert!(!text.contains("cannot read job logs"), "{text}");
+}
+
+#[test]
+fn a_forgejo_pr_explains_when_actions_jobs_route_is_unavailable() {
+    let env = Env::new();
+    forgejo::logins(&env);
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    env.respond(
+        &strs(&tea_get("repos/o/r/pulls/5")),
+        &json!({
+            "number": 5, "html_url": "https://codeberg.org/o/r/pulls/5", "state": "open",
+            "merged": false, "merged_at": null, "head": {"ref": "feat", "sha": sha},
+        })
+        .to_string(),
+    );
+    env.respond(
+        &strs(&tea_get(&format!("repos/o/r/commits/{sha}/status"))),
+        &json!({"statuses": [
+            {"id": 31, "context": "ci/build", "status": "failure", "description": "",
+             "target_url": "https://codeberg.org/o/r/actions/runs/308/jobs/0"},
+        ]})
+        .to_string(),
+    );
+    env.respond(
+        &strs(&tea_get("repos/o/r/actions/runs")),
+        r#"{"message":"Not Found"}"#,
+    );
+    env.respond_status(&strs(&tea_get("repos/o/r/actions/runs")), "404 Not Found");
+    let output = failures(&env, "https://codeberg.org/o/r/pulls/5");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains("cannot read job logs on Forgejo: the Actions jobs API route is unavailable on this server (HTTP 404)"),
         "{text}"
     );
-    assert!(env.forge_calls().iter().all(|call| !call.contains("/logs")));
 }
 
 #[test]
