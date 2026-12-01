@@ -213,8 +213,9 @@ unchanged. Agt 0.37.0 and older refuse to write to a target that carries the fie
 
 `--run` is optional on `run end`, `pass end`, `pass abort`, `qa run end` and `qa check`: left out, it is the
 target's only open run (QA run for `qa`). With none or several open, the command fails and lists the open run ids.
-A run id that is not found is cut to 40 characters in the error. `--head` on a branch target is accepted
-when it is the branch head; any other value is refused with the branch head named.
+A run id that is not found is cut to 40 characters in the error. On `pass start` and `run end`, `--head` on a branch
+target is accepted when it is the branch head; any other value is refused with the branch head named. `status` and `list`
+take any commit as `--head`, since they only evaluate it.
 
 Every command that writes also prints a top-level `id`, next to its existing keys: the run id for `run start`, `run end`,
 `qa run start`, `qa run end` and `qa approve`; the pass id for `pass start`, `pass end` and `pass abort`; the check id for
@@ -334,7 +335,9 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
 - Author: `--author <login>` for a human, or agent flags `--model`,
   `--effort`, `--harness`, `--harness-version`, `--reviewer`, `--session`.
   `--reviewer <run>.<pass>.<id>` (such as `rv-7k2m.c1p0.r1`) names a reviewer of a stored
-  pass and fills the rest from it, and records that run, pass and reviewer on the author; `--session` is the harness's id for the agent,
+  pass and fills the rest from it, and records that run, pass and reviewer on the author. A bare id (`r1`, `fix`) expands to
+  `<run>.<pass>.<id>` when the target has exactly one open pass whose reviewers include it; with none or several the
+  error lists the candidates (a long list is cut at 200 characters, and the id at 40); `--session` is the harness's id for the agent,
   such as the main session's. An agent author that lacks a required flag fails with an error that names `--reviewer` and the `AGT_*` variable.
   Order: a flag, then the stored reviewer `--reviewer` names, then `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`,
   `AGT_HARNESS_VERSION` and `AGT_SESSION`, then what Claude Code gives: with `CLAUDECODE=1`, the harness `claude-code`,
@@ -344,7 +347,9 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   never conflicts with it. With no flag and no git `user.name`, an environment that names a model and a harness is the
   author. A Claude Code sub-agent shares its parent's session id and agt cannot tell which transcript is its own, so a
   sub-agent has no detected model: set `AGT_MODEL`. Codex is not detected.
-  With an open pass, the error also lists its reviewers as `<run>.<pass>.<id>`. With no author flags the author is the forge login that
+  With an open pass that has reviewers, the error also lists them as `<run>.<pass>.<id>`. With no flag and no git `user.name`
+  and no environment that names an agent, the error names both routes: `--author` or git `user.name` for a human, and `--model`
+  (or `AGT_MODEL`) or a stored `--reviewer` for an agent (QA names `--model` and `--harness`). An empty `--author` or `--fixed` fails as empty. With no author flags the author is the forge login that
   `sync` last authenticated as for this repository, else git `user.name`,
   which the next `sync` (or `publish`) replaces with the forge login.
 - `reply --local` keeps the reply in the store only, such as the user's answer

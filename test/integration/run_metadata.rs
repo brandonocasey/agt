@@ -764,6 +764,133 @@ fn a_qa_agent_author_error_names_model_and_harness_not_reviewer() {
     assert!(!error.contains("open pass"), "{error}");
 }
 
+#[test]
+fn no_author_names_the_human_and_the_agent_route() {
+    let env = changed_branch();
+    env.run(&["comment", "--body", "t", "--author", "bob"]);
+    env.git(&["config", "user.name", ""]);
+    let review = "no author: a human passes --author or sets git user.name; \
+                  an agent author needs --model (or AGT_MODEL), or a stored --reviewer";
+    let commands = [
+        vec!["comment", "--body", "x"],
+        vec!["reply", "h1", "--body", "x"],
+        vec!["resolve", "h1"],
+    ];
+    for args in &commands {
+        let error = env.fail(args, None);
+        assert!(error.contains(review), "{args:?}: {error}");
+        assert!(!error.contains("open pass"), "{args:?}: {error}");
+    }
+    let qa_message = "no author: a human passes --author or sets git user.name; \
+                      an agent author needs --model (or AGT_MODEL); QA takes --model and --harness";
+    for args in [vec!["run", "start"], vec!["comment", "--body", "x"]] {
+        let output = qa_exec(&env, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr(&output).contains(qa_message),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    let (run, pass) = started_pass(&env);
+    let error = env.fail(&commands[0], None);
+    assert!(
+        error.contains(&format!("{review}; the open pass has {run}.{pass}.r1")),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_open_pass_without_reviewers_leaves_no_dangling_list() {
+    let env = changed_branch();
+    env.run(&["pass", "start", "--kind", "full"]);
+    let error = env.fail(&["comment", "--body", "x", "--model", "m1"], None);
+    assert!(error.contains("an agent author needs --harness"), "{error}");
+    assert!(
+        error.trim_end().ends_with("or a stored --reviewer"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_empty_author_or_fixed_says_it_is_empty() {
+    let env = changed_branch();
+    env.run(&["comment", "--body", "t", "--author", "bob"]);
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &["comment", "--body", "x", "--author", ""],
+            "--author must not be empty",
+        ),
+        (
+            &["comment", "--body", "x", "--author", "", "--model", "m1"],
+            "--author must not be empty",
+        ),
+        (
+            &["resolve", "h1", "--fixed", ""],
+            "--fixed must not be empty",
+        ),
+    ];
+    for (args, expected) in cases {
+        let error = env.fail(args, None);
+        assert!(error.contains(expected), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn a_bare_reviewer_id_expands_to_the_only_open_pass_that_has_it() {
+    let env = changed_branch();
+    let first = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        r#"[{"model":"m1","harness":"codex"},{"model":"m2","harness":"codex"}]"#,
+    );
+    let (run, pass) = (
+        first["run"].as_str().unwrap().to_owned(),
+        first["pass"]["id"].as_str().unwrap().to_owned(),
+    );
+    let author = |args: &[&str]| env.run(args)["thread"]["comments"][0]["author"].clone();
+    let named = author(&["comment", "--body", "x", "--reviewer", "r2"]);
+    assert_eq!(named["model"], "m2");
+    assert_eq!(named["reviewer"], "r2");
+    assert_eq!(named["run"], run.as_str());
+    assert_eq!(named["pass"], pass.as_str());
+    let full = format!("{run}.{pass}.r1");
+    assert_eq!(
+        author(&["comment", "--body", "x", "--reviewer", &full])["model"],
+        "m1"
+    );
+
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", "fix"], None);
+    assert!(
+        error.contains("--reviewer fix: no open pass has that reviewer")
+            && error.contains(&format!("{run}.{pass}.r1, {run}.{pass}.r2")),
+        "{error}"
+    );
+
+    let second = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        r#"[{"id":"fix","model":"m3","harness":"codex"},{"id":"r1","model":"m4","harness":"codex"}]"#,
+    );
+    let other = second["run"].as_str().unwrap();
+    assert_eq!(
+        author(&["comment", "--body", "x", "--reviewer", "fix"])["model"],
+        "m3"
+    );
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", "r1"], None);
+    assert!(
+        error.contains("several open passes have that reviewer")
+            && error.contains(&format!("{run}.{pass}.r1, {other}."))
+            && error.contains(".r1"),
+        "{error}"
+    );
+    let long = "x".repeat(60);
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", &long], None);
+    assert!(
+        error.contains(&format!("--reviewer {}…", "x".repeat(37))),
+        "{error}"
+    );
+    assert!(!error.contains(&long), "{error}");
+}
+
 fn started_pass(env: &Env) -> (String, String) {
     let started = env.run_stdin(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
@@ -924,7 +1051,7 @@ fn an_empty_value_error_names_the_flag() {
 }
 
 #[test]
-fn head_on_a_branch_target_is_accepted_when_it_is_the_branch_head() {
+fn head_on_a_branch_target_is_accepted_by_pass_start_and_run_end_only_at_the_branch_head() {
     let env = changed_branch();
     let (run, pass) = started_pass(&env);
     env.run(&["pass", "end", "--run", &run, "--pass", &pass]);
@@ -939,6 +1066,28 @@ fn head_on_a_branch_target_is_accepted_when_it_is_the_branch_head() {
         "{error}"
     );
     assert!(error.contains(&head), "{error}");
+    let error = env.fail(
+        &[
+            "pass",
+            "start",
+            "--run",
+            &run,
+            "--kind",
+            "fix-check",
+            "--head",
+            &parent,
+        ],
+        None,
+    );
+    assert!(
+        error.contains("is not the head of branch target"),
+        "{error}"
+    );
+    // `status` only evaluates the commit, so any commit is accepted.
+    assert_eq!(
+        env.run(&["status", "--head", &parent])["head"],
+        parent.as_str()
+    );
 }
 
 const CLAUDE_ENV: [(&str, &str); 4] = [

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::core::error::{Error, Result, fail};
 use crate::core::harness::{self, Identity};
-use crate::core::text::short;
+use crate::core::text::{cut, short};
 use crate::forge;
 use crate::review::cli::{AuthorArgs, CommentArgs, ReplyArgs, ResolveArgs};
 use crate::store::issues::{Issue, parse_ref};
@@ -71,40 +71,56 @@ pub(super) enum Workflow {
     Qa,
 }
 
-/// The error for a missing agent author `flag`. QA rejects `--reviewer`, so it names the QA flags.
-fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
-    if workflow == Workflow::Qa {
-        return Error(format!(
-            "an agent author needs {flag} (or AGT_{}); QA takes --model and --harness",
-            flag.trim_start_matches("--").to_uppercase()
-        ));
-    }
-    let open_pass = target
+/// The `<run>.<pass>.<reviewer>` parts of a `--reviewer` id.
+type ReviewerId<'a> = (&'a str, &'a str, &'a str);
+
+/// Every reviewer of every open pass of `target`.
+fn open_reviewers(target: &Target) -> Vec<ReviewerId<'_>> {
+    target
         .runs
         .iter()
         .filter(|run| run.ended_at.is_none())
-        .find_map(|run| {
+        .flat_map(|run| {
             run.passes
                 .iter()
-                .find(|pass| pass.ended_at.is_none())
-                .map(|pass| (run, pass))
-        });
+                .filter(|pass| pass.ended_at.is_none())
+                .flat_map(move |pass| {
+                    pass.reviewers.iter().map(move |reviewer| {
+                        (run.id.as_str(), pass.id.as_str(), reviewer.id.as_str())
+                    })
+                })
+        })
+        .collect()
+}
+
+fn reviewer_list(ids: &[ReviewerId]) -> String {
+    let full: Vec<String> = ids
+        .iter()
+        .map(|(run, pass, reviewer)| format!("{run}.{pass}.{reviewer}"))
+        .collect();
+    if full.is_empty() {
+        "none".to_owned()
+    } else {
+        full.join(", ")
+    }
+}
+
+/// The error for a missing agent author `flag`. QA rejects `--reviewer`, so it names the QA flags.
+fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
     let env = flag.trim_start_matches("--").to_uppercase();
+    if workflow == Workflow::Qa {
+        return Error(format!(
+            "an agent author needs {flag} (or AGT_{env}); QA takes --model and --harness"
+        ));
+    }
     let mut message =
         format!("an agent author needs {flag} (or AGT_{env}), or a stored --reviewer");
-    if let Some((run, pass)) = open_pass {
-        let ids: Vec<String> = pass
-            .reviewers
-            .iter()
-            .map(|reviewer| format!("{}.{}.{}", run.id, pass.id, reviewer.id))
-            .collect();
-        message.push_str(&format!("; the open pass has {}", ids.join(", ")));
+    let open = open_reviewers(target);
+    if !open.is_empty() {
+        message.push_str(&format!("; the open pass has {}", reviewer_list(&open)));
     }
     Error(message)
 }
-
-/// The `<run>.<pass>.<reviewer>` parts of a `--reviewer` id.
-type ReviewerId<'a> = (&'a str, &'a str, &'a str);
 
 fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
     let mut parts = id.splitn(3, '.');
@@ -113,13 +129,41 @@ fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
             Ok((run, pass, reviewer))
         }
         _ => fail(format!(
-            "--reviewer must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1: {id}"
+            "--reviewer must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1, or the id of a reviewer of the open pass: {}",
+            cut(id, 40, 37)
         )),
     }
 }
 
+/// `id` as `<run>.<pass>.<reviewer>`: a bare reviewer id names that reviewer of the target's
+/// only open pass that has it.
+fn expand_reviewer_id(target: &Target, id: &str) -> Result<String> {
+    if id.is_empty() || id.contains('.') {
+        return Ok(id.to_owned());
+    }
+    let open = open_reviewers(target);
+    let named: Vec<ReviewerId> = open
+        .iter()
+        .copied()
+        .filter(|&(_, _, reviewer)| reviewer == id)
+        .collect();
+    if let [(run, pass, reviewer)] = named[..] {
+        return Ok(format!("{run}.{pass}.{reviewer}"));
+    }
+    let (problem, candidates) = if named.is_empty() {
+        ("no open pass has", open)
+    } else {
+        ("several open passes have", named)
+    };
+    fail(format!(
+        "--reviewer {}: {problem} that reviewer; name one as <run>.<pass>.<reviewer>: {}",
+        cut(id, 40, 37),
+        cut(&reviewer_list(&candidates), 200, 197)
+    ))
+}
+
 /// The identity of the agent that no flag names, when the environment names one in full.
-fn detected_author() -> Result<Author> {
+fn detected_author(target: &Target, workflow: Workflow) -> Result<Author> {
     let found = harness::current(true);
     match (found.model, found.harness) {
         (Some(model), Some(harness)) => Ok(Author::Agent {
@@ -132,7 +176,18 @@ fn detected_author() -> Result<Author> {
             reviewer: None,
             session: found.session,
         }),
-        _ => fail("no author: pass --author or set git user.name"),
+        (model, _) => {
+            let flag = if model.is_none() {
+                "--model"
+            } else {
+                "--harness"
+            };
+            let agent = needs_agent_flag(target, flag, workflow);
+            fail(format!(
+                "no author: a human passes --author or sets git user.name; {}",
+                agent.0
+            ))
+        }
     }
 }
 
@@ -170,11 +225,12 @@ pub(super) fn author(
         || args.reviewer.is_some()
         || args.session.is_some();
     if let Some(login) = &args.author {
+        let login = limited(login.clone(), "--author")?;
         if agent {
             return fail("--author names a human; drop the agent flags");
         }
         return Ok(Author::Human {
-            login: limited(login.clone(), "--author")?,
+            login,
             git_name: false,
         });
     }
@@ -182,14 +238,15 @@ pub(super) fn author(
         return match default {
             Some(default) => Ok(default),
             // No flag and no git user.name: an agent whose environment names it signs as itself.
-            None => detected_author(),
+            None => detected_author(target, workflow),
         };
     }
-    let named = args
+    let expanded = args
         .reviewer
         .as_deref()
-        .map(parse_reviewer_id)
+        .map(|id| expand_reviewer_id(target, id))
         .transpose()?;
+    let named = expanded.as_deref().map(parse_reviewer_id).transpose()?;
     let stored = match named {
         Some((run, pass, id)) => find_pass(target, run, pass)?
             .reviewers
@@ -679,7 +736,7 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
         .map(|text| issue_key(ctx, text))
         .transpose()?;
     let (triage, resolution, reopen, default_reply) = if let Some(sha) = &args.fixed {
-        let sha = ctx.repo.commit(sha)?;
+        let sha = ctx.repo.commit(&limited(sha.clone(), "--fixed")?)?;
         let reply = fixed_reply(&sha, &ctx.repo.subject(&sha)?, review);
         (
             Some(Triage::Fixed),
