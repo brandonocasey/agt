@@ -562,16 +562,12 @@ fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> 
     }
     let at = provider.at(given)?;
     let current = provider.view(&at)?;
-    provider.update(&current, &changes)?;
-    let after = provider.view(&at)?;
-    // Forgejo answers success but keeps the base of a merged PR.
-    if let Some(base) = changes.base.filter(|base| *base != after.base_branch) {
-        return fail(format!(
-            "the base of {at} is still {} after the change, not {base}",
-            after.base_branch
-        ));
+    // Forgejo answers success for a merged PR but keeps its base, after saving the other fields.
+    if changes.base.is_some() && current.state == ReviewState::Merged {
+        return fail(format!("{at} is merged; its base cannot change"));
     }
-    Ok(after)
+    provider.update(&current, &changes)?;
+    provider.view(&at)
 }
 
 /// Fails for a provider with nothing to store a title, body or label in.

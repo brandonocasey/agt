@@ -1377,7 +1377,7 @@ fn forgejo_update_marks_and_unmarks_a_draft_in_the_title() {
 }
 
 #[test]
-fn forgejo_update_sends_the_base_first_and_fails_when_the_host_keeps_the_old_one() {
+fn forgejo_update_sends_the_base_first_and_refuses_a_merged_pr() {
     let env = forgejo();
     let dev = json!({"base": {"ref": "dev", "repo": {"full_name": "o/r"}}});
     fj_view(&env, 7, &dev);
@@ -1387,13 +1387,13 @@ fn forgejo_update_sends_the_base_first_and_fails_when_the_host_keeps_the_old_one
     let sent = inputs(&env);
     assert_eq!(sent[0].1, json!({"base": "dev"}));
     assert_eq!(sent[1].1, json!({"title": "New"}));
-    // Forgejo answers success for a merged PR but leaves its base alone.
     fj_view(&env, 7, &json!({"state": "closed", "merged": true}));
-    let message = err(&env, &["update", "7", "--base", "dev"]);
+    let message = err(&env, &["update", "7", "--base", "dev", "--title", "Other"]);
     assert!(
-        message.contains("the base of #7 is still main after the change, not dev"),
+        message.contains("#7 is merged; its base cannot change"),
         "{message}"
     );
+    assert_eq!(inputs(&env).len(), 2, "a merged PR got a write");
 }
 
 #[test]
