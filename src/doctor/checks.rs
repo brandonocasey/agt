@@ -445,11 +445,8 @@ fn state_and_config(repo: Option<&Repo>) -> Vec<Row> {
     {
         let local = config::repo_file(&main);
         if local.is_file() {
-            rows.push(config_row(
-                "repo config",
-                &local,
-                Config::load_for_repo(repo),
-            ));
+            // The file alone: loading it with the global one would repeat the global file's error.
+            rows.push(config_row("repo config", &local, Config::load_from(&local)));
         }
     }
     rows

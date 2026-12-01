@@ -147,12 +147,10 @@ fn origin_only(config: &Config, kind: Kind, locations: &[RemoteLocation]) -> Opt
         return None;
     }
     let origin = locations.iter().find(|remote| remote.name == "origin")?;
-    // A configured `[[tracker]]` for origin decides for itself, including turning it off. An old
-    // `[[issues.tracker]]` configures issues only, so it leaves origin's pull requests alone.
+    // A configured `[[tracker]]` for origin decides for itself, including turning it off.
     if forge_of(&origin.host).is_some()
         || config.tracker.iter().any(|entry| {
-            !(kind == Kind::PullRequests && entry.legacy_issues_only)
-                && entry.host.eq_ignore_ascii_case(&origin.host)
+            entry.host.eq_ignore_ascii_case(&origin.host)
                 && entry.repo.eq_ignore_ascii_case(&origin.repo)
         })
     {

@@ -69,6 +69,22 @@ fn push_after_pull(
     )
 }
 
+/// The issue trackers from the configuration, or `None` with a warning when it cannot be read.
+/// Push then shows the flag stored at the last sync.
+fn current_issue_trackers(repo: &Repo) -> Option<Vec<crate::core::config::Tracker>> {
+    match Config::load_for_repo(repo)
+        .and_then(|config| config.trackers_for(repo, crate::core::config::Kind::Issues))
+    {
+        Ok(current) => Some(current),
+        Err(error) => {
+            eprintln!(
+                "agt: {error}; push shows the flag stored at the last sync, not the configured mode"
+            );
+            None
+        }
+    }
+}
+
 pub fn run(cli: Cli) -> Result<Output> {
     let repo = Repo::discover()?;
     let preview = matches!(cli.command, Command::Push { dry_run: true, .. });
@@ -147,10 +163,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         Command::List(args) => view::list(&store, filter, args)?,
         Command::Show { key } => view::show(&store, filter, key)?,
         Command::Status => {
-            // Without a readable configuration the push flag is the one stored at the last sync.
-            let current = Config::load_for_repo(&repo)
-                .and_then(|config| config.trackers_for(&repo, crate::core::config::Kind::Issues))
-                .ok();
+            let current = current_issue_trackers(&repo);
             view::status(&store, filter, current.as_deref())?
         }
         Command::Link(args) => local::link(&store, filter, args)?,

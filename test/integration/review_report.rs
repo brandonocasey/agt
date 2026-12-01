@@ -719,7 +719,7 @@ fn a_named_status_survives_the_auto_pull_renaming_its_target() {
     let setup = Setup::synced_branch("git@github.com:me/repo.git");
     let env = &setup.env;
     github::sync_fixtures(&setup);
-    env.write_config("[sync]\nauto_pull = true\n");
+    env.write_config("[sync]\npull = \"auto\"\n");
     env.git(&["switch", "-q", "main"]);
     for command in [&["status"][..], &["qa", "status"]] {
         let status = success(&agt(env, command, &["feat"], &[]));

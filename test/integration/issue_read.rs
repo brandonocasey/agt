@@ -41,6 +41,7 @@ matrix!(
     show_has_the_documented_shape,
     status_counts_per_tracker,
     status_push_follows_the_current_mode,
+    status_with_a_refused_config_warns_with_the_cause_and_keeps_the_stored_flag,
     search_matches_title_body_comments_and_notes,
     find_by_pr_branch_and_title,
     link_and_note_stay_local,
@@ -296,6 +297,25 @@ fn status_push_follows_the_current_mode(fake: Fake) {
     assert_eq!(env.issue(&["status"])["trackers"][0]["push"], false);
 }
 
+fn status_with_a_refused_config_warns_with_the_cause_and_keeps_the_stored_flag(fake: Fake) {
+    // Synced while push was on. Then the file gains a removed key, so the mode cannot be read.
+    let env = Env::new();
+    env.write_config(&fake.config(true));
+    fake.serve(&env, &two_issues());
+    env.issue(&["sync"]);
+    env.write_config(&format!(
+        "{}\n[sync]\nauto_push = true\n",
+        fake.config(true)
+    ));
+    let output = env.issue_exec(&["status"], "", &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("[sync] auto_push"), "{stderr}");
+    assert!(stderr.contains("stored at the last sync"), "{stderr}");
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["trackers"][0]["push"], true, "{status}");
+}
+
 fn search_matches_title_body_comments_and_notes(fake: Fake) {
     let env = synced(fake, &two_issues());
     env.issue(&["comment", "2", "remember the rollout", "--private"]);
@@ -432,17 +452,17 @@ fn involved_scope_lists_each_way_a_user_is_involved_and_dedupes() {
     for (fake, config, calls) in [
         (
             &Github as Fake,
-            "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
+            "[[tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\n",
             vec!["&creator=me", "&assignee=me", "&mentioned=me"],
         ),
         (
             &Gitlab as Fake,
-            "[[issues.tracker]]\nforge = \"gitlab\"\nhost = \"gitlab.com\"\nrepo = \"g/p\"\n",
+            "[[tracker]]\nforge = \"gitlab\"\nhost = \"gitlab.com\"\nrepo = \"g/p\"\n",
             vec![],
         ),
         (
             &Forgejo as Fake,
-            "[[issues.tracker]]\nforge = \"forgejo\"\nhost = \"codeberg.org\"\nrepo = \"o/r\"\n",
+            "[[tracker]]\nforge = \"forgejo\"\nhost = \"codeberg.org\"\nrepo = \"o/r\"\n",
             vec!["&created_by=me", "&assigned_by=me", "&mentioned_by=me"],
         ),
     ] {
@@ -490,18 +510,14 @@ fn a_missing_config_or_unknown_tracker_is_an_error_naming_the_file() {
     let error = env.issue_fail(&["sync"]);
     assert!(error.contains("no tracker serves issues"), "{error}");
     assert!(error.contains("config.toml"), "{error}");
-    for text in [
+    env.write_config(
         "[[tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\nbogus = 1\n",
-        // The old key loads through the mapping, so its mistakes are named too.
-        "[[issues.tracker]]\nforge = \"github\"\nhost = \"github.com\"\nrepo = \"o/r\"\nbogus = 1\n",
-    ] {
-        env.write_config(text);
-        let error = env.issue_fail(&["sync"]);
-        assert!(
-            error.contains("config.toml") && error.contains("bogus"),
-            "{error}"
-        );
-    }
+    );
+    let error = env.issue_fail(&["sync"]);
+    assert!(
+        error.contains("config.toml") && error.contains("bogus"),
+        "{error}"
+    );
     assert_eq!(env.issue(&["list"])["count"], 0, "reading needs no config");
 }
 

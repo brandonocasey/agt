@@ -16,8 +16,8 @@ use crate::support::{Env, args, executable, fixture, numbered, strs};
 
 // GitHub
 
-/// Without `[forge] post = true` a publish succeeds locally: it sends nothing, says why, and
-/// `--approve` still records the approval; a dry run still shows the payloads.
+/// With `[sync] push` unset or `off`, publish succeeds locally, sends nothing, and says why.
+/// `--approve` still records the approval, and a dry run still shows the payloads.
 #[test]
 fn publish_stays_local_while_push_is_off() {
     let svc = Github::new();
@@ -101,25 +101,6 @@ fn a_pull_requests_push_of_off_keeps_publish_local_while_issues_push() {
             .unwrap()
             .contains("`[pull_requests]`")
     );
-    assert_never_posted(env);
-}
-
-#[test]
-fn the_old_post_key_still_gates_publish_and_warns() {
-    let svc = Github::new();
-    let setup = Setup::reviewed(svc.origin());
-    let env = &setup.env;
-    svc.link(&setup);
-    env.write_config("[forge]\npost = false\n");
-    let output = env.exec(&["publish", "--pr", "42"], None, &[]);
-    assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("`[forge] post` in")
-            && stderr.contains("is deprecated; remove it, pushing is off by default"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("publish kept local"), "{stderr}");
     assert_never_posted(env);
 }
 
