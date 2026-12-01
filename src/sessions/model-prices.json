@@ -1,6 +1,6 @@
 {
   "source": "claude-*: https://platform.claude.com/docs/en/about-claude/pricing; gpt-*: https://developers.openai.com/api/docs/pricing (Standard tier; cache writes use the 30m and 12h write prices)",
-  "checked": "2026-11-01",
+  "checked": "2026-12-01",
   "unit": "USD per million tokens",
   "models": {
     "claude-fable-5-2": {"input": 8, "write_5m": 10, "write_1h": 16, "read": 0.2, "output": 40, "fast_multiplier": 2},
@@ -37,8 +37,12 @@
       "over": {"prompt_tokens": 272000, "input": 0.2, "write_5m": 0.25, "write_1h": 0.5, "read": 0.02, "output": 0.75}
     },
     "gpt-5.6-sol": {
-      "input": 4, "write_5m": 5, "write_1h": 10, "read": 0.4, "output": 20,
-      "over": {"prompt_tokens": 272000, "input": 8, "write_5m": 10, "write_1h": 20, "read": 0.8, "output": 30}
+      "input": 5, "write_5m": 6.25, "write_1h": 12.5, "read": 0.5, "output": 30,
+      "over": {"prompt_tokens": 272000, "input": 10, "write_5m": 12.5, "write_1h": 25, "read": 1, "output": 45}
+    },
+    "gpt-5.6-terra": {
+      "input": 2, "write_5m": 2.5, "write_1h": 5, "read": 0.2, "output": 12,
+      "over": {"prompt_tokens": 272000, "input": 4, "write_5m": 5, "write_1h": 10, "read": 0.4, "output": 18}
     },
     "gpt-5.6-luna": {
       "input": 0.2, "write_5m": 0.25, "write_1h": 0.5, "read": 0.02, "output": 1.2,
