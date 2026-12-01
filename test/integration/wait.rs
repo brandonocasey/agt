@@ -1,5 +1,7 @@
 //! `agt wait`: exit 0 when the check passes, 3 when `--timeout` passes first, 2 on bad usage.
 
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::support::Env;
@@ -79,7 +81,8 @@ fn bad_usage_exits_2() {
         &["true"][..],
         &["--timeout", "0", "--", "true"],
         &["--interval", "x", "--", "true"],
-        &[],
+        &["--match", "x"],
+        &["--file", "f"],
     ] {
         assert_eq!(wait(&env, args).0, Some(2), "{args:?}");
     }
@@ -116,13 +119,118 @@ fn an_overdue_check_loses_its_descendants() {
     crate::support::process::assert_gone(&pid);
 }
 
-#[test]
-fn the_old_max_and_every_names_still_work() {
-    let env = Env::new();
-    let (code, _) = wait(&env, &["--max", "1", "--every", "1", "--", "false"]);
-    assert_eq!(code, Some(3));
+const DONE: &str = "agt wait: done after ";
+const TIMED_OUT: &str = "agt wait: still running after 1s; check the job and re-arm\n";
+
+/// Runs `agt wait` with a one-second timeout and interval, then `args`.
+fn wait_1s(env: &Env, args: &[&str]) -> (Option<i32>, String) {
+    let mut all = vec!["--timeout", "1", "--interval", "1"];
+    all.extend_from_slice(args);
+    wait(env, &all)
+}
+
+fn assert_met(env: &Env, args: &[&str]) {
+    let (code, out) = wait_1s(env, args);
     assert_eq!(
-        wait(&env, &["--max", "5", "--every", "1", "--", "true"]).0,
-        Some(0)
+        (code, out.starts_with(DONE)),
+        (Some(0), true),
+        "{args:?}: {out}"
     );
+}
+
+fn assert_timed_out(env: &Env, args: &[&str]) {
+    assert_eq!(wait_1s(env, args), (Some(3), TIMED_OUT.into()), "{args:?}");
+}
+
+#[test]
+fn exists_waits_for_a_path() {
+    let env = Env::new();
+    let path = env.path("ready");
+    let arg = path.to_str().unwrap();
+    assert_timed_out(&env, &["--exists", arg]);
+    std::fs::write(&path, "").unwrap();
+    assert_met(&env, &["--exists", arg]);
+}
+
+#[test]
+fn nonempty_waits_for_content() {
+    let env = Env::new();
+    let path = env.path("out.log");
+    let arg = path.to_str().unwrap();
+    assert_timed_out(&env, &["--nonempty", arg]);
+    std::fs::write(&path, "").unwrap();
+    assert_timed_out(&env, &["--nonempty", arg]);
+    std::fs::write(&path, "x").unwrap();
+    assert_met(&env, &["--nonempty", arg]);
+}
+
+#[test]
+fn match_waits_for_text_in_a_file() {
+    let env = Env::new();
+    let path = env.path("run.log");
+    let arg = path.to_str().unwrap();
+    assert_timed_out(&env, &["--match", "^exit [0-9]+$", "--file", arg]);
+    std::fs::write(&path, "running\n").unwrap();
+    assert_timed_out(&env, &["--match", "^exit [0-9]+$", "--file", arg]);
+    std::fs::write(&path, "running\nexit 0\n").unwrap();
+    assert_met(&env, &["--match", "^exit [0-9]+$", "--file", arg]);
+}
+
+#[test]
+fn gone_waits_for_a_process_to_exit() {
+    let env = Env::new();
+    let own = std::process::id().to_string();
+    assert_timed_out(&env, &["--gone", &own]);
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id().to_string();
+    assert_timed_out(&env, &["--gone", &pid]);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_met(&env, &["--gone", &pid]);
+}
+
+#[test]
+fn gone_matching_waits_for_no_process_with_the_command_line() {
+    let env = Env::new();
+    let marker = format!("agt-wait-marker-{}", std::process::id());
+    assert_met(&env, &["--gone-matching", &marker]);
+    let mut child = Command::new("sh")
+        .args(["-c", &format!("sleep 30; : {marker}")])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    assert_timed_out(&env, &["--gone-matching", &marker]);
+    // SAFETY: signals the process group the shell leads, so its sleep child ends too.
+    unsafe { libc::kill(-child.id().cast_signed(), libc::SIGKILL) };
+    child.wait().unwrap();
+    assert_met(&env, &["--gone-matching", &marker]);
+}
+
+#[test]
+fn no_condition_sleeps_for_the_timeout() {
+    let env = Env::new();
+    let started = Instant::now();
+    assert_eq!(
+        wait(&env, &["--timeout", "1"]),
+        (Some(0), "agt wait: slept 1s\n".into())
+    );
+    assert!(started.elapsed() >= Duration::from_secs(1));
+}
+
+#[test]
+fn only_one_condition_is_allowed() {
+    let env = Env::new();
+    for args in [
+        &["--exists", "a", "--nonempty", "b"][..],
+        &["--exists", "a", "--gone", "1"],
+        &["--gone", "1", "--gone-matching", "x"],
+        &["--nonempty", "a", "--match", "x", "--file", "a"],
+        &["--exists", "a", "--", "true"],
+        &["--match", "x", "--file", "a", "--", "true"],
+    ] {
+        let output = env.bin(&env.repo).arg("wait").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
+    }
 }
