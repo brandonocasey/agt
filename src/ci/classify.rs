@@ -28,8 +28,8 @@ pub fn is_query_error(state: &State) -> bool {
         )
 }
 
-/// The state as `agt ci wait --merged` sees it: a merged or closed PR or MR, or one that cannot be
-/// read, keeps its status; any other state is pending with its own reason.
+/// The state as `agt ci wait --merged` sees it. A merged, closed, unreadable or unknown PR or MR
+/// keeps its status. Any other state is pending, with its own reason.
 pub fn until_merged(mut state: State) -> State {
     let ends_wait = is_query_error(&state)
         || matches!(

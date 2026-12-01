@@ -431,7 +431,7 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
         return Ok((classify_gitlab(&pending, &mr, None, &target.jobs), head));
     }
     // GitLab can hide an MR's jobs from a user who sees the MR. A merge wait needs only the
-    // pipeline's own status, so a refused job read cannot end it.
+    // pipeline status, so a refused job read cannot end it.
     if target.merged {
         return Ok((
             classify_gitlab(&pending, &mr, Some(&[]), &target.jobs),

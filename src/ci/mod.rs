@@ -95,10 +95,10 @@ enum Command {
     /// runs. A named job that is absent while checks still run is pending; once they are idle
     /// (GitLab: the pipeline stopped running) it is `job_not_found` (exit 1).
     ///
-    /// With --merged, the wait ends once every PR or MR merged (exit 0), or when one closes
-    /// (exit 1). Failed checks and new heads do not end it; they show as `pending` with their
-    /// own reason. On GitLab only the pipeline's status is read, not its jobs. It takes only
-    /// PRs and MRs, with no @SHA, and no --job.
+    /// With --merged: exit 0 once every PR or MR merged, exit 1 when one closes.
+    /// Failed checks and new heads do not end the wait. They show as `pending` events.
+    /// On GitLab only the pipeline's status is read, not its jobs.
+    /// It takes only PRs and MRs, with no @SHA, and no --job.
     #[command(verbatim_doc_comment)]
     Wait {
         #[arg(value_name = "TARGET", required = true)]

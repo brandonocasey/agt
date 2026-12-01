@@ -242,7 +242,7 @@ fn poll_round(tracked: &mut [Tracked], deadline: Instant, merged: bool) -> Round
         let state = match poll(entry, deadline) {
             Polled::Read(state) if merged => {
                 // A pinned head would turn a push or rebase before the merge into
-                // `head_changed`, which hides the merge.
+                // `head_changed`. That hides the merge.
                 entry.head = None;
                 until_merged(state)
             }

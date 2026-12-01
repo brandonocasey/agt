@@ -1299,7 +1299,8 @@ cannot merge) and `already_in_target` (commits of the branch whose patch the tar
 
 ## CI
 
-`agt ci` waits for the checks of PRs, MRs, commits and Actions runs, or for PRs and MRs to merge or close.
+`agt ci` waits for the checks of PRs, MRs, commits and Actions runs.
+It can also wait for PRs and MRs to merge or close.
 It also lists failed checks and failing specs, reads one job's log and retries jobs.
 
 ```sh
@@ -1359,12 +1360,14 @@ A pipe that closes at the `final` event keeps the exit status above.
 `--merged` waits for each PR or MR to merge or close, whatever its checks do.
 A merged target is complete. A closed one needs action and stops the wait (exit 1).
 A target that cannot be read stops it as above.
-Every other state, such as `check_failed` or `required_checks_passed`, is reported as `pending` with its own reason.
-No head is pinned, so a push or rebase before the merge does not end the wait.
+So does an unknown PR or MR state (exit 1).
+Other states, such as `check_failed`, show as `pending` with their own reason.
+No head is pinned: a push or rebase before the merge does not end the wait.
 On GitLab it reads the pipeline's own status, not its jobs.
 GitLab can hide jobs from users who can see the MR.
 The `final` event's reason is `merged` once every target merged.
-`--merged` takes only PRs and MRs, with no `@SHA`, and cannot combine with `--job` (exit 2).
+`--merged` takes only PRs and MRs without `@SHA`.
+It cannot combine with `--job` (exit 2).
 
 Compared with the removed `agt watch`, query-failure events no longer carry `command`, `exitCode` or `signal` (only `detail`), a deadline exits 3 instead of 124, usage errors exit 2 instead of 64, and a target needing action exits 1 instead of 2.
 
