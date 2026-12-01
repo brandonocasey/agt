@@ -55,10 +55,9 @@ Its exit status is that of its result, or 0 when it had none.
 It goes before or after the subcommand.
 A relative `DIR` is taken from the directory agt started in.
 A missing `DIR` is an error.
-
-When agt rejects an unknown argument and an argument that starts with `-` holds whitespace, such as `"--directory /repo"` from an unquoted zsh `$VAR`, agt splits it on whitespace and parses again.
-It then runs the command and prints a note on stderr; if the parse fails again, it prints the original error and a hint.
 Relative path arguments, such as the files of `agt secrets`, are taken from `DIR`.
+
+When agt rejects an unknown argument, it splits each argument that starts with a long flag and holds whitespace (`"--directory /repo"` from an unquoted zsh `$VAR`), parses again, and notes the split on stderr.
 
 After the `--` of `agt wait`, `-C` belongs to the command that `wait` runs.
 

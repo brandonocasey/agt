@@ -101,3 +101,34 @@ fn a_quoted_value_with_spaces_is_untouched() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
 }
+
+#[test]
+fn a_joined_help_flag_prints_help() {
+    let env = Env::new();
+    let output = env
+        .bin(&env.repo)
+        .args(["worktree", "list", "--help extra"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Usage:"), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("agt: note: split"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_value_that_starts_with_a_dash_gets_no_hint() {
+    let env = Env::new();
+    let output = env
+        .bin(&env.repo)
+        .args(["worktree", "list", "-x y"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!stderr(&output).contains("hint:"), "{}", stderr(&output));
+}

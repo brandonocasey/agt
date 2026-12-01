@@ -45,8 +45,8 @@ fn main() -> ExitCode {
 
 /// Parses argv. A flag and its value can reach agt as one element
 /// (`T="--target gl-78"; agt qa check $T` under zsh), so when clap reports an
-/// unknown argument the elements that start with `-` and hold whitespace are
-/// split and parsed once more. Valid command lines never reach the split.
+/// unknown argument the elements that start with a long flag and hold whitespace
+/// are split and parsed once more. Valid command lines never reach the split.
 fn parse_args(args: &[OsString]) -> cli::Cli {
     let error = match cli::Cli::try_parse_from(args) {
         Ok(parsed) => return parsed,
@@ -63,12 +63,17 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
     let split = split_elements(args);
     match cli::Cli::try_parse_from(&split) {
         Ok(parsed) => {
-            for element in &joined {
-                eprintln!(
-                    "agt: note: split {element:?} into separate arguments (zsh does not split $VAR)"
-                );
-            }
+            note_split(&joined);
             parsed
+        }
+        Err(shown)
+            if matches!(
+                shown.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            note_split(&joined);
+            shown.exit();
         }
         Err(_) => {
             let _ = error.print();
@@ -85,10 +90,22 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
     }
 }
 
-/// Whether `arg` is a flag-like element that holds whitespace.
+fn note_split(joined: &[String]) {
+    for element in joined {
+        eprintln!("agt: note: split {element:?} into separate arguments (zsh does not split $VAR)");
+    }
+}
+
+/// Whether `arg` starts with a long flag (`--name`) and holds whitespace. A value
+/// such as `"-x y"` after `--body` is not one.
 fn is_joined(arg: &OsString) -> bool {
-    arg.to_str()
-        .is_some_and(|text| text.starts_with('-') && text.contains(char::is_whitespace))
+    arg.to_str().is_some_and(|text| {
+        let starts_with_long_flag = text
+            .strip_prefix("--")
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|first| first.is_ascii_alphabetic());
+        starts_with_long_flag && text.contains(char::is_whitespace)
+    })
 }
 
 /// The joined elements before any `--`, past the program name.
