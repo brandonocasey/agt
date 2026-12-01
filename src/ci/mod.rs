@@ -94,6 +94,10 @@ enum Command {
     /// head, by exact context name) with those exact names count, whatever else the pipeline
     /// runs. A named job that is absent while checks still run is pending; once they are idle
     /// (GitLab: the pipeline stopped running) it is `job_not_found` (exit 1).
+    ///
+    /// With --merged, each PR or MR is watched until it merges (exit 0) or closes (exit 1).
+    /// Failed checks and new heads do not end the wait; they show as `pending` with their own
+    /// reason. It takes only PRs and MRs, with no @SHA, and no --job.
     #[command(verbatim_doc_comment)]
     Wait {
         #[arg(value_name = "TARGET", required = true)]
@@ -114,6 +118,9 @@ enum Command {
         /// Wait only for the job or check with this exact name; repeat for several.
         #[arg(long = "job", value_name = "NAME")]
         jobs: Vec<String>,
+        /// Wait until each PR or MR merges or closes, whatever its checks do.
+        #[arg(long, conflicts_with = "jobs")]
+        merged: bool,
     },
     /// Print the end of one job's log.
     ///
@@ -232,13 +239,18 @@ fn execute(cli: Cli) -> Result<Output> {
             max_interval,
             remote,
             jobs,
+            merged,
         } => {
-            let pace = Pace {
-                timeout,
-                interval,
-                max_interval,
-            };
-            wait_targets(&targets, &jobs, &pace, remote.as_deref())?
+            if interval > max_interval {
+                return fail("--interval cannot exceed --max-interval");
+            }
+            wait::run(&wait::Options {
+                targets: wait_targets(&targets, &jobs, merged, remote.as_deref())?,
+                timeout: Duration::from_secs_f64(timeout),
+                interval: Duration::from_secs_f64(interval),
+                max_interval: Duration::from_secs_f64(max_interval),
+                merged,
+            })
         }
         Command::Log {
             job,
@@ -285,22 +297,13 @@ fn failures_of(parsed: &target::Target, limit: i64, remote: Option<&str>) -> Res
     )
 }
 
-/// The timing options of `agt ci wait`, in seconds.
-struct Pace {
-    timeout: f64,
-    interval: f64,
-    max_interval: f64,
-}
-
+/// Resolves the targets of `agt ci wait`; with `merged`, only PRs and MRs without `@SHA`.
 fn wait_targets(
     targets: &[String],
     jobs: &[String],
-    pace: &Pace,
+    merged: bool,
     remote: Option<&str>,
-) -> Result<u8> {
-    if pace.interval > pace.max_interval {
-        return fail("--interval cannot exceed --max-interval");
-    }
+) -> Result<Vec<target::Resolved>> {
     if jobs.iter().any(|job| job.trim().is_empty()) {
         return fail("--job needs a job name");
     }
@@ -308,6 +311,12 @@ fn wait_targets(
         .iter()
         .map(|arg| {
             let parsed = target::parse(arg)?;
+            if merged && (parsed.pipeline || parsed.commit) {
+                return fail(format!("--merged takes a PR or MR, not {arg}"));
+            }
+            if merged && parsed.sha.is_some() {
+                return fail(format!("--merged takes a PR or MR without @SHA: {arg}"));
+            }
             let mut resolved = target::resolve(parsed, remote)?;
             resolved.jobs = jobs.to_vec();
             Ok(resolved)
@@ -317,10 +326,5 @@ fn wait_targets(
     if let Some(duplicate) = resolved.iter().find(|target| !seen.insert(&target.key)) {
         return fail(format!("duplicate target: {}", duplicate.key));
     }
-    Ok(wait::run(&wait::Options {
-        targets: resolved,
-        timeout: Duration::from_secs_f64(pace.timeout),
-        interval: Duration::from_secs_f64(pace.interval),
-        max_interval: Duration::from_secs_f64(pace.max_interval),
-    }))
+    Ok(resolved)
 }
