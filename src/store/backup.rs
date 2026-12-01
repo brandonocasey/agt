@@ -14,7 +14,8 @@ use crate::core::local::{read_dir_opt, read_json};
 impl Store {
     /// Copies the namespace to `backups/<namespace>-v<old version>-<timestamp>/` before the first
     /// overwrite of a document written under an older schema version. One backup per namespace
-    /// and old version, across processes: a later run that finds one does not copy again.
+    /// and old version, across processes: a later run that finds one does not copy again. No backup is
+    /// taken when every pending step only raises the version.
     pub(super) fn backup_before_migration(&self, path: &Path) -> Result<()> {
         if self.backed_up.load(Ordering::Acquire) {
             return Ok(());
@@ -25,6 +26,9 @@ impl Store {
         else {
             return Ok(());
         };
+        if !u32::try_from(stored).is_ok_and(|stored| self.schema.rewrites_from(stored)) {
+            return Ok(());
+        }
         let name = self.namespace.dir_name();
         let prefix = format!("{name}-v{stored}-");
         create_dir(&self.backups)?;

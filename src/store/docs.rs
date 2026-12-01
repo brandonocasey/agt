@@ -362,8 +362,11 @@ mod tests {
         let mut store = Store::at(base.path(), Namespace::Issues);
         store.schema = super::super::schema::Schema {
             version: 2,
-            migrations: &[|document| {
-                document["text"] = serde_json::Value::from("migrated");
+            migrations: &[super::super::schema::Migration {
+                rewrites: true,
+                apply: |document| {
+                    document["text"] = serde_json::Value::from("migrated");
+                },
             }],
         };
         let dir = store.repo_dir("t").unwrap();

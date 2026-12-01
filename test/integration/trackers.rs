@@ -373,3 +373,42 @@ fn an_old_key_and_its_new_key_in_one_file_are_an_error() {
     assert!(error.contains("post") && error.contains("push"), "{error}");
     assert!(error.contains("config.toml"), "{error}");
 }
+
+#[test]
+fn an_unmatched_tracker_name_lists_the_trackers_in_scope_and_how_to_add_one() {
+    let env = two_remotes();
+    env.write_config(&both_all(""));
+    let error = env.issue_fail(&["--tracker", "x/y", "create", "--title", "T"]);
+    assert!(
+        error.contains("no configured tracker matches x/y"),
+        "{error}"
+    );
+    assert!(
+        error.contains("gh-github.com-o-r") && error.contains("gl-gitlab.com-g-p"),
+        "{error}"
+    );
+    assert!(error.contains("[[tracker]]"), "{error}");
+    assert!(error.contains("config.toml"), "{error}");
+    assert!(error.contains(".config/agt.toml"), "{error}");
+}
+
+#[test]
+fn an_unmatched_tracker_name_with_no_trackers_says_none() {
+    let env = Env::new();
+    env.write_config("[sync]\nremotes = \"none\"\n");
+    let error = env.issue_fail(&["--tracker", "x/y", "create", "--title", "T"]);
+    assert!(error.contains("trackers in scope: none"), "{error}");
+}
+
+#[test]
+fn a_repo_name_served_by_two_trackers_lists_both_when_creating() {
+    let env = Env::new();
+    env.write_config(&github_and_forgejo_all(""));
+    let error = env.issue_fail(&["--tracker", "o/r", "create", "--title", "T"]);
+    assert!(error.contains("several trackers are configured"), "{error}");
+    assert!(error.contains("--tracker"), "{error}");
+    assert!(
+        error.contains("gh-github.com-o-r") && error.contains("-codeberg.org-o-r"),
+        "{error}"
+    );
+}

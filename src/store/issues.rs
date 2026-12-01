@@ -1,5 +1,6 @@
 //! What `agt issue` persists per tracker: one `tracker.json` and one document per issue.
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::core::config::{self, Scope};
@@ -12,9 +13,10 @@ pub const VERSION: u32 = 1;
 /// The file that holds a tracker's own state next to its issues.
 pub const TRACKER_FILE: &str = "tracker";
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
+    #[default]
     Open,
     Closed,
 }
@@ -29,7 +31,7 @@ impl Category {
 }
 
 /// Every field of an issue that can be written back. `base` holds the last synced copy.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
 pub struct Fields {
     pub title: String,
     #[serde(default)]
@@ -144,7 +146,7 @@ impl Issue {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Issue {
     pub version: u32,
     /// `owner/repo#12`, or `local-<id>` before the host knows it.
@@ -321,6 +323,18 @@ impl super::Store {
 
 #[cfg(test)]
 mod tests {
+    use super::Category;
+    use crate::store::model::parse_value;
+
+    #[test]
+    fn category_names_round_trip_for_every_variant() {
+        for (category, name) in [(Category::Open, "open"), (Category::Closed, "closed")] {
+            assert_eq!(category.as_str(), name);
+            assert_eq!(serde_json::to_value(category).unwrap(), name);
+            assert_eq!(parse_value::<Category>(name), Some(category));
+        }
+    }
+
     #[test]
     fn attaching_keeps_a_broken_destination_symlink_and_the_local_issue() {
         let temp = tempfile::tempdir().unwrap();

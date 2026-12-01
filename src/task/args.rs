@@ -1,4 +1,3 @@
-use clap::builder::PossibleValue;
 use clap::{Args, Subcommand, ValueEnum, value_parser};
 
 use crate::core::error::{Result, fail};
@@ -64,7 +63,7 @@ pub struct Create {
     pub fields: Fields,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Status {
     Active,
     Paused,
@@ -80,16 +79,6 @@ impl Status {
             Self::Blocked => "blocked",
             Self::Complete => "complete",
         }
-    }
-}
-
-impl ValueEnum for Status {
-    fn value_variants<'a>() -> &'a [Self] {
-        &[Self::Active, Self::Paused, Self::Blocked, Self::Complete]
-    }
-
-    fn to_possible_value(&self) -> Option<PossibleValue> {
-        Some(PossibleValue::new(self.as_str()))
     }
 }
 
@@ -123,4 +112,25 @@ pub struct Update {
     /// Where the check ran [default: the platform and host name].
     #[arg(long, requires = "check_name")]
     pub check_environment: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::model::parse_value;
+
+    #[test]
+    fn status_names_round_trip_for_every_variant() {
+        let expected = [
+            (Status::Active, "active"),
+            (Status::Paused, "paused"),
+            (Status::Blocked, "blocked"),
+            (Status::Complete, "complete"),
+        ];
+        assert_eq!(expected.len(), Status::value_variants().len());
+        for (status, name) in expected {
+            assert_eq!(status.as_str(), name);
+            assert!(parse_value::<Status>(name) == Some(status));
+        }
+    }
 }

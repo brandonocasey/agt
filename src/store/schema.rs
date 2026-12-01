@@ -15,11 +15,39 @@ use crate::store::model::{Target, VERSION};
 const _: () = assert!(REVIEW_MIGRATIONS.len() + 1 == VERSION as usize);
 pub(super) const TARGET_KINDS: [&str; 3] = ["branch", "range", "commit"];
 
+/// One step from a schema version to the next.
+#[derive(Clone, Copy)]
+pub(super) struct Migration {
+    /// Whether the step changes a document's content; a step that only raises the version needs
+    /// no backup.
+    pub(super) rewrites: bool,
+    pub(super) apply: fn(&mut Value),
+}
+
+impl Migration {
+    /// A step that only raises the version.
+    pub(super) const VERSION_ONLY: Self = Self {
+        rewrites: false,
+        apply: |_| {},
+    };
+}
+
 /// The current schema version of a namespace and the steps that bring older documents to it.
 #[derive(Clone, Copy)]
 pub(super) struct Schema {
     pub(super) version: u32,
-    pub(super) migrations: &'static [fn(&mut Value)],
+    pub(super) migrations: &'static [Migration],
+}
+
+impl Schema {
+    /// Whether migrating a document stored at `from` changes its content.
+    pub(super) fn rewrites_from(self, from: u32) -> bool {
+        let skipped = (from as usize).saturating_sub(1);
+        self.migrations
+            .iter()
+            .skip(skipped)
+            .any(|step| step.rewrites)
+    }
 }
 
 /// Whether the store file holds a target. Other documents may share a repository directory; a
@@ -143,16 +171,16 @@ pub(super) fn parse_versioned<T: DeserializeOwned>(
 
 /// One step per schema version: `MIGRATIONS[n - 1]` rewrites a version `n` document into
 /// version `n + 1`'s shape. Bumping [`VERSION`] means adding a step here and a frozen-JSON test.
-pub(super) const REVIEW_MIGRATIONS: &[fn(&mut Value)] = &[add_pending_comment_changes];
+pub(super) const REVIEW_MIGRATIONS: &[Migration] = &[
+    // Version 2 adds `edit_pending` and `delete_pending` to comments. Both default to false when
+    // absent, so a version 1 document needs no rewrite.
+    Migration::VERSION_ONLY,
+];
 
-/// Version 2 adds `edit_pending` and `delete_pending` to comments. Both default to false when
-/// absent, so a version 1 document needs no rewrite.
-fn add_pending_comment_changes(_document: &mut Value) {}
-
-pub(super) fn migrate_with(document: &mut Value, from: u32, steps: &[fn(&mut Value)]) {
+pub(super) fn migrate_with(document: &mut Value, from: u32, steps: &[Migration]) {
     let from = from as usize;
     for step in steps.iter().skip(from - 1) {
-        step(document);
+        (step.apply)(document);
     }
     let to = steps.len() as u32 + 1;
     if let Some(version) = document.get_mut("version") {
