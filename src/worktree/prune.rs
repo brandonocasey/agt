@@ -6,10 +6,13 @@
 
 use std::path::PathBuf;
 
-use super::backup;
+use serde_json::{Value, json};
+
+use super::backup::{self, Record};
 use super::info;
 use super::landed::Scene;
 use super::roots;
+use crate::core::clock;
 use crate::core::error::{Result, ctx};
 use crate::git::Repo;
 
@@ -40,6 +43,83 @@ pub fn backups() -> Result<Vec<Backup>> {
             created: record.created,
         })
         .collect())
+}
+
+/// How old a worktree backup must be before `agt cleanup --only worktree-backups` deletes it.
+const BACKUP_MIN_DAYS: i64 = 30;
+
+/// Deletes (with `yes`) or lists each worktree backup at least [`BACKUP_MIN_DAYS`] old whose
+/// recorded head is in its repository's default branch or a remote branch. An old backup that
+/// fails that test, or whose repository or head cannot be checked, is listed as kept.
+pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
+    let (mut removing, mut kept) = (Vec::new(), Vec::new());
+    for (record, path) in backup::all()? {
+        let verdict = match clock::parse(&record.created) {
+            Ok(made) if now - made < BACKUP_MIN_DAYS * clock::SECS_PER_DAY => continue,
+            Ok(_) => landed(&record),
+            Err(error) => Err(format!("its created time cannot be read: {error}")),
+        };
+        let mut row = json!({
+            "id": record.id,
+            "created": record.created,
+            "repository": record.repository,
+            "head": record.head,
+            "backup": path,
+        });
+        match verdict {
+            Err(reason) => {
+                row["reason"] = json!(reason);
+                kept.push(row);
+            }
+            Ok(evidence) => {
+                row["evidence"] = json!(evidence);
+                // A backup that vanished since it was listed is as good as deleted.
+                if yes
+                    && let Err(error) = backup::delete(&record, &path)
+                    && path.exists()
+                {
+                    row["reason"] = json!(format!("not deleted: {error}"));
+                    kept.push(row);
+                } else {
+                    removing.push(row);
+                }
+            }
+        }
+    }
+    let key = if yes { "removed" } else { "remove" };
+    Ok(json!({ key: removing, "kept": kept }))
+}
+
+/// Why the head of `record` is safe to lose with its backup, or why the backup stays.
+fn landed(record: &Record) -> std::result::Result<String, String> {
+    let head = &record.head;
+    if !record.repository.is_dir() {
+        return Err("its repository is gone".into());
+    }
+    if head.is_empty() || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("its recorded head is not a commit id".into());
+    }
+    let repo = Repo::at(&record.repository);
+    let unchecked = |error: crate::core::error::Error| format!("cannot check its head: {error}");
+    if let Some(default) = repo.find_default_branch(None).map_err(unchecked)?
+        && repo.is_ancestor(head, &default).map_err(unchecked)?
+    {
+        return Ok(format!("its head is in {default}"));
+    }
+    let remote = repo
+        .git(&[
+            "for-each-ref",
+            "--contains",
+            head,
+            "--format=%(refname:short)",
+            "refs/remotes",
+        ])
+        .map_err(unchecked)?;
+    remote
+        .lines()
+        .find(|name| !name.ends_with("/HEAD") && name.contains('/'))
+        .map(|name| format!("its head is in {name}"))
+        .ok_or_else(|| "its head is in no default or remote branch".into())
 }
 
 /// The candidates of every repository under the configured roots, in repository order. A

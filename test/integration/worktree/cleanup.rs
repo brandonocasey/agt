@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::tea_get;
 use crate::support::forge::forgejo;
+use crate::support::process;
 use crate::support::{Env, Sealed, backup_path, proc_start, read_backup, strs, unix_now};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1032,8 +1033,7 @@ fn a_process_running_inside_the_worktree_keeps_it() {
     let wt = site.branch("running");
     site.env.git(&["merge", "-q", "running"]);
     let mut child = site.env.command("sleep", &wt).arg("30").spawn().unwrap();
-    // Give lsof or /proc time to see the child's directory.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    process::wait_for_cwd(child.id(), &wt);
 
     let report = site.run(&["--yes"]);
     child.kill().unwrap();
@@ -1041,6 +1041,110 @@ fn a_process_running_inside_the_worktree_keeps_it() {
     let row = site.kept(&report, "running");
     assert!(row["reason"].as_str().unwrap().contains("runs in"), "{row}");
     assert!(wt.exists());
+}
+
+/// A daemon stand-in and a sleeping process in `wt`, each visible to the process table.
+fn started_in(wt: &Path, daemon: Option<&str>) -> Vec<super::Reaped> {
+    let mut children = Vec::new();
+    for name in [daemon, None] {
+        let child = match name {
+            Some(name) => process::daemon(wt, name),
+            None => std::process::Command::new("sleep")
+                .arg("60")
+                .current_dir(wt)
+                .spawn()
+                .unwrap(),
+        };
+        process::wait_for_cwd(child.id(), wt);
+        children.push(super::Reaped::new(child));
+    }
+    children
+}
+
+#[test]
+fn every_process_inside_the_worktree_is_named_in_the_kept_row() {
+    let site = Site::new();
+    let wt = site.branch("running");
+    site.env.git(&["merge", "-q", "running"]);
+    let children = started_in(&wt, Some("file-watch"));
+
+    let report = site.run(&["--yes"]);
+    let reason = site.kept(&report, "running")["reason"].as_str().unwrap();
+    for child in &children {
+        let pid = child.0.id();
+        assert_eq!(
+            reason.matches(&format!("process {pid} (")).count(),
+            1,
+            "{reason}"
+        );
+    }
+    assert!(wt.exists());
+}
+
+#[test]
+fn stop_daemons_stops_only_daemons_and_only_with_yes() {
+    let site = Site::new();
+    let wt = site.branch("served");
+    site.env.git(&["merge", "-q", "served"]);
+    let mut daemon = super::Reaped::new(process::daemon(&wt, "eslint_d"));
+    process::wait_for_cwd(daemon.0.id(), &wt);
+
+    // Without the flag the daemon keeps the worktree, and the reason says how to proceed.
+    let report = site.run(&["--yes"]);
+    let reason = site.kept(&report, "served")["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("[stoppable with --stop-daemons]"),
+        "{reason}"
+    );
+
+    let plan = site.run(&["--stop-daemons"]);
+    assert_eq!(plan["remove"][0]["stop"][0]["pid"], daemon.0.id(), "{plan}");
+    assert!(daemon.0.try_wait().unwrap().is_none());
+    assert!(wt.exists());
+
+    let done = site.run(&["--stop-daemons", "--yes"]);
+    assert_eq!(
+        done["removed"][0]["stopped"][0]["pid"],
+        daemon.0.id(),
+        "{done}"
+    );
+    assert!(!wt.exists());
+    assert!(daemon.0.wait().unwrap().code().is_none());
+}
+
+#[test]
+fn stop_daemons_leaves_a_worktree_with_another_process_alone() {
+    let site = Site::new();
+    let wt = site.branch("mixed");
+    site.env.git(&["merge", "-q", "mixed"]);
+    let mut children = started_in(&wt, Some("prettierd"));
+
+    let report = site.run(&["--stop-daemons", "--yes"]);
+    let reason = site.kept(&report, "mixed")["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("[blocking]") && reason.contains("[stoppable]"),
+        "{reason}"
+    );
+    assert!(
+        children[0].0.try_wait().unwrap().is_none(),
+        "the daemon was stopped"
+    );
+    assert!(wt.exists());
+}
+
+#[test]
+fn stop_daemons_needs_the_worktrees_kind() {
+    let site = Site::new();
+    let output = site
+        .env
+        .bin(&site.env.repo)
+        .args(["cleanup", "--stop-daemons"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--stop-daemons needs --only worktrees")
+    );
 }
 
 #[test]
@@ -1568,8 +1672,8 @@ fn the_calling_sessions_own_process_in_a_landed_worktree_is_a_warning_not_a_bloc
         json!({"pid": me, "cwd": site.env.repo, "procStart": proc_start(me)}).to_string(),
     )
     .unwrap();
-    let _child = super::Reaped::new(site.env.command("sleep", &wt).arg("60").spawn().unwrap());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    let child = super::Reaped::new(site.env.command("sleep", &wt).arg("60").spawn().unwrap());
+    process::wait_for_cwd(child.0.id(), &wt);
 
     let report = site.run(&["--yes"]);
     assert_eq!(

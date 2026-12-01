@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use serde_json::{Value, json};
 
-use super::idle::{Allow, Cwds, blocker};
+use super::idle::{Allow, Cwds, blocker, listed};
 use super::landed::{Finding, Scene, Verdict, recent};
 use super::remove::{Untracked, refuse, removal};
 use super::{info, nested, roots};
@@ -41,6 +41,10 @@ pub struct Options {
     /// Also remove worktrees where something changed in the last 3 days.
     #[arg(long)]
     recent: bool,
+    /// Stop the `eslint_d` and `prettierd` daemons running in a worktree before removing it.
+    /// No other process is stopped.
+    #[arg(long)]
+    stop_daemons: bool,
     /// Act only on this branch or worktree path (repeatable). Each must still qualify as
     /// the plan said; a named row that does not is reported as skipped, and an unnamed
     /// row is never touched.
@@ -55,6 +59,7 @@ impl Options {
             (self.all, "--all-repos"),
             (self.dirty, "--dirty"),
             (self.recent, "--recent"),
+            (self.stop_daemons, "--stop-daemons"),
             (!self.only.is_empty(), "--worktree"),
         ]
         .into_iter()
@@ -114,7 +119,7 @@ pub fn run(cli: &Options) -> Result<Value> {
     };
     let only = Only::new(&cli.only);
     let mut hit = vec![false; cli.only.len()];
-    let mut cwds = Cwds::default();
+    let mut cwds = Cwds::new(cli.stop_daemons);
     let mut rows = Vec::new();
     for repo in repos {
         let swept = info::main_checkout(&repo)
@@ -275,6 +280,7 @@ impl Sweep<'_> {
         if gone
             || refuse(&self.scene.entries, &real, &self.main).is_err()
             || cwds.busy(&real).is_some()
+            || !cwds.daemons(&real).is_empty()
             || recent(&real, clock::now_secs()?)?
         {
             return Ok(());
@@ -480,6 +486,7 @@ fn remove_worktree(
     }
     let real = info::real(path)?;
     report.warnings.extend(cwds.own_in(&real));
+    let daemons = cwds.daemons(&real);
     let action = format!(
         "snapshot backup, then git worktree remove --force {}",
         real.display()
@@ -494,6 +501,9 @@ fn remove_worktree(
             "ignored_lost": info::lost(&real)?,
             "untracked_lost": info::capped(info::untracked(&real)?),
         });
+        if !daemons.is_empty() {
+            row["stop"] = json!(listed(&daemons));
+        }
         match super::hooks::resolve(main) {
             Ok(resolved) => {
                 if let Some(untrusted) = resolved.untrusted {
@@ -511,6 +521,14 @@ fn remove_worktree(
         real.display(),
         subject.finding.verdict.as_str()
     );
+    if let Some(why) = cwds.stop_daemons(&real) {
+        report.kept.push(kept(
+            subject,
+            Some(path),
+            &format!("in use after stopping daemons: {why}"),
+        ));
+        return Ok(false);
+    }
     // No snapshot keeps untracked files: they go only with `--dirty`, and a hook that writes
     // one keeps the worktree.
     let untracked = if cli.dirty {
@@ -530,6 +548,9 @@ fn remove_worktree(
                 "ignored_lost": done["ignored_lost"],
                 "untracked_lost": done["untracked_lost"],
             });
+            if !daemons.is_empty() {
+                row["stopped"] = json!(listed(&daemons));
+            }
             if done.get("hooks").is_some() {
                 row["hooks"] = done["hooks"].clone();
             }

@@ -24,7 +24,7 @@ pub struct Cli {
     #[arg(long)]
     yes: bool,
     /// Limit the pass to these kinds of thing; repeat for several. Default: all but
-    /// `worktrees`. `--yes` signals processes only when `processes` is named here.
+    /// `worktrees` and `worktree-backups`. `--yes` signals processes only when `processes` is named here.
     #[arg(long, value_enum, value_name = "KIND")]
     only: Vec<Only>,
     /// Print how many leftovers the last `--yes` run listed for you to remove, from its saved
@@ -63,6 +63,10 @@ enum Only {
     /// repository. Only when named: `--yes` then removes each worktree after a snapshot
     /// backup and deletes its branch.
     Worktrees,
+    /// Worktree backups (archives and older directory backups) 30 days old or more whose
+    /// recorded head is in the default branch or a remote branch. Only when named: `--yes` then
+    /// deletes them. A backup whose repository or head cannot be checked stays.
+    WorktreeBackups,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
@@ -88,9 +92,17 @@ pub fn run(cli: Cli) -> Result<Output> {
         None
     };
     let now = clock::now_secs()?;
-    // Removing worktrees and deleting branches is never part of the default pass.
-    let only =
-        |kind: Only| cli.only.contains(&kind) || (cli.only.is_empty() && kind != Only::Worktrees);
+    let backups = if cli.only.contains(&Only::WorktreeBackups) {
+        Some(worktree::prune::expire_backups(now, cli.yes)?)
+    } else {
+        None
+    };
+    // Removing worktrees and deleting branches or their backups is never part of the default
+    // pass.
+    let only = |kind: Only| {
+        cli.only.contains(&kind)
+            || (cli.only.is_empty() && !matches!(kind, Only::Worktrees | Only::WorktreeBackups))
+    };
     let mut plan = plan::Plan::default();
     if only(Only::Reviews) {
         plan.reviews(now)?;
@@ -136,6 +148,9 @@ pub fn run(cli: Cli) -> Result<Output> {
         }
         if let Some(worktrees) = worktrees {
             map.insert("worktrees".into(), worktrees);
+        }
+        if let Some(backups) = backups {
+            map.insert("worktree_backups".into(), backups);
         }
         if let Some(candidates) = &candidates {
             map.insert("manual".into(), manual::json(candidates));

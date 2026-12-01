@@ -4,13 +4,17 @@
 //! current directory, or a live Claude Code session its recorded directory, inside the
 //! worktree.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
 
 use super::landed::{Scene, recent};
 use super::remove::refuse;
 use super::{gate, info};
+use crate::core::agents::{self, Proc};
+use crate::core::clock;
 use crate::core::error::Result;
-use crate::core::{agents, clock};
 use crate::git::Worktree;
 
 /// What the check lets through, and how far it may reach.
@@ -104,6 +108,35 @@ struct Where {
     session: bool,
 }
 
+/// Programs that serve one directory and start again on demand: the only processes
+/// `--stop-daemons` ever stops, matched by their command line.
+const DAEMONS: [&str; 2] = ["eslint_d", "prettierd"];
+
+/// A process or live session that keeps a worktree in use.
+struct Hold {
+    here: Where,
+    /// The process, when it runs as the calling user and can be read.
+    proc: Option<Proc>,
+}
+
+impl Hold {
+    fn new(here: Where) -> Self {
+        let proc = if here.session {
+            None
+        } else {
+            agents::read(here.pid)
+        };
+        Self { here, proc }
+    }
+
+    /// Whether `--stop-daemons` may stop it.
+    fn daemon(&self) -> bool {
+        self.proc
+            .as_ref()
+            .is_some_and(|proc| DAEMONS.iter().any(|name| proc.args.contains(name)))
+    }
+}
+
 /// The current directories of all processes and the recorded ones of live Claude Code
 /// sessions, read once on first use.
 #[derive(Default)]
@@ -111,21 +144,68 @@ pub struct Cwds {
     all: Option<Result<Vec<Where>, String>>,
     /// The calling session's other processes, read when one is found inside a worktree.
     session: Option<Vec<i32>>,
+    /// `--stop-daemons` was given: a daemon in a worktree does not block it.
+    stop_daemons: bool,
 }
 
 impl Cwds {
-    /// Why `root` is not idle: a process in it that is not the calling session's, or the
-    /// reason this cannot be checked.
+    pub fn new(stop_daemons: bool) -> Self {
+        Self {
+            stop_daemons,
+            ..Self::default()
+        }
+    }
+
+    /// Why `root` is not idle: every process in it that is not the calling session's, or the
+    /// reason this cannot be checked. Daemons do not count when they may be stopped.
     pub fn busy(&mut self, root: &Path) -> Option<String> {
-        let inside = match self.inside(root) {
+        let holds = match self.holds(root) {
             Err(why) => return Some(format!("cannot check running processes: {why}")),
-            Ok(inside) => inside,
+            Ok(holds) => holds,
         };
-        let session = self.session_tree(&inside);
-        inside
+        if holds.iter().all(|hold| self.stop_daemons && hold.daemon()) {
+            return None;
+        }
+        let tagged = holds.iter().any(Hold::daemon);
+        let lines: Vec<String> = holds
             .iter()
-            .find(|here| here.session || !session.contains(&here.pid))
-            .map(|here| describe(here, true))
+            .map(|hold| {
+                let tag = match (tagged, hold.daemon(), self.stop_daemons) {
+                    (false, ..) => "",
+                    (_, true, true) => " [stoppable]",
+                    (_, true, false) => " [stoppable with --stop-daemons]",
+                    (_, false, _) => " [blocking]",
+                };
+                format!("{}{tag}", describe(hold, true))
+            })
+            .collect();
+        Some(lines.join("; "))
+    }
+
+    /// The daemons in `root` that `--stop-daemons` stops; none without the flag.
+    pub fn daemons(&mut self, root: &Path) -> Vec<Proc> {
+        if !self.stop_daemons {
+            return Vec::new();
+        }
+        let holds = self.holds(root).unwrap_or_default();
+        holds
+            .into_iter()
+            .filter(Hold::daemon)
+            .filter_map(|hold| hold.proc)
+            .collect()
+    }
+
+    /// Stops the daemons in `root`, then reads the processes again: the reason `root` is still
+    /// busy, if it is.
+    pub fn stop_daemons(&mut self, root: &Path) -> Option<String> {
+        let daemons = self.daemons(root);
+        if daemons.is_empty() {
+            return None;
+        }
+        agents::stop(&daemons);
+        self.all = None;
+        self.session = None;
+        self.busy(root)
     }
 
     /// The calling session's own processes inside `root`, which do not block it: stop them
@@ -138,8 +218,28 @@ impl Cwds {
         inside
             .iter()
             .filter(|here| !here.session && session.contains(&here.pid))
-            .map(|here| format!("{} (of the calling session)", describe(here, false)))
+            .map(|here| {
+                format!(
+                    "{} (of the calling session)",
+                    describe(&Hold::new(here.clone()), false)
+                )
+            })
             .collect()
+    }
+
+    /// The processes and sessions in `root` that block it, once each. A process that has
+    /// exited since the table was read does not.
+    fn holds(&mut self, root: &Path) -> Result<Vec<Hold>, String> {
+        let mut inside = self.inside(root)?;
+        let session = self.session_tree(&inside);
+        inside.retain(|here| {
+            here.session || (!session.contains(&here.pid) && agents::exists(here.pid))
+        });
+        // A session's record is listed before its own process.
+        inside.sort_by_key(|here| !here.session);
+        let mut seen = HashSet::new();
+        inside.retain(|here| seen.insert(here.pid));
+        Ok(inside.into_iter().map(Hold::new).collect())
     }
 
     fn inside(&mut self, root: &Path) -> Result<Vec<Where>, String> {
@@ -161,9 +261,18 @@ impl Cwds {
     }
 }
 
+/// How a hold is named in a plan: `pid` and `command`.
+pub fn listed(procs: &[Proc]) -> Vec<Value> {
+    procs
+        .iter()
+        .map(|proc| json!({"pid": proc.pid, "command": format!("{}: {}", proc.comm, proc.cmd)}))
+        .collect()
+}
+
 /// The process and its program name; `full` adds the command line, which names what blocks a
 /// removal.
-fn describe(here: &Where, full: bool) -> String {
+fn describe(hold: &Hold, full: bool) -> String {
+    let here = &hold.here;
     if here.session {
         return format!(
             "a Claude Code session (pid {}) is running in {}",
@@ -171,11 +280,11 @@ fn describe(here: &Where, full: bool) -> String {
             here.cwd.display()
         );
     }
-    let command = agents::read(here.pid).map_or_else(
-        || "?".to_owned(),
+    let command = hold.proc.as_ref().map_or_else(
+        || "not readable".to_owned(),
         |p| match p.cmd.as_str() {
             cmd if full && !cmd.is_empty() => format!("{}: {cmd}", p.comm),
-            _ => p.comm,
+            _ => p.comm.clone(),
         },
     );
     format!(
@@ -221,11 +330,54 @@ mod tests {
     fn enumeration_failure_refuses_an_idle_worktree() {
         let mut cwds = Cwds {
             all: Some(Err("process table unavailable".to_owned())),
-            session: None,
+            ..Cwds::default()
         };
         assert_eq!(
             cwds.busy(Path::new("/unused/worktree")),
             Some("cannot check running processes: process table unavailable".to_owned())
         );
+    }
+
+    fn at(pid: i32, cwd: &str) -> Where {
+        Where {
+            pid,
+            cwd: PathBuf::from(cwd),
+            session: false,
+        }
+    }
+
+    fn seen(all: Vec<Where>) -> Cwds {
+        Cwds {
+            all: Some(Ok(all)),
+            ..Cwds::default()
+        }
+    }
+
+    #[test]
+    fn a_process_that_no_longer_exists_does_not_block() {
+        let mut cwds = seen(vec![at(2_000_000_000, "/unused/worktree/src")]);
+        assert_eq!(cwds.busy(Path::new("/unused/worktree")), None);
+    }
+
+    #[test]
+    fn a_live_process_that_cannot_be_read_blocks_as_not_readable() {
+        // Process 1 runs as another user, except where the tests run as root.
+        let mut cwds = seen(vec![at(1, "/unused/worktree")]);
+        let why = cwds.busy(Path::new("/unused/worktree")).unwrap();
+        assert!(why.starts_with("process 1 ("), "{why}");
+        assert!(!why.contains("(?)"), "{why}");
+        if unsafe { libc::getuid() } != 0 {
+            assert!(why.contains("(not readable)"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_process_listed_twice_is_named_once() {
+        let mut cwds = seen(vec![
+            at(1, "/unused/worktree"),
+            at(1, "/unused/worktree/sub"),
+        ]);
+        let why = cwds.busy(Path::new("/unused/worktree")).unwrap();
+        assert_eq!(why.matches("process 1 (").count(), 1, "{why}");
     }
 }

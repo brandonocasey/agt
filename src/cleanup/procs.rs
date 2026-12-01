@@ -5,9 +5,6 @@
 //! marker; with a running parent it waits a day like any tool. Only the user's own processes are read. On macOS the environment of Apple's own
 //! binaries (such as `/bin/sleep`) is hidden, so those are never found.
 
-use std::thread;
-use std::time::{Duration, Instant};
-
 use serde_json::Value;
 
 use crate::core::agents::{self, Proc, exists, pids, read, record_matches, session_dirs};
@@ -19,7 +16,6 @@ pub const MIN_AGE_SECS: i64 = clock::SECS_PER_DAY;
 /// How long a browser or browser-MCP server adopted by init runs before it is an orphan: it holds
 /// memory the whole time, so it is not left for a day.
 pub const BROWSER_MIN_AGE_SECS: i64 = 300;
-const GRACE: Duration = Duration::from_secs(10);
 const PID_OVERRIDE: &str = "AGT_CLEANUP_PID";
 
 pub struct Orphan {
@@ -194,43 +190,6 @@ fn classify(procs: Vec<Proc>, now: i64, gone: impl Fn(i32) -> bool) -> Vec<Orpha
     }
     found.sort_by_key(|orphan| orphan.proc.pid);
     found
-}
-
-fn same(proc: &Proc) -> bool {
-    read(proc.pid).is_some_and(|now| now.start_key == proc.start_key)
-}
-
-/// Sends SIGTERM to each process that is still the one planned, waits up to ten seconds, then
-/// sends SIGKILL to those still running. Returns, per process, whether it was signalled.
-pub fn stop(procs: &[Proc]) -> Vec<(Proc, std::result::Result<&'static str, String>)> {
-    let mut results = Vec::new();
-    let mut waiting = Vec::new();
-    for proc in procs {
-        if !same(proc) {
-            results.push((
-                proc.clone(),
-                Err("already gone or its pid was reused".into()),
-            ));
-        } else if unsafe { libc::kill(proc.pid, libc::SIGTERM) } == 0 {
-            waiting.push(proc.clone());
-        } else {
-            let error = std::io::Error::last_os_error();
-            results.push((proc.clone(), Err(format!("SIGTERM: {error}"))));
-        }
-    }
-    let deadline = Instant::now() + GRACE;
-    while waiting.iter().any(same) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(100));
-    }
-    for proc in waiting {
-        let signal = if same(&proc) && unsafe { libc::kill(proc.pid, libc::SIGKILL) } == 0 {
-            "SIGKILL"
-        } else {
-            "SIGTERM"
-        };
-        results.push((proc, Ok(signal)));
-    }
-    results
 }
 
 pub fn reason(orphan: &Orphan) -> String {

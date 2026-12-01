@@ -3,7 +3,7 @@ use std::path::Path;
 use clap::Args;
 use serde_json::{Value, json};
 
-use super::idle::Cwds;
+use super::idle::{Cwds, listed};
 use super::info;
 use super::{gate, hooks, nested, snapshot};
 use crate::core::cwd;
@@ -25,6 +25,10 @@ pub struct Cli {
     /// keeps neither.
     #[arg(long)]
     force: bool,
+    /// Stop the `eslint_d` and `prettierd` daemons running in the worktree, then remove it.
+    /// No other process is stopped.
+    #[arg(long)]
+    stop_daemons: bool,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
@@ -38,11 +42,12 @@ pub fn run(cli: Cli) -> Result<Output> {
     let main = info::real(&listing[0].path)?;
     let entry = refuse(&listing, &path, &main)?;
     snapshot::require_commit(entry)?;
-    let mut cwds = Cwds::default();
+    let mut cwds = Cwds::new(cli.stop_daemons);
     if let Some(why) = cwds.busy(&path) {
         return fail(format!("{} is in use: {why}", path.display()));
     }
     let warnings = cwds.own_in(&path);
+    let daemons = cwds.daemons(&path);
     gate::check(&path, &main)?;
 
     let (modified, _) = info::dirty(&path)?;
@@ -87,10 +92,19 @@ pub fn run(cli: Cli) -> Result<Output> {
         if let Some(untrusted) = untrusted {
             plan["hooks"]["untrusted"] = untrusted;
         }
+        if !daemons.is_empty() {
+            plan["stop"] = json!(listed(&daemons));
+        }
         return Ok(Output::Json(plan));
     }
 
+    if let Some(why) = cwds.stop_daemons(&path) {
+        return fail(format!("{} is in use: {why}", path.display()));
+    }
     let mut done = removal(&main, &path, entry, !cli.no_hooks, mode)?;
+    if !daemons.is_empty() {
+        done["stopped"] = json!(listed(&daemons));
+    }
     done["warnings"] = json!(warnings);
     Ok(Output::Json(done))
 }
