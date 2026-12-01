@@ -26,7 +26,7 @@ Repositories with SHA-1 or SHA-256 object IDs both work.
 Up to 0.4.0, the binary was `agent-review`; its commands lacked the `review` prefix.
 Its stores remain readable. Posted comment markers retain the `agent-review` name.
 
-A `v*` tag publishes release archives through the [release workflow](../.github/workflows/release.yml).
+A `v*` tag publishes release archives through the [release workflow](../.github/workflows/release.yml), once the `ci` run on `main` has passed for the tagged commit.
 
 ## Output and errors
 
