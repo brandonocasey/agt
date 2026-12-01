@@ -1904,17 +1904,23 @@ they wake within the prompt cache's five minutes to look at a long job. Give exa
 condition; the file and process ones are checked in agt, without starting a shell:
 
 - `--exists PATH`: the path exists (`agt wait --exists out/done`).
-- `--nonempty PATH`: the file exists and is not empty (`agt wait --nonempty run.log`).
-- `--match REGEX --file PATH`: the text of the file matches the regular expression (`^` and `$`
-  match at each line); a missing file is not yet (`agt wait --match '^exit ' --file run.log`).
-- `--gone PID`: no process has that id (`agt wait --gone 4242`).
+- `--nonempty PATH`: PATH is a regular file (symlinks followed) with at least one byte, not a
+  directory (`agt wait --nonempty run.log`).
+- `--match REGEX --file PATH`: the regular expression matches somewhere in the whole text of the
+  file, which is read as one string. `^` and `$` match at each line start and end (`$` also before
+  `\r\n`), so a pattern can span lines and an empty file matches `^$`. A missing or unreadable
+  file is not yet (`agt wait --match '^exit ' --file run.log`). `--file` is accepted only with
+  `--match`.
+- `--gone PID`: no process has that id, or it has exited and only waits to be reaped (a zombie); PID
+  must be 1 or more; a process of another user counts as running (`agt wait --gone 4242`).
 - `--gone-matching REGEX`: no running process has a command line matching the expression; agt and
   its parent processes never count (`agt wait --gone-matching 'cargo build'`).
 - `-- CHECK [ARGS...]`: the command succeeds, its output discarded (`agt wait -- test -d dist`).
 
 With no condition, `agt wait --timeout N` sleeps `N` seconds and exits 0 (`agt wait: slept Ns`).
-Exit status: 0 the condition held (`agt wait: done after Ns`), 3 `--timeout` passed first, 2 usage
-(more than one condition, `--match` without `--file` or the reverse, a bad expression).
+Exit status: 0 the condition held (`agt wait: done after Ns`), 3 `--timeout` passed first
+(`agt wait: condition not met after Ns`), 2 usage (more than one condition, `--match` without `--file` or the reverse, a PID below 1,
+a bad expression).
 The deadline includes checks and pauses between checks. An overdue check and its children
 are terminated; a check finishing after the deadline cannot report success.
 

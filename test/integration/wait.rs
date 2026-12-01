@@ -58,10 +58,7 @@ fn a_failing_check_times_out_with_exit_3() {
     let env = Env::new();
     assert_eq!(
         wait(&env, &["--timeout", "1", "--interval", "1", "--", "false"]),
-        (
-            Some(3),
-            "agt wait: still running after 1s; check the job and re-arm\n".into()
-        )
+        (Some(3), "agt wait: condition not met after 1s\n".into())
     );
     let missing = [
         "--timeout",
@@ -83,6 +80,11 @@ fn bad_usage_exits_2() {
         &["--interval", "x", "--", "true"],
         &["--match", "x"],
         &["--file", "f"],
+        &["--file", "f", "--exists", "x"],
+        &["--file", "f", "--", "true"],
+        &["--file", "f", "--gone", "1"],
+        &["--gone", "0"],
+        &["--gone=-1"],
     ] {
         assert_eq!(wait(&env, args).0, Some(2), "{args:?}");
     }
@@ -120,7 +122,7 @@ fn an_overdue_check_loses_its_descendants() {
 }
 
 const DONE: &str = "agt wait: done after ";
-const TIMED_OUT: &str = "agt wait: still running after 1s; check the job and re-arm\n";
+const TIMED_OUT: &str = "agt wait: condition not met after 1s\n";
 
 /// Runs `agt wait` with a one-second timeout and interval, then `args`.
 fn wait_1s(env: &Env, args: &[&str]) -> (Option<i32>, String) {
@@ -165,6 +167,18 @@ fn nonempty_waits_for_content() {
 }
 
 #[test]
+fn nonempty_needs_a_regular_file() {
+    let env = Env::new();
+    let dir = env.path("out");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("entry"), "x").unwrap();
+    assert_timed_out(&env, &["--nonempty", dir.to_str().unwrap()]);
+    let link = env.path("out.link");
+    std::os::unix::fs::symlink(dir.join("entry"), &link).unwrap();
+    assert_met(&env, &["--nonempty", link.to_str().unwrap()]);
+}
+
+#[test]
 fn match_waits_for_text_in_a_file() {
     let env = Env::new();
     let path = env.path("run.log");
@@ -174,6 +188,17 @@ fn match_waits_for_text_in_a_file() {
     assert_timed_out(&env, &["--match", "^exit [0-9]+$", "--file", arg]);
     std::fs::write(&path, "running\nexit 0\n").unwrap();
     assert_met(&env, &["--match", "^exit [0-9]+$", "--file", arg]);
+}
+
+#[test]
+fn match_treats_crlf_as_a_line_end() {
+    let env = Env::new();
+    let path = env.path("run.log");
+    std::fs::write(&path, "running\r\nexit 0\r\n").unwrap();
+    assert_met(
+        &env,
+        &["--match", "^exit [0-9]+$", "--file", path.to_str().unwrap()],
+    );
 }
 
 #[test]
@@ -187,6 +212,18 @@ fn gone_waits_for_a_process_to_exit() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert_met(&env, &["--gone", &pid]);
+}
+
+#[test]
+fn gone_counts_an_unreaped_zombie_as_gone() {
+    let env = Env::new();
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id().to_string();
+    child.kill().unwrap();
+    // The child stays a zombie until `child.wait()`, which runs after agt exits.
+    let (code, out) = wait(&env, &["--timeout", "5", "--interval", "1", "--gone", &pid]);
+    child.wait().unwrap();
+    assert_eq!((code, out.starts_with(DONE)), (Some(0), true), "{out}");
 }
 
 #[test]

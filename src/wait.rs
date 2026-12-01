@@ -41,10 +41,17 @@ pub struct Cli {
     )]
     pattern: Option<Regex>,
     /// The file `--match` reads.
-    #[arg(long, value_name = "PATH", requires = "pattern")]
+    // `requires` alone is skipped when another condition is present, because `--match` could not
+    // be added beside it; the conflicts make clap reject that case.
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "pattern",
+        conflicts_with_all = ["exists", "nonempty", "gone", "gone_matching", "check"]
+    )]
     file: Option<PathBuf>,
     /// Done once the process with this id no longer exists.
-    #[arg(long, value_name = "PID", group = "condition")]
+    #[arg(long, value_name = "PID", group = "condition", value_parser = clap::value_parser!(i32).range(1..))]
     gone: Option<i32>,
     /// Done once no running process has a command line matching this regular expression; agt and
     /// its parent processes never count.
@@ -87,9 +94,9 @@ impl Cli {
     }
 }
 
-/// A pattern whose `^` and `$` match at each line of the file, as in grep.
+/// A pattern whose `^` and `$` match at each line start and end of the file, before `\r\n` too.
 fn line_regex(text: &str) -> std::result::Result<Regex, regex::Error> {
-    RegexBuilder::new(text).multi_line(true).build()
+    RegexBuilder::new(text).multi_line(true).crlf(true).build()
 }
 
 fn file_matches(pattern: &Regex, file: &Path) -> bool {
@@ -103,6 +110,16 @@ fn none_matching(pattern: &Regex, skip: &[i32]) -> bool {
         .filter(|pid| !skip.contains(pid))
         .filter_map(agents::read)
         .any(|proc| pattern.is_match(&proc.args))
+}
+
+/// Whether the process is gone or only a zombie. `kill` succeeds for processes of this user,
+/// which `agents::read` can inspect and reports as `None` once they exit; EPERM marks another
+/// user's process, whose state is unknown, so it counts as running.
+fn is_gone(pid: i32) -> bool {
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return agents::read(pid).is_none();
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM)
 }
 
 fn passes(check: &[OsString], deadline: Instant) -> bool {
@@ -134,9 +151,11 @@ pub fn run(cli: Cli) -> Result<Output> {
                 // A check that passes after the deadline passed only because it was killed.
                 Condition::Check(check) => passes(check, deadline) && Instant::now() < deadline,
                 Condition::Exists(path) => path.exists(),
-                Condition::Nonempty(path) => path.metadata().is_ok_and(|meta| meta.len() > 0),
+                Condition::Nonempty(path) => path
+                    .metadata()
+                    .is_ok_and(|meta| meta.is_file() && meta.len() > 0),
                 Condition::Match(pattern, file) => file_matches(pattern, file),
-                Condition::Gone(pid) => !agents::exists(*pid),
+                Condition::Gone(pid) => is_gone(*pid),
                 Condition::GoneMatching(pattern) => none_matching(pattern, &skip),
             };
             Ok::<_, Error>(met.then_some(()))
@@ -147,9 +166,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             "agt wait: done after {}s\n",
             start.elapsed().as_secs()
         )),
-        Polled::TimedOut => Output::Text(format!(
-            "agt wait: still running after {timeout}s; check the job and re-arm\n"
-        ))
-        .exiting(TIMED_OUT),
+        Polled::TimedOut => Output::Text(format!("agt wait: condition not met after {timeout}s\n"))
+            .exiting(TIMED_OUT),
     })
 }
