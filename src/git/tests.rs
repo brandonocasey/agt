@@ -3,8 +3,8 @@ use std::{fs, path::Path};
 use super::{Repo, branch_name, parse_worktrees, remote_key};
 use crate::core::testing::Sandbox;
 
-/// The repository of `sandbox`, whose git calls see only the sandbox's home and global
-/// config, not the developer's.
+/// The repository of `sandbox`. Its git calls see only the sandbox's home and global config,
+/// not the developer's.
 fn sandboxed(sandbox: &Sandbox) -> Repo {
     sandboxed_at(sandbox, &sandbox.repo())
 }
