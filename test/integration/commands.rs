@@ -492,16 +492,29 @@ fn range_and_commit_targets() {
 fn errors_outside_a_repository() {
     let env = Env::new();
     let home = env.path("home");
-    let output = env.agt(&home).arg("status").output().unwrap();
-    let dir = std::fs::canonicalize(&home).unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
+    let plain = env.path("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let expected = |dir: &std::path::Path| {
         format!(
-            "agt: error: {dir} is not inside a git work tree; run agt in a repository or pass -C {dir}\n",
-            dir = dir.display()
+            "agt: error: {} is not inside a git work tree; run agt in a repository or pass -C <repository>\n",
+            std::fs::canonicalize(dir).unwrap().display()
         )
-    );
+    };
+
+    let output = env.agt(&home).arg("status").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), expected(&home));
+
+    // With -C, the error names the directory searched, not the one agt started in.
+    let output = env
+        .agt(&home)
+        .arg("-C")
+        .arg(&plain)
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), expected(&plain));
 }
 
 #[test]

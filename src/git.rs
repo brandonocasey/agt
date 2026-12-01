@@ -211,11 +211,14 @@ impl Repo {
 
     pub fn discover() -> Result<Self> {
         let top = Self::at(".").find_toplevel()?.ok_or_else(|| {
-            // The last held directory is the one agt started in when `-C` moved away from it.
-            let dir = cwd::held().pop().unwrap_or_else(|| PathBuf::from("."));
-            let dir = dir.display();
+            // The first held directory is the one searched: where `-C` moved to, else the start.
+            let dir = cwd::held()
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| PathBuf::from("."));
             Error(format!(
-                "{dir} is not inside a git work tree; run agt in a repository or pass -C {dir}"
+                "{} is not inside a git work tree; run agt in a repository or pass -C <repository>",
+                dir.display()
             ))
         })?;
         Ok(Self::at(top))
