@@ -380,6 +380,45 @@ fn prices_are_built_in_and_the_agt_config_directory_overrides_them_per_model() {
     assert_eq!(default_prices(&env), wanted);
 }
 
+#[test]
+fn a_user_family_key_overrides_a_more_specific_built_in_key() {
+    let env = Env::new();
+    let root = env.path("family-roots");
+    std::fs::create_dir_all(root.join("-repo-f")).unwrap();
+    std::fs::write(
+        root.join("-repo-f/ffffffff-6666.jsonl"),
+        [
+            r#"{"type": "user", "timestamp": "2026-03-01T10:00:00.000Z", "message": {"role": "user", "content": "hi"}}"#,
+            r#"{"type": "assistant", "timestamp": "2026-03-01T10:00:05.000Z", "message": {"id": "m1", "model": "claude-sonnet-4-6", "usage": {"input_tokens": 1000000, "output_tokens": 500000}, "content": []}}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let prices = env.path("family-prices.json");
+    std::fs::write(
+        &prices,
+        r#"{"models": {"claude-sonnet-4": {"input": 100, "output": 200}}}"#,
+    )
+    .unwrap();
+    let mut command = bare(
+        &env,
+        &[
+            "report",
+            "--sections",
+            "cost",
+            "--json",
+            "--since",
+            SINCE,
+            "--root",
+        ],
+    );
+    command.arg(&root).env("AGT_PRICES", &prices);
+    let json: serde_json::Value = serde_json::from_str(&stdout(command)).unwrap();
+    let text = json.to_string();
+    // 1M input at 100 plus 0.5M output at 200 is 200 USD; the built-in rates would give 10.5.
+    assert!(text.contains("\"usd\":200.0"), "{text}");
+}
+
 /// Links the fixture transcripts into the isolated home as Claude Code and Codex keep them.
 fn link_transcripts(env: &Env) {
     let home = env.path("home");

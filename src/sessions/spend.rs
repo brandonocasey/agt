@@ -29,7 +29,7 @@ struct Group {
 }
 
 impl Group {
-    /// Counts `call` and prices it; `None` for a model the price file does not list.
+    /// Counts `call` and prices it; `None` for a model neither the built-in prices nor the user's file list.
     fn add(&mut self, call: &Call, prices: &Prices) -> Option<Parts> {
         self.calls += 1;
         self.tools += call.tools as i64;
@@ -217,7 +217,7 @@ pub struct SessionCost {
     /// Input, cache write, cache read and output tokens.
     pub tokens: [i64; 4],
     pub usd: f64,
-    /// Calls to a model the price file does not list.
+    /// Calls to a model neither the built-in prices nor the user's file list.
     pub unpriced_calls: i64,
     /// The model and context tokens (input, cache writes and reads) of the main agent's last call.
     pub last: Option<(String, i64)>,

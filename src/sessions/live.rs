@@ -27,7 +27,7 @@ use crate::git::Repo;
 /// Status is as Claude Code wrote it (`busy`, `idle`, `shell` or `waiting`). A Codex process
 /// gets a session only when a rollout in `~/.codex/sessions` names its directory and
 /// changed after it started; otherwise `note` says why not. Cost is USD so far, `null` when
-/// the price file lists no model of the session. A matched Codex session is `busy` while its
+/// neither the built-in prices nor the user's prices file list a model of the session. A matched Codex session is `busy` while its
 /// rollout's last `task_started` has no later `task_complete` or `turn_aborted`, else `idle`.
 ///
 /// `--watch` polls forever and prints one JSON line per event: `blocked` (a Claude Code session

@@ -29,7 +29,9 @@ pub fn context(usage: &Value) -> i64 {
 }
 
 pub struct Prices {
-    models: Map<String, Value>,
+    /// The user's file; searched first.
+    user: Map<String, Value>,
+    built_in: Map<String, Value>,
 }
 
 /// USD for one response, split by what was billed.
@@ -84,28 +86,31 @@ fn rate(rates: &Value, key: &str) -> f64 {
 }
 
 impl Prices {
-    /// The built-in table with the user's file (see [`path`]) laid over it model by model. A
-    /// missing default file leaves the built-in table; an unreadable or invalid file, or a missing
-    /// `AGT_PRICES` one, is an error.
+    /// The built-in table and the user's file (see [`path`]), which a model is looked up in
+    /// first. A missing default file leaves the built-in table; an unreadable or invalid file, or
+    /// a missing `AGT_PRICES` one, is an error.
     pub fn load() -> Result<Self> {
-        let mut models =
+        let built_in =
             models_of(BUILT_IN).map_err(|reason| Error(format!("built-in prices: {reason}")))?;
         let (path, named) = path()?;
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(error) if error.kind() == ErrorKind::NotFound && !named => {
-                return Ok(Self { models });
+                return Ok(Self {
+                    user: Map::new(),
+                    built_in,
+                });
             }
             Err(error) => return Err(failed(&path, &error.to_string())),
         };
-        models.extend(models_of(&raw).map_err(|reason| failed(&path, &reason))?);
-        Ok(Self { models })
+        let user = models_of(&raw).map_err(|reason| failed(&path, &reason))?;
+        Ok(Self { user, built_in })
     }
 
-    /// The rates of the longest model name that equals `model` or prefixes it before a `-`.
-    fn rates(&self, model: &str) -> Option<&Value> {
+    /// The rates of the longest name in `models` that equals `model` or prefixes it before a `-`.
+    fn longest<'a>(models: &'a Map<String, Value>, model: &str) -> Option<&'a Value> {
         let mut best: Option<(&String, &Value)> = None;
-        for (name, rates) in &self.models {
+        for (name, rates) in models {
             let fits = model == name
                 || model
                     .strip_prefix(name.as_str())
@@ -117,7 +122,13 @@ impl Prices {
         best.map(|(_, rates)| rates)
     }
 
-    /// USD parts for one response, or `None` for a model the file does not price.
+    /// The user's rates for `model`, else the built-in ones, so a user key for a model family
+    /// wins over a more specific built-in key.
+    fn rates(&self, model: &str) -> Option<&Value> {
+        Self::longest(&self.user, model).or_else(|| Self::longest(&self.built_in, model))
+    }
+
+    /// USD parts for one response, or `None` for a model neither table prices.
     pub fn usd(&self, model: &str, usage: &Value) -> Option<Parts> {
         let base = self.rates(model)?;
         let [input, written, read, output] = tokens(usage).map(|count| count as f64);
@@ -167,7 +178,10 @@ mod tests {
     fn the_built_in_table_prices_a_known_model() {
         let models = models_of(BUILT_IN).unwrap();
         assert!(models.contains_key("claude-opus-4-8"));
-        let prices = Prices { models };
+        let prices = Prices {
+            user: Map::new(),
+            built_in: models,
+        };
         let usage = serde_json::json!({"input_tokens": 1_000_000});
         let parts = prices.usd("claude-opus-4-8-20260101", &usage).unwrap();
         assert!((parts.input - 5.0).abs() < 1e-9);
