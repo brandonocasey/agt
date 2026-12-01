@@ -7,7 +7,7 @@ use crate::check;
 use crate::ci;
 use crate::cleanup;
 use crate::core::error::{Result, ctx};
-use crate::core::output::Output;
+use crate::core::output::{Output, pick};
 use crate::doctor;
 use crate::issue;
 use crate::pr;
@@ -27,6 +27,10 @@ pub struct Cli {
     /// Run as if started in DIR, like `git -C`. Relative path arguments are taken from it.
     #[arg(short = 'C', long, global = true, value_name = "DIR")]
     directory: Option<PathBuf>,
+    /// Print only this field of a JSON result: a dotted path such as `run` or `thread.id`.
+    /// Strings print raw, numbers and booleans as text, objects and arrays as compact JSON.
+    #[arg(long, global = true, value_name = "PATH")]
+    pick: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -98,7 +102,15 @@ pub fn run(cli: Cli) -> Result<Output> {
         std::env::set_current_dir(directory)
             .map_err(ctx(format!("cannot change to {}", directory.display())))?;
     }
-    match cli.command {
+    let output = dispatch(cli.command)?;
+    Ok(match &cli.pick {
+        Some(path) => pick(output, path),
+        None => output,
+    })
+}
+
+fn dispatch(command: Command) -> Result<Output> {
+    match command {
         Command::Review(args) => review::commands::run(*args),
         Command::Qa(args) => review::commands::run_qa(*args),
         Command::Status(args) => review::commands::run_status(*args),

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use crate::core::error::{Error, Result, fail};
 use crate::core::output::Output;
+use crate::core::text::cut;
 use crate::git::Repo;
 use crate::review::cli::{
     AuthorArgs, Cli, Command, FindingAction, PassAction, RunAction, StatusCli, SyncFirst,
@@ -206,6 +207,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     usage,
                 },
         } => {
+            let run = only_open_run(&ctx, run, false)?;
             let reveal = reveal_agree
                 .zip(reveal_disagree)
                 .map(|(agree, disagree)| Reveal { agree, disagree });
@@ -311,7 +313,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 },
         } => pass_end(
             &ctx,
-            &run,
+            &only_open_run(&ctx, run, false)?,
             &pass,
             lock,
             findings.as_deref(),
@@ -319,7 +321,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         )?,
         Command::Pass {
             action: PassAction::Abort { run, pass },
-        } => pass_abort(&ctx, &run, pass.as_deref())?,
+        } => pass_abort(&ctx, &only_open_run(&ctx, run, false)?, pass.as_deref())?,
         Command::Finding {
             action: FindingAction::Kill { id, reason },
         } => finding_kill(&ctx, &id, &reason)?,
@@ -397,7 +399,7 @@ fn run_hint(command: &Command) -> Option<String> {
         }
         | Command::Pass {
             action: PassAction::End { run, .. } | PassAction::Abort { run, .. },
-        } => Some(run.clone()),
+        } => run.clone(),
         Command::Pass {
             action: PassAction::Start { run, .. },
         } => run.clone(),
@@ -463,6 +465,45 @@ fn fresh_id(
     }
 }
 
+/// The `given` run, else the target's only open run (QA run with `qa`). With none or several
+/// open, it errors and lists them.
+fn only_open_run(ctx: &Ctx, given: Option<String>, qa: bool) -> Result<String> {
+    if let Some(run) = given {
+        return Ok(run);
+    }
+    let scope = ctx.scope()?;
+    let (kind, open): (&str, Vec<&str>) = match &scope.existing {
+        Some(target) if qa => (
+            "QA run",
+            target
+                .qa_runs
+                .iter()
+                .filter(|run| run.ended_at.is_none())
+                .map(|run| run.id.as_str())
+                .collect(),
+        ),
+        Some(target) => (
+            "run",
+            target
+                .runs
+                .iter()
+                .filter(|run| run.ended_at.is_none())
+                .map(|run| run.id.as_str())
+                .collect(),
+        ),
+        None => (if qa { "QA run" } else { "run" }, Vec::new()),
+    };
+    match open.as_slice() {
+        [only] => Ok((*only).to_owned()),
+        _ => fail(format!(
+            "--run is needed: target {} has {} open {kind}s: {}",
+            scope.key,
+            open.len(),
+            list_or_none(open.iter().copied())
+        )),
+    }
+}
+
 /// Names the open runs of kind `kind` (`run`, `QA run`), so a wrong id costs no second lookup.
 fn run_not_found<'a>(
     kind: &str,
@@ -470,6 +511,7 @@ fn run_not_found<'a>(
     target: &Target,
     open: impl Iterator<Item = &'a str>,
 ) -> Error {
+    let id = cut(id, 40, 37);
     Error(format!(
         "{kind} {id} not found in target {}; open {kind}s: {}",
         target.key,

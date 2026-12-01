@@ -12,6 +12,7 @@ use crate::forge::markers::{self, SummaryKind};
 use crate::git::CommitInfo;
 use crate::review::commands::approve::{blocking, is_open};
 use crate::review::commands::qa::{CheckState, environment};
+use crate::review::commands::run::FIX_REVIEWER;
 use crate::review::commands::usage::run_spend;
 use crate::store::model::{CommitPatch, Outcome, PassKind, QaRun, Resolution, Run, Target, Thread};
 
@@ -621,7 +622,7 @@ fn footer(text: &mut String, covered: &[Covered], qa: &QaSummary) {
     for covered in covered {
         let run = covered.run;
         for reviewer in run.passes.iter().flat_map(|pass| &pass.reviewers) {
-            if reviewer.id == "fix" {
+            if reviewer.id == FIX_REVIEWER {
                 continue;
             }
             if !reviewers.contains(&(run.id.as_str(), reviewer.id.as_str())) {

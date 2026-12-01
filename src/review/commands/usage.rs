@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::core::clock;
-use crate::core::error::{Result, ctx, fail};
+use crate::core::error::{Result, ctx};
 use crate::core::local::read_source;
 use crate::store::model::{RoleUsage, Run, Usage};
 
@@ -46,45 +46,35 @@ pub(super) fn read_role_usage_opt(source: Option<&Path>) -> Result<Vec<RoleUsage
 
 /// The main session's spend by role, as `run end --usage` reads it from a file or `-` (stdin).
 pub(super) fn read_role_usage(source: &Path) -> Result<Vec<RoleUsage>> {
-    let inputs: Vec<UsageInput> = serde_json::from_str(&read_source(source, "usage")?)
-        .map_err(ctx("parse usage (expected a JSON array)"))?;
-    inputs
+    let inputs: Vec<UsageInput> =
+        serde_json::from_str(&read_source(source, "usage")?).map_err(ctx(format!(
+            "parse usage (expected a JSON array; {USAGE_FIELDS})"
+        )))?;
+    Ok(inputs
         .iter()
-        .map(|input| {
-            Ok(RoleUsage {
-                role: input.who("role")?,
-                usage: input.usage(),
-            })
+        .map(|input| RoleUsage {
+            role: input.reviewer.clone(),
+            usage: input.usage(),
         })
-        .collect()
+        .collect())
 }
 
-/// One agent's spend as `pass end` and `run end` read it: `reviewer` (pass) or `role` (run).
+/// What a parse error of a usage entry says it takes.
+pub(super) const USAGE_FIELDS: &str =
+    "each entry takes reviewer or role, then tokens, duration_ms and tool_uses";
+
+/// One agent's spend. `pass end` reads `reviewer` and `run end` reads `role`; each accepts both.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UsageInput {
-    pub(super) reviewer: Option<String>,
-    pub(super) role: Option<String>,
+    #[serde(alias = "role")]
+    pub(super) reviewer: String,
     pub(super) tokens: Option<u64>,
     pub(super) duration_ms: Option<u64>,
     pub(super) tool_uses: Option<u64>,
 }
 
 impl UsageInput {
-    /// The `reviewer` (pass end) or `role` (run end), whichever `field` names.
-    pub(super) fn who(&self, field: &str) -> Result<String> {
-        let (wanted, other) = match field {
-            "reviewer" => (&self.reviewer, &self.role),
-            _ => (&self.role, &self.reviewer),
-        };
-        match (wanted, other) {
-            (Some(name), None) => Ok(name.clone()),
-            (_, Some(_)) if field == "reviewer" => fail("usage: pass end takes reviewer, not role"),
-            (_, Some(_)) => fail("usage: run end takes role, not reviewer"),
-            (None, None) => fail(format!("usage: every entry needs {field}")),
-        }
-    }
-
     pub(super) fn usage(&self) -> Usage {
         Usage {
             tokens: self.tokens,

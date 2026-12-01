@@ -148,6 +148,96 @@ pub fn in_claude_profile(path: &Path, home: &Path) -> bool {
             .is_some_and(|dir| path.starts_with(dir))
 }
 
+/// What names the agent that runs agt: its model, effort, harness, harness version and session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub harness: Option<String>,
+    pub harness_version: Option<String>,
+    pub session: Option<String>,
+}
+
+impl Identity {
+    /// This identity with the gaps filled from `other`.
+    pub fn or(self, other: Identity) -> Identity {
+        Identity {
+            model: self.model.or(other.model),
+            effort: self.effort.or(other.effort),
+            harness: self.harness.or(other.harness),
+            harness_version: self.harness_version.or(other.harness_version),
+            session: self.session.or(other.session),
+        }
+    }
+
+    /// Fills the gaps from `other`. When both name different harnesses, `other`'s effort,
+    /// version and session do not fill.
+    fn or_same_harness(self, mut other: Identity) -> Identity {
+        if self.harness.is_some() && other.harness.is_some() && self.harness != other.harness {
+            other.effort = None;
+            other.harness_version = None;
+            other.session = None;
+        }
+        self.or(other)
+    }
+
+    /// This identity with the gaps filled from the environment `var` reads: `AGT_*` first, then
+    /// Claude Code's.
+    fn or_environment(self, var: &dyn Fn(&str) -> Option<String>) -> Identity {
+        self.or_same_harness(env_identity(var))
+            .or_same_harness(claude_identity(var).unwrap_or_default())
+    }
+
+    /// This identity with the gaps filled from the process environment.
+    pub fn or_current_environment(self) -> Identity {
+        self.or_environment(&|name| std::env::var(name).ok())
+    }
+}
+
+fn set(var: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    var(name).filter(|value| !value.trim().is_empty())
+}
+
+/// The identity `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`, `AGT_HARNESS_VERSION` and
+/// `AGT_SESSION` give.
+pub fn env_identity(var: &dyn Fn(&str) -> Option<String>) -> Identity {
+    Identity {
+        model: set(var, "AGT_MODEL"),
+        effort: set(var, "AGT_EFFORT"),
+        harness: set(var, "AGT_HARNESS"),
+        harness_version: set(var, "AGT_HARNESS_VERSION"),
+        session: set(var, "AGT_SESSION"),
+    }
+}
+
+/// The harness name of Claude Code in a stored author.
+const CLAUDE_CODE: &str = "claude-code";
+
+/// Whether `text` looks like a version, such as `2.1.333`.
+fn is_version(text: &str) -> bool {
+    let mut parts = text.split('.');
+    parts.clone().count() >= 2
+        && parts.all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// What Claude Code's environment says, which never includes the model: `None` outside Claude Code.
+fn claude_identity(var: &dyn Fn(&str) -> Option<String>) -> Option<Identity> {
+    if set(var, "CLAUDECODE").as_deref() != Some("1") {
+        return None;
+    }
+    let version = set(var, "CLAUDE_CODE_EXECPATH").and_then(|path| {
+        let last = path.rsplit(['/', '\\']).next()?.to_owned();
+        is_version(&last).then_some(last)
+    });
+    Some(Identity {
+        model: None,
+        effort: set(var, "CLAUDE_EFFORT"),
+        harness: Some(CLAUDE_CODE.to_owned()),
+        harness_version: version,
+        session: set(var, "CLAUDE_CODE_SESSION_ID"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +267,21 @@ mod tests {
         ] {
             assert!(!in_claude_profile(Path::new(outside), home), "{outside}");
         }
+    }
+
+    #[test]
+    fn blank_agt_variables_count_as_unset() {
+        let var = |name: &str| match name {
+            "AGT_MODEL" => Some("m".to_owned()),
+            "AGT_EFFORT" | "AGT_HARNESS" => Some(" ".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            env_identity(&var),
+            Identity {
+                model: Some("m".into()),
+                ..Identity::default()
+            }
+        );
     }
 }

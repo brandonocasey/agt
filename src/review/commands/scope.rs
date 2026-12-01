@@ -332,10 +332,16 @@ impl Ctx {
         let Some(rev) = rev else {
             return Ok(scope);
         };
-        if scope.kind == TargetKind::Branch {
-            return fail("--head is for range and commit targets; a branch target uses its head");
-        }
         let head = self.repo.commit(rev)?;
+        if scope.kind == TargetKind::Branch {
+            if head == scope.head {
+                return Ok(scope);
+            }
+            return fail(format!(
+                "--head {rev} is not the head of branch target {}, which is {}; --head is for range and commit targets, so drop it",
+                scope.key, scope.head
+            ));
+        }
         if !self.repo.is_ancestor(&scope.head, &head)? {
             return fail(format!(
                 "--head {rev} does not descend from the end {} of target {}",

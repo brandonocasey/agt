@@ -45,6 +45,56 @@ pub fn pretty(value: &Value) -> Result<String> {
     Ok(text)
 }
 
+/// The value `path` (dotted keys; a number indexes an array) names in `value`.
+fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(value, |value, key| match value {
+        Value::Object(map) => map.get(key),
+        Value::Array(items) => items.get(key.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+fn pick_value(value: &Value, path: &str) -> Result<String> {
+    let Some(found) = lookup(value, path) else {
+        let keys = match value {
+            Value::Object(map) => {
+                let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+                format!("top-level keys: {}", keys.join(", "))
+            }
+            _ => "the output is not an object".to_owned(),
+        };
+        return Err(Error(format!("--pick {path}: not found; {keys}")));
+    };
+    Ok(match found {
+        Value::String(text) => format!("{text}\n"),
+        other => format!("{other}\n"),
+    })
+}
+
+/// Reduces `output` to the value at `path`; text that is not JSON passes through. A missing
+/// `path` errors to stderr and prints the whole output with status 1.
+pub fn pick(output: Output, path: &str) -> Output {
+    if let Output::Report(inner, code) = output {
+        return Output::Report(Box::new(pick(*inner, path)), code);
+    }
+    let picked = match &output {
+        Output::Json(value) => pick_value(value, path),
+        // Some commands render their JSON document to text first.
+        Output::Text(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value @ (Value::Object(_) | Value::Array(_))) => pick_value(&value, path),
+            _ => return output,
+        },
+        _ => return output,
+    };
+    match picked {
+        Ok(text) => Output::Text(text),
+        Err(error) => {
+            eprintln!("agt: error: {error}");
+            output.exiting(1)
+        }
+    }
+}
+
 pub fn print(output: Output) -> Result<()> {
     let text = match output {
         // Pretty for a person at a terminal; compact for agents and scripts, which pay per byte.

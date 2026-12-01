@@ -657,18 +657,53 @@ fn a_target_without_issue_fields_loads_and_stays_without_them() {
 }
 
 #[test]
-fn a_bad_reviewer_id_says_a_writing_reviewer_takes_r_n() {
+fn a_simple_reviewer_id_is_accepted_and_numbering_continues_from_r_n() {
     let env = changed_branch();
-    let error = env.fail(
+    let started = env.run_stdin(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
-        Some(r#"[{"id":"w1","model":"m1","harness":"codex"}]"#),
+        r#"[{"id":"w1","model":"m1","harness":"codex"},{"id":"r2","model":"m1","harness":"codex"},{"id":"fix-up","model":"m1","harness":"codex"},{"model":"m1","harness":"codex"}]"#,
     );
-    assert!(
-        error.contains(
-            "reviewer id must look like r<n>, or be manual or fix; a writing reviewer also takes r<n>: w1"
-        ),
-        "{error}"
+    let ids: Vec<&str> = started["pass"]["reviewers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reviewer| reviewer["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["w1", "r2", "fix-up", "r3"]);
+    let run = started["run"].as_str().unwrap();
+    let found = env.run_stdin(
+        &[
+            "pass",
+            "end",
+            "--run",
+            run,
+            "--pass",
+            "c1p0",
+            "--findings",
+            "-",
+            "--reviewer",
+            "w1",
+        ],
+        r#"{"type":"nit","path":"a.txt","line":3,"scenario":"Rename it."}"#,
     );
+    assert_eq!(found["added"][0], format!("{run}.c1p0.w1.f1"));
+}
+
+#[test]
+fn a_bad_reviewer_id_says_what_an_id_looks_like() {
+    let env = changed_branch();
+    for id in ["W1", "a.b", "1x", "w_1", ""] {
+        let error = env.fail(
+            &["pass", "start", "--kind", "full", "--reviewers", "-"],
+            Some(&format!(
+                r#"[{{"id":"{id}","model":"m1","harness":"codex"}}]"#
+            )),
+        );
+        assert!(
+            error.contains("reviewer id must be lowercase letters, digits and hyphens"),
+            "{id}: {error}"
+        );
+    }
 }
 
 #[test]
@@ -680,11 +715,12 @@ fn an_agent_author_error_lists_the_open_pass_reviewers() {
         let error = env.fail(&flags, None);
         assert!(
             error.contains(&format!(
-                "an agent author needs {flag}, or a stored --reviewer"
+                "an agent author needs {flag} (or AGT_{}), or a stored --reviewer",
+                flag.trim_start_matches("--").to_uppercase()
             )),
             "{error}"
         );
-        assert!(!error.contains("open pass"), "no pass is open: {error}");
+        assert!(!error.contains("candidates"), "no pass is open: {error}");
     }
     let started = env.run_stdin(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
@@ -692,19 +728,20 @@ fn an_agent_author_error_lists_the_open_pass_reviewers() {
     );
     let run = started["run"].as_str().unwrap();
     let pass = started["pass"]["id"].as_str().unwrap();
-    let listed = format!("the open pass has {run}.{pass}.r1, {run}.{pass}.r2");
+    let listed = format!("candidates: {run}.{pass}.r1, {run}.{pass}.r2");
     for (flags, flag) in [(no_model, "--model"), (no_harness, "--harness")] {
         let error = env.fail(&flags, None);
         assert!(
             error.contains(&format!(
-                "an agent author needs {flag}, or a stored --reviewer; {listed}"
+                "an agent author needs {flag} (or AGT_{}), or a stored --reviewer; {listed}",
+                flag.trim_start_matches("--").to_uppercase()
             )),
             "{error}"
         );
     }
     env.run(&["pass", "end", "--run", run, "--pass", pass]);
     let error = env.fail(&no_model, None);
-    assert!(!error.contains("open pass"), "the pass ended: {error}");
+    assert!(!error.contains("candidates"), "the pass ended: {error}");
 }
 
 #[test]
@@ -718,9 +755,558 @@ fn a_qa_agent_author_error_names_model_and_harness_not_reviewer() {
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(
-        error.contains("an agent author needs --model; QA takes --model and --harness"),
+        error.contains(
+            "an agent author needs --model (or AGT_MODEL); QA takes --model and --harness"
+        ),
         "{error}"
     );
     assert!(!error.contains("--reviewer"), "{error}");
-    assert!(!error.contains("open pass"), "{error}");
+    assert!(!error.contains("candidates"), "{error}");
+}
+
+#[test]
+fn no_author_names_the_human_and_the_agent_route() {
+    let env = changed_branch();
+    env.run(&["comment", "--body", "t", "--author", "bob"]);
+    env.git(&["config", "user.name", ""]);
+    let review = "no author: a human passes --author or sets git user.name; \
+                  an agent author needs --model (or AGT_MODEL), or a stored --reviewer";
+    let commands = [
+        vec!["comment", "--body", "x"],
+        vec!["reply", "h1", "--body", "x"],
+        vec!["resolve", "h1"],
+    ];
+    for args in &commands {
+        let error = env.fail(args, None);
+        assert!(error.contains(review), "{args:?}: {error}");
+        assert!(!error.contains("candidates"), "{args:?}: {error}");
+    }
+    let qa_message = "no author: a human passes --author or sets git user.name; \
+                      an agent author needs --model (or AGT_MODEL); QA takes --model and --harness";
+    for args in [vec!["run", "start"], vec!["comment", "--body", "x"]] {
+        let output = qa_exec(&env, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr(&output).contains(qa_message),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    let (run, pass) = started_pass(&env);
+    let error = env.fail(&commands[0], None);
+    assert!(
+        error.contains(&format!("{review}; candidates: {run}.{pass}.r1")),
+        "{error}"
+    );
+    let (other, other_pass) = started_pass(&env);
+    let error = env.fail(&commands[0], None);
+    assert!(
+        error.contains(&format!(
+            "{review}; candidates: {run}.{pass}.r1, {other}.{other_pass}.r1"
+        )),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_open_pass_without_reviewers_leaves_no_dangling_list() {
+    let env = changed_branch();
+    env.run(&["pass", "start", "--kind", "full"]);
+    let error = env.fail(&["comment", "--body", "x", "--model", "m1"], None);
+    assert!(error.contains("an agent author needs --harness"), "{error}");
+    assert!(
+        error.trim_end().ends_with("or a stored --reviewer"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_empty_author_or_fixed_says_it_is_empty() {
+    let env = changed_branch();
+    env.run(&["comment", "--body", "t", "--author", "bob"]);
+    let cases: [(&[&str], &str); 4] = [
+        (
+            &["comment", "--body", "x", "--author", ""],
+            "--author must not be empty",
+        ),
+        (
+            &["comment", "--body", "x", "--author", "", "--model", "m1"],
+            "--author must not be empty",
+        ),
+        (
+            &["resolve", "h1", "--fixed", ""],
+            "--fixed must not be empty",
+        ),
+        (
+            &["comment", "--body", "x", "--reviewer", ""],
+            "--reviewer must not be empty",
+        ),
+    ];
+    for (args, expected) in cases {
+        let error = env.fail(args, None);
+        assert!(error.contains(expected), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn a_bare_reviewer_id_expands_to_the_only_open_pass_that_has_it() {
+    let env = changed_branch();
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", "fix"], None);
+    assert!(
+        error.trim_end().ends_with(
+            "--reviewer fix: no open pass has that reviewer; name one as <run>.<pass>.<reviewer>"
+        ),
+        "{error}"
+    );
+    let first = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        r#"[{"model":"m1","harness":"codex"},{"model":"m2","harness":"codex"}]"#,
+    );
+    let (run, pass) = (
+        first["run"].as_str().unwrap().to_owned(),
+        first["pass"]["id"].as_str().unwrap().to_owned(),
+    );
+    let author = |args: &[&str]| env.run(args)["thread"]["comments"][0]["author"].clone();
+    let named = author(&["comment", "--body", "x", "--reviewer", "r2"]);
+    assert_eq!(named["model"], "m2");
+    assert_eq!(named["reviewer"], "r2");
+    assert_eq!(named["run"], run.as_str());
+    assert_eq!(named["pass"], pass.as_str());
+    let full = format!("{run}.{pass}.r1");
+    assert_eq!(
+        author(&["comment", "--body", "x", "--reviewer", &full])["model"],
+        "m1"
+    );
+
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", "fix"], None);
+    assert!(
+        error.contains("--reviewer fix: no open pass has that reviewer")
+            && error.contains(&format!("{run}.{pass}.r1, {run}.{pass}.r2")),
+        "{error}"
+    );
+
+    let second = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        r#"[{"id":"fix","model":"m3","harness":"codex"},{"id":"r1","model":"m4","harness":"codex"}]"#,
+    );
+    let other = second["run"].as_str().unwrap();
+    assert_eq!(
+        author(&["comment", "--body", "x", "--reviewer", "fix"])["model"],
+        "m3"
+    );
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", "r1"], None);
+    assert!(
+        error.contains("several open passes have that reviewer")
+            && error.contains(&format!("{run}.{pass}.r1, {other}."))
+            && error.contains(".r1"),
+        "{error}"
+    );
+    let short = format!("{run}.{pass}");
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", &short], None);
+    assert!(
+        error.contains(&format!(
+            "--reviewer {short}: must be <run>.<pass>.<reviewer>"
+        )),
+        "{error}"
+    );
+    let missing = format!("{run}.{pass}.r9");
+    let args = ["comment", "--body", "x", "--reviewer", &missing];
+    let error = env.fail(&args, None);
+    assert!(
+        error.contains(&format!(
+            "--reviewer {missing}: pass {run}.{pass} has no reviewer r9 (it has r1, r2); an agent author needs --model"
+        )),
+        "{error}"
+    );
+    let named = env.run(&[&args[..], &["--model", "m9", "--harness", "codex"]].concat());
+    assert_eq!(named["thread"]["comments"][0]["author"]["reviewer"], "r9");
+    let long = "x".repeat(60);
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", &long], None);
+    assert!(
+        error.contains(&format!("--reviewer {}…", "x".repeat(37))),
+        "{error}"
+    );
+    assert!(!error.contains(&long), "{error}");
+}
+
+fn started_pass(env: &Env) -> (String, String) {
+    let started = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        r#"[{"model":"m1","harness":"codex"}]"#,
+    );
+    (
+        started["run"].as_str().unwrap().to_owned(),
+        started["pass"]["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn review_run_is_optional_when_the_target_has_one_open_run() {
+    let env = changed_branch();
+    let (run, pass) = started_pass(&env);
+    let ended = env.run(&["pass", "end", "--pass", &pass]);
+    assert_eq!(ended["id"], pass.as_str());
+    assert_eq!(ended["run"], run.as_str());
+    let second = env.run(&["pass", "start", "--run", &run, "--kind", "fix-check"]);
+    let aborted = env.run(&["pass", "abort"]);
+    assert_eq!(aborted["aborted"], second["pass"]["id"]);
+    let end = env.run(&["run", "end"]);
+    assert_eq!(end["id"], run.as_str());
+    assert_eq!(end["run"], run.as_str());
+
+    let (first, _) = started_pass(&env);
+    let (other, _) = started_pass(&env);
+    for args in [
+        vec!["run", "end"],
+        vec!["pass", "end", "--pass", "c1p0"],
+        vec!["pass", "abort"],
+    ] {
+        let error = env.fail(&args, None);
+        assert!(error.contains("--run is needed"), "{error}");
+        assert!(error.contains("2 open runs"), "{error}");
+        assert!(error.contains(&first) && error.contains(&other), "{error}");
+    }
+}
+
+#[test]
+fn a_finding_takes_body_for_scenario_and_a_parse_error_lists_the_fields() {
+    let env = changed_branch();
+    let (run, pass) = started_pass(&env);
+    let args = [
+        "pass",
+        "end",
+        "--run",
+        &run,
+        "--pass",
+        &pass,
+        "--findings",
+        "-",
+    ];
+    let error = env.fail(&args, Some(r#"{"type":"nit","path":"a.txt","line":3}"#));
+    assert!(error.contains("finding 0: "), "{error}");
+    assert!(error.contains("missing field `scenario`"), "{error}");
+    assert!(error.contains("scenario (or body) are required"), "{error}");
+    assert!(error.contains("severity, path, line"), "{error}");
+    let ended = env.run_stdin(
+        &args,
+        r#"[{"type":"nit","path":"a.txt","line":3,"body":"Rename it.","reviewer":"r1"}]"#,
+    );
+    assert_eq!(ended["added"][0], format!("{run}.{pass}.r1.f1"));
+}
+
+#[test]
+fn usage_takes_reviewer_or_role_as_one_field() {
+    let env = changed_branch();
+    let (run, pass) = started_pass(&env);
+    let ended = env.run_stdin(
+        &[
+            "pass",
+            "end",
+            "--run",
+            &run,
+            "--pass",
+            &pass,
+            "--findings",
+            "-",
+        ],
+        r#"{"findings":[],"usage":[{"role":"r1","tokens":10}]}"#,
+    );
+    assert_eq!(ended["pass"]["reviewers"][0]["usage"]["tokens"], 10);
+    let (other, _) = started_pass(&env);
+    let error = env.fail(
+        &[
+            "pass",
+            "end",
+            "--run",
+            &other,
+            "--pass",
+            "c1p0",
+            "--findings",
+            "-",
+        ],
+        Some(r#"{"findings":[],"usage":[{"tokens":10}]}"#),
+    );
+    assert!(error.contains("missing field `reviewer`"), "{error}");
+    assert!(!error.contains("`who`"), "{error}");
+    assert!(
+        error.contains("each entry takes reviewer or role"),
+        "{error}"
+    );
+    let usage = env.path("usage.json");
+    std::fs::write(
+        &usage,
+        r#"[{"reviewer":"main","tokens":5},{"role":"fix","tokens":6}]"#,
+    )
+    .unwrap();
+    let ended = env.run(&[
+        "run",
+        "end",
+        "--run",
+        &run,
+        "--usage",
+        usage.to_str().unwrap(),
+    ]);
+    assert_eq!(ended["spent"]["main_tokens"], 11, "{ended}");
+}
+
+#[test]
+fn an_empty_value_error_names_the_flag() {
+    let env = changed_branch();
+    started_pass(&env);
+    for (args, flag) in [
+        (vec!["comment", "--author", "al", "--body", " "], "--body"),
+        (vec!["resolve", "x", "--rejected", " "], "--rejected"),
+        (vec!["resolve", "x", "--not-fixed", " "], "--not-fixed"),
+    ] {
+        let error = env.fail(&args, None);
+        assert!(
+            error.contains(&format!("{flag} must not be empty")),
+            "{flag}: {error}"
+        );
+    }
+    let run = qa(&env, &["run", "start"])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let output = qa_exec(
+        &env,
+        &[
+            "check",
+            "--run",
+            &run,
+            "--name",
+            "n",
+            "--outcome",
+            "pass",
+            "--note",
+            " ",
+        ],
+    );
+    assert!(
+        stderr(&output).contains("--note must not be empty"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn head_on_a_branch_target_is_accepted_by_pass_start_and_run_end_only_at_the_branch_head() {
+    let env = changed_branch();
+    let (run, pass) = started_pass(&env);
+    env.run(&["pass", "end", "--run", &run, "--pass", &pass]);
+    let head = env.git(&["rev-parse", "HEAD"]);
+    let ended = env.run(&["run", "end", "--run", &run, "--head", "HEAD"]);
+    assert_eq!(ended["repaired_head"], head.as_str());
+    let (run, _) = started_pass(&env);
+    let parent = env.git(&["rev-parse", "HEAD~1"]);
+    let error = env.fail(&["run", "end", "--run", &run, "--head", &parent], None);
+    assert!(
+        error.contains("is not the head of branch target"),
+        "{error}"
+    );
+    assert!(error.contains(&head), "{error}");
+    let error = env.fail(
+        &[
+            "pass",
+            "start",
+            "--run",
+            &run,
+            "--kind",
+            "fix-check",
+            "--head",
+            &parent,
+        ],
+        None,
+    );
+    assert!(
+        error.contains("is not the head of branch target"),
+        "{error}"
+    );
+    // `status` only evaluates the commit, so any commit is accepted.
+    assert_eq!(
+        env.run(&["status", "--head", &parent])["head"],
+        parent.as_str()
+    );
+}
+
+/// What Claude Code 2.1.333 sets for every command of its main session and its sub-agents.
+const CLAUDE_ENV: [(&str, &str); 5] = [
+    ("AI_AGENT", "claude-code_2-1-333_agent"),
+    ("CLAUDECODE", "1"),
+    ("CLAUDE_CODE_EXECPATH", "/opt/claude/versions/2.1.9"),
+    ("CLAUDE_CODE_SESSION_ID", "11111111-aaaa"),
+    ("CLAUDE_EFFORT", "high"),
+];
+
+fn qa_with(env: &Env, args: &[&str], vars: &[(&str, &str)]) -> Output {
+    env.bin(&env.repo)
+        .arg("qa")
+        .args(args)
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap()
+}
+
+fn tester(env: &Env, args: &[&str], vars: &[(&str, &str)]) -> Value {
+    let mut all = vec!["run", "start"];
+    all.extend(args);
+    let output = qa_with(env, &all, vars);
+    assert!(output.status.success(), "{}", stderr(&output));
+    json(&output)["tester"].clone()
+}
+
+#[test]
+fn the_agent_identity_env_fills_what_flags_leave() {
+    let env = changed_branch();
+    let vars = [
+        ("AGT_MODEL", "m-env"),
+        ("AGT_EFFORT", "low"),
+        ("AGT_HARNESS", "h-env"),
+        ("AGT_HARNESS_VERSION", "9.9"),
+        ("AGT_SESSION", "s-env"),
+    ];
+    // A flag is the agent's intent; the environment fills the rest.
+    let who = tester(&env, &["--effort", "max"], &vars);
+    assert_eq!(who["model"], "m-env");
+    assert_eq!(who["effort"], "max");
+    assert_eq!(who["harness"], "h-env");
+    assert_eq!(who["harness_version"], "9.9");
+    assert_eq!(who["session"], "s-env");
+    // Flags win over the environment.
+    let who = tester(&env, &["--model", "m1", "--harness", "codex"], &vars);
+    assert_eq!(who["model"], "m1");
+    assert_eq!(who["harness"], "codex");
+    // The environment alone is no intent: the human default stays, and `--author` never conflicts.
+    let who = tester(&env, &[], &vars);
+    assert!(who["login"].is_string(), "{who}");
+    assert!(who.get("model").is_none(), "{who}");
+    let commented = env.run_with(&["comment", "--author", "al", "--body", "x"], None, &vars);
+    assert_eq!(commented["thread"]["comments"][0]["author"]["login"], "al");
+    // No flag and no git user.name: the environment names the agent.
+    let who = tester(
+        &env,
+        &[],
+        &[vars[0], vars[2], ("GIT_CONFIG_GLOBAL", "/dev/null")],
+    );
+    assert_eq!(who["model"], "m-env", "{who}");
+}
+
+#[test]
+fn a_stored_reviewer_beats_the_env_for_the_agent_identity() {
+    let env = changed_branch();
+    let (run, pass) = started_pass(&env);
+    let reviewer = format!("{run}.{pass}.r1");
+    let vars = [
+        ("AGT_MODEL", "m-env"),
+        ("AGT_HARNESS", "h-env"),
+        ("AGT_SESSION", "s-env"),
+    ];
+    let comment = |vars: &[(&str, &str)]| {
+        let commented = env.run_with(
+            &["comment", "--body", "x", "--reviewer", &reviewer],
+            None,
+            vars,
+        );
+        commented["thread"]["comments"][0]["author"].clone()
+    };
+    let author = comment(&vars);
+    assert_eq!(author["model"], "m1", "{author}");
+    assert_eq!(author["harness"], "codex", "{author}");
+    assert!(author["session"].is_null(), "{author}");
+    // The stored harness is the detected one, so the environment fills the gap it leaves.
+    let author = comment(&[
+        ("AGT_MODEL", "m-env"),
+        ("AGT_HARNESS", "codex"),
+        ("AGT_SESSION", "s-env"),
+    ]);
+    assert_eq!(author["model"], "m1", "{author}");
+    assert_eq!(author["session"], "s-env", "{author}");
+    let author = comment(&CLAUDE_ENV);
+    assert_eq!(author["harness"], "codex", "{author}");
+    assert!(author["session"].is_null(), "{author}");
+    assert!(author["harness_version"].is_null(), "{author}");
+}
+
+#[test]
+fn claude_code_gives_harness_version_session_and_effort_only_to_its_own_harness() {
+    let env = changed_branch();
+    let who = tester(&env, &["--model", "m1"], &CLAUDE_ENV);
+    assert_eq!(who["harness"], "claude-code");
+    assert_eq!(who["harness_version"], "2.1.9");
+    assert_eq!(who["session"], "11111111-aaaa");
+    assert_eq!(who["effort"], "high");
+    // The model comes from a flag or AGT_MODEL, never from Claude Code's session.
+    let output = qa_with(&env, &["run", "start", "--effort", "max"], &CLAUDE_ENV);
+    assert_eq!(output.status.code(), Some(1));
+    let error = stderr(&output);
+    assert!(
+        error.contains("an agent author needs --model (or AGT_MODEL)"),
+        "{error}"
+    );
+    // Another harness takes none of Claude Code's version, session or effort.
+    let who = tester(
+        &env,
+        &["--model", "gpt-5", "--harness", "codex"],
+        &CLAUDE_ENV,
+    );
+    assert_eq!(who["harness"], "codex");
+    assert_eq!(who["effort"], "default");
+    assert!(who["harness_version"].is_null(), "{who}");
+    assert!(who["session"].is_null(), "{who}");
+    // So does an AGT_HARNESS that names another harness.
+    let mut vars = CLAUDE_ENV.to_vec();
+    vars.push(("AGT_HARNESS", "mine"));
+    let who = tester(&env, &["--model", "m1"], &vars);
+    assert_eq!(who["harness"], "mine");
+    assert_eq!(who["effort"], "default");
+    assert!(who["harness_version"].is_null(), "{who}");
+    assert!(who["session"].is_null(), "{who}");
+}
+
+#[test]
+fn a_claude_code_path_that_is_no_version_gives_no_harness_version() {
+    let env = changed_branch();
+    let mut vars = CLAUDE_ENV.to_vec();
+    vars.retain(|(name, _)| *name != "CLAUDE_CODE_EXECPATH");
+    vars.push(("CLAUDE_CODE_EXECPATH", "/usr/local/bin/claude"));
+    let who = tester(&env, &["--model", "m1"], &vars);
+    assert_eq!(who["harness"], "claude-code", "{who}");
+    assert_eq!(who["session"], "11111111-aaaa", "{who}");
+    assert!(who["harness_version"].is_null(), "{who}");
+}
+
+#[test]
+fn agt_variables_fill_for_a_flag_harness_unless_agt_harness_names_another() {
+    let env = changed_branch();
+    let flags = ["--model", "gpt-5", "--harness", "codex"];
+    let filled = |extra: &[(&str, &str)]| {
+        let mut vars = vec![
+            ("AGT_EFFORT", "xhigh"),
+            ("AGT_HARNESS_VERSION", "9.9"),
+            ("AGT_SESSION", "s1"),
+        ];
+        vars.extend_from_slice(extra);
+        tester(&env, &flags, &vars)
+    };
+    // No AGT_HARNESS: the variables fill what the flags leave.
+    let who = filled(&[]);
+    assert_eq!(who["effort"], "xhigh", "{who}");
+    assert_eq!(who["harness_version"], "9.9", "{who}");
+    assert_eq!(who["session"], "s1", "{who}");
+    // The same harness fills too.
+    let who = filled(&[("AGT_HARNESS", "codex")]);
+    assert_eq!(who["session"], "s1", "{who}");
+    // Another harness: the variables describe it, not the flag's.
+    let who = filled(&[("AGT_HARNESS", "mine")]);
+    assert_eq!(who["harness"], "codex", "{who}");
+    assert_eq!(who["effort"], "default", "{who}");
+    assert!(who["harness_version"].is_null(), "{who}");
+    assert!(who["session"].is_null(), "{who}");
+    // Under Claude Code the flag's harness takes the AGT_ variables but none of Claude Code's.
+    let mut vars = CLAUDE_ENV.to_vec();
+    vars.extend([("AGT_EFFORT", "xhigh"), ("AGT_SESSION", "s1")]);
+    let who = tester(&env, &flags, &vars);
+    assert_eq!(who["effort"], "xhigh", "{who}");
+    assert_eq!(who["session"], "s1", "{who}");
+    assert!(who["harness_version"].is_null(), "{who}");
 }

@@ -55,7 +55,8 @@ pub enum Command {
     Show { id: String },
     /// Report what is reviewed at a head. Never writes, unless `--sync` imports the PR/MR first.
     Status {
-        /// Commit to evaluate instead of the current head and work tree.
+        /// Commit to evaluate instead of the current head and work tree. Any commit works, even
+        /// on a branch target.
         #[arg(long)]
         head: Option<String>,
         /// Also print every commit, run and imported record.
@@ -164,8 +165,9 @@ pub struct SyncFirst {
 pub enum RunAction {
     /// End a run, record patch-ids for committed work and prune old targets.
     End {
+        /// The run to end [default: the target's only open run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         /// Reveal findings the blind reviewers agreed with, for the final record.
         #[arg(long, requires = "reveal_disagree")]
         reveal_agree: Option<u32>,
@@ -225,16 +227,18 @@ pub enum PassAction {
     /// Delete the open pass of a run, such as one started on the wrong range; it counts for
     /// nothing. A run left without passes is removed too.
     Abort {
+        /// The run [default: the target's only open run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         /// The open pass [default: the run's open pass].
         #[arg(long)]
         pass: Option<String>,
     },
     /// End a pass.
     End {
+        /// The run [default: the target's only open run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         #[arg(long)]
         pass: String,
         /// Freeze the pass's findings (blind review lock).
@@ -276,8 +280,8 @@ pub struct AuthorArgs {
     pub harness: Option<String>,
     #[arg(long)]
     pub harness_version: Option<String>,
-    /// Stored reviewer as `<run>.<pass>.<reviewer>`, such as `rv-7k2m.c1p0.r1`; fills model,
-    /// effort, harness and session from the stored pass.
+    /// A stored reviewer, as `<run>.<pass>.<reviewer>` (`rv-7k2m.c1p0.r1`) or a bare id that
+    /// one open pass has. It fills model, effort, harness and session.
     #[arg(long, value_name = "ID")]
     pub reviewer: Option<String>,
     /// The harness's id for the agent author, such as the main session's id; posted comments
@@ -570,8 +574,9 @@ pub enum QaRunAction {
     },
     /// End a QA run.
     End {
+        /// The run to end [default: the target's only open QA run].
         #[arg(long)]
-        run: String,
+        run: Option<String>,
         /// What the session spent, as a JSON array of `{"role", "tokens", "duration_ms",
         /// "tool_uses"}`, from a file or `-` for stdin.
         #[arg(long, value_name = "FILE")]
@@ -581,8 +586,9 @@ pub enum QaRunAction {
 
 #[derive(Args)]
 pub struct CheckArgs {
+    /// The QA run [default: the target's only open QA run].
     #[arg(long)]
-    pub run: String,
+    pub run: Option<String>,
     /// What was tested, such as `login with an expired password`. A later check of the same
     /// name replaces this one.
     #[arg(long)]

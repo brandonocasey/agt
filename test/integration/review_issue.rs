@@ -793,8 +793,8 @@ fn a_qa_command_its_target_refuses_links_no_issue() {
 const BAD_REVIEWERS: [(&str, &str); 3] = [
     (r#"[{"harness":"codex"}]"#, "needs a model"),
     (
-        r#"[{"id":"x1","model":"m1","harness":"codex"}]"#,
-        "reviewer id must look like",
+        r#"[{"id":"x.1","model":"m1","harness":"codex"}]"#,
+        "reviewer id must be lowercase letters",
     ),
     (
         r#"[{"id":"r1","model":"m1","harness":"codex"},{"id":"r1","model":"m1","harness":"codex"}]"#,
