@@ -168,8 +168,7 @@ fn timestamp_key(timestamp: &Value) -> String {
     }
 }
 
-/// A timestamp written as a number or as a string of digits and `.`: Unix seconds or, from
-/// 1e12 up, milliseconds.
+/// A number or string of digits and `.`: Unix seconds, or milliseconds from 1e12 up.
 fn epoch_number(timestamp: &Value) -> Option<f64> {
     match timestamp {
         Value::Number(number) => number.as_f64(),
@@ -196,9 +195,7 @@ fn is_epoch_text(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte == b'.')
 }
 
-/// A transcript timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`: numbers, also written as a string of
-/// digits, are Unix seconds or, from 1e12 up, milliseconds. A value that is no timestamp is
-/// returned as it is.
+/// Formats a timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`. Other values are returned unchanged.
 fn display_timestamp(timestamp: &Value) -> Value {
     let millis = epoch_number(timestamp).map(epoch_millis).or_else(|| {
         let micros = clock::parse_micros(timestamp.as_str()?)?;

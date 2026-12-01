@@ -1661,15 +1661,24 @@ of the human turns in Codex and Claude transcripts, prompt history files and
 index incrementally; `--rebuild`, a rewritten file or another index version scans again. Without
 a query and `--session` it prints the coverage as JSON (`updated_at`, the counts of files,
 turns and unreadable sources). With `--session ID` and no query it prints the session's
-sources and turn count and fails when the session is not found. With a query, given as the argument or
-as `--query` (not both), it prints up to `--limit` (1 to 1000, 20) user turns that contain the
-text, case-insensitively, newest first, with the turns around each, and the coverage as one JSON
-line on stderr. A `timestamp` stored as epoch seconds or milliseconds (a number or a string of
-digits) or as a date string prints as an RFC 3339 UTC string with milliseconds; any other value
-prints as the transcript wrote it. A subagent's user turns (Claude Code `isSidechain` records, Codex `subagent`
-rollouts) are what its parent sent, so they are not indexed as human turns. `--session` limits the
-search to that session, whose transcripts are found wherever they are, and turns a fork replays
-from its parent (marked `inherited`) are left out of a search without it.
+sources and turn count and fails when the session is not found.
+
+A query prints up to `--limit` (1 to 1000, 20) user turns that contain it. The query is the
+argument or `--query`, not both. Matches are case-insensitive, newest first, with the turns around
+each. The coverage is one JSON line on stderr.
+
+Epoch times and date strings print as RFC 3339 UTC with milliseconds. Epoch times are seconds or
+milliseconds, as a number or a string of digits. Other `timestamp` values print as the transcript
+wrote them.
+
+A subagent's own user turns are not indexed, since its parent sent them. This covers Claude Code
+`isSidechain` records and Codex `subagent` rollouts. Turns it inherits from its parent are still
+indexed.
+
+`--session` limits the search to that session, whose transcripts are found wherever they are. A
+search without it leaves out inherited turns, which a fork replays from its parent (marked
+`inherited`).
+
 There is no limit on files or bytes: a run reads every transcript, and the coverage has no
 scan or byte limit fields.
 
