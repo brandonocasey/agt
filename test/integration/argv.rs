@@ -3,7 +3,7 @@
 use std::fs;
 use std::process::Output;
 
-use crate::support::Env;
+use crate::support::{Env, numbered};
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
@@ -131,4 +131,73 @@ fn a_value_that_starts_with_a_dash_gets_no_hint() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(!stderr(&output).contains("hint:"), "{}", stderr(&output));
+}
+
+#[test]
+fn a_valid_quoted_equals_flag_gets_no_hint() {
+    let env = Env::new();
+    let attached = format!("--directory={}", env.path("some dir").display());
+    let output = env
+        .bin(&env.repo)
+        .args(["worktree", "list", &attached, "--bogus"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let text = stderr(&output);
+    assert!(text.contains("unexpected argument"), "{text}");
+    assert!(!text.contains("hint:"), "{text}");
+}
+
+#[test]
+fn an_equals_value_with_spaces_stays_whole_beside_a_joined_flag() {
+    let env = Env::with_branch();
+    env.write("a.txt", &numbered(10, &[(3, "three")]));
+    env.commit_all("change");
+    env.run(&[
+        "comment",
+        "--body",
+        "Why three?",
+        "--path",
+        "a.txt",
+        "--line",
+        "3",
+    ]);
+
+    let joined = "--fixed HEAD";
+    let output = env.exec(&["resolve", "h1", "--reply=Fixed now", joined], None, &[]);
+
+    let text = stderr(&output);
+    assert!(output.status.success(), "{text}");
+    assert_eq!(
+        text,
+        format!("agt: note: split {joined:?} into separate arguments (zsh does not split $VAR)\n")
+    );
+    let shown = env.run(&["show", "h1"]);
+    assert_eq!(
+        shown["thread"]["comments"][1]["body"], "Fixed now",
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_joined_looking_argument_after_the_separator_reaches_the_command_intact() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("base");
+    let record = env.path("args");
+    let script = format!("printf '%s' \"$1\" > {}", record.display());
+
+    let output = env
+        .bin(&env.repo)
+        .args(["check", "run", "--name test"])
+        .args(["--", "sh", "-c", &script, "sh", "--flag a b"])
+        .output()
+        .unwrap();
+
+    let text = stderr(&output);
+    assert!(output.status.success(), "{text}");
+    assert_eq!(fs::read_to_string(&record).unwrap(), "--flag a b");
+    assert!(text.contains("note: split \"--name test\""), "{text}");
+    assert!(!text.contains("note: split \"--flag a b\""), "{text}");
 }

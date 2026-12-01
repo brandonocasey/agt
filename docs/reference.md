@@ -57,7 +57,7 @@ A relative `DIR` is taken from the directory agt started in.
 A missing `DIR` is an error.
 Relative path arguments, such as the files of `agt secrets`, are taken from `DIR`.
 
-When agt rejects an unknown argument, it splits each argument that starts with a long flag and holds whitespace (`"--directory /repo"` from an unquoted zsh `$VAR`), parses again, and notes the split on stderr.
+When agt rejects an unknown argument, it splits each argument that starts with a long flag and holds whitespace (`"--directory /repo"` from an unquoted zsh `$VAR`), parses again, and notes the split on stderr. An argument whose first word has an `=` (`"--reply=Fixed now"`) is one valid argument and stays whole. Arguments after `--` are never split.
 
 After the `--` of `agt wait`, `-C` belongs to the command that `wait` runs.
 
