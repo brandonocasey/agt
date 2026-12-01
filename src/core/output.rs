@@ -54,33 +54,47 @@ fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     })
 }
 
-/// `output` reduced to the value at `path`, for `--pick`: a string prints raw, a number or a
-/// boolean as text and an object or array as compact JSON. Text that is not a JSON document is left as it is.
-pub fn pick(output: Output, path: &str) -> Result<Output> {
-    match output {
-        Output::Json(value) => {
-            let found = lookup(&value, path).ok_or_else(|| {
-                let keys = match &value {
-                    Value::Object(map) => {
-                        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
-                        format!("top-level keys: {}", keys.join(", "))
-                    }
-                    _ => "the output is not an object".to_owned(),
-                };
-                Error(format!("--pick {path}: not found; {keys}"))
-            })?;
-            Ok(Output::Text(match found {
-                Value::String(text) => format!("{text}\n"),
-                other => format!("{other}\n"),
-            }))
-        }
+/// The text `--pick` prints for the value at `path` of `value`: a string raw, a number or a
+/// boolean as text and an object or array as compact JSON.
+fn pick_value(value: &Value, path: &str) -> Result<String> {
+    let Some(found) = lookup(value, path) else {
+        let keys = match value {
+            Value::Object(map) => {
+                let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+                format!("top-level keys: {}", keys.join(", "))
+            }
+            _ => "the output is not an object".to_owned(),
+        };
+        return Err(Error(format!("--pick {path}: not found; {keys}")));
+    };
+    Ok(match found {
+        Value::String(text) => format!("{text}\n"),
+        other => format!("{other}\n"),
+    })
+}
+
+/// `output` reduced to the value at `path`, for `--pick`. Text that is not a JSON document is
+/// left as it is. When `path` names nothing, the error goes to stderr and the whole `output`
+/// prints with exit status 1, because the command has already done its work.
+pub fn pick(output: Output, path: &str) -> Output {
+    if let Output::Report(inner, code) = output {
+        return Output::Report(Box::new(pick(*inner, path)), code);
+    }
+    let picked = match &output {
+        Output::Json(value) => pick_value(value, path),
         // Some commands render their JSON document to text first.
-        Output::Text(text) => match serde_json::from_str::<Value>(&text) {
-            Ok(value @ (Value::Object(_) | Value::Array(_))) => pick(Output::Json(value), path),
-            _ => Ok(Output::Text(text)),
+        Output::Text(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value @ (Value::Object(_) | Value::Array(_))) => pick_value(&value, path),
+            _ => return output,
         },
-        Output::Report(inner, code) => Ok(Output::Report(Box::new(pick(*inner, path)?), code)),
-        other => Ok(other),
+        _ => return output,
+    };
+    match picked {
+        Ok(text) => Output::Text(text),
+        Err(error) => {
+            eprintln!("agt: error: {error}");
+            output.exiting(1)
+        }
     }
 }
 

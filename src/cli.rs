@@ -103,10 +103,10 @@ pub fn run(cli: Cli) -> Result<Output> {
             .map_err(ctx(format!("cannot change to {}", directory.display())))?;
     }
     let output = dispatch(cli.command)?;
-    match &cli.pick {
+    Ok(match &cli.pick {
         Some(path) => pick(output, path),
-        None => Ok(output),
-    }
+        None => output,
+    })
 }
 
 fn dispatch(command: Command) -> Result<Output> {

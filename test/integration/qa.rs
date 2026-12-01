@@ -417,10 +417,23 @@ fn pick_prints_one_field_of_the_json_result() {
     );
     let flag = picked(&["status", "--pick", "qa.approved"]);
     assert_eq!(flag, "false\n");
-    let error = qa_fail(&env, &["list", "--pick", "runs.9.id"]);
+    // A miss still prints the whole result, so a write's id is not lost, then exits 1.
+    let started = exec(&env, &["run", "start", "--pick", "no.such.field"]);
+    assert_eq!(started.status.code(), Some(1));
+    let error = String::from_utf8(started.stderr).unwrap();
+    assert!(error.contains("no.such.field"), "{error}");
+    assert!(error.contains("top-level keys: "), "{error}");
+    let document: Value = serde_json::from_slice(&started.stdout).unwrap();
+    assert!(
+        document["id"].as_str().unwrap().starts_with("qa-"),
+        "{document}"
+    );
+    let listed = exec(&env, &["list", "--pick", "runs.9.id"]);
+    assert_eq!(listed.status.code(), Some(1));
+    let document: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(document["runs"].is_array(), "{document}");
+    let error = String::from_utf8(listed.stderr).unwrap();
     assert!(error.contains("runs.9.id"), "{error}");
-    assert!(error.contains("top-level keys:"), "{error}");
-    assert!(error.contains("runs"), "{error}");
 }
 
 /// A review run with no findings, linked to PR 42, then an ended QA run with one failing check

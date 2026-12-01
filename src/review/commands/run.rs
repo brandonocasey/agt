@@ -765,7 +765,7 @@ fn store_findings(
 /// Stores each reported usage on the reviewer it names in the pass.
 fn record_usage(pass: &mut Pass, usage: &[UsageInput], pass_id: &str) -> Result<()> {
     for spent in usage {
-        let id = spent.who.as_str();
+        let id = spent.reviewer.as_str();
         let reviewer = pass
             .reviewers
             .iter_mut()

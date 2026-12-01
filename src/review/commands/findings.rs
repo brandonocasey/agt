@@ -164,7 +164,7 @@ fn expand_reviewer_id(target: &Target, id: &str) -> Result<String> {
 
 /// The identity of the agent that no flag names, when the environment names one in full.
 fn detected_author(target: &Target, workflow: Workflow) -> Result<Author> {
-    let found = harness::current(true);
+    let found = harness::current();
     match (found.model, found.harness) {
         (Some(model), Some(harness)) => Ok(Author::Agent {
             model,
@@ -270,10 +270,9 @@ pub(super) fn author(
         _ => needs_agent_flag(target, flag, workflow),
     };
     // Flags, then the stored reviewer, then the environment and Claude Code; each fills only a gap.
-    let flagged = flag_identity(args).or(stored_identity(stored));
-    let identity = flagged
-        .clone()
-        .or(harness::current(flagged.model.is_none()));
+    let identity = flag_identity(args)
+        .or(stored_identity(stored))
+        .or_detected(harness::current());
     Ok(Author::Agent {
         model: identity.model.ok_or_else(|| needs("--model"))?,
         effort: identity.effort.unwrap_or_else(|| "default".to_owned()),

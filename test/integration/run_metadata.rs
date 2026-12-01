@@ -1026,7 +1026,8 @@ fn usage_takes_reviewer_or_role_as_one_field() {
         ],
         Some(r#"{"findings":[],"usage":[{"tokens":10}]}"#),
     );
-    assert!(error.contains("missing field `who`"), "{error}");
+    assert!(error.contains("missing field `reviewer`"), "{error}");
+    assert!(!error.contains("`who`"), "{error}");
     assert!(
         error.contains("each entry takes reviewer or role"),
         "{error}"
@@ -1128,7 +1129,9 @@ fn head_on_a_branch_target_is_accepted_by_pass_start_and_run_end_only_at_the_bra
     );
 }
 
-const CLAUDE_ENV: [(&str, &str); 4] = [
+/// What Claude Code 2.1.333 sets for every command of its main session and its sub-agents.
+const CLAUDE_ENV: [(&str, &str); 5] = [
+    ("AI_AGENT", "claude-code_2-1-333_agent"),
     ("CLAUDECODE", "1"),
     ("CLAUDE_CODE_EXECPATH", "/opt/claude/versions/2.1.9"),
     ("CLAUDE_CODE_SESSION_ID", "11111111-aaaa"),
@@ -1198,84 +1201,65 @@ fn a_stored_reviewer_beats_the_env_for_the_agent_identity() {
         ("AGT_HARNESS", "h-env"),
         ("AGT_SESSION", "s-env"),
     ];
-    let commented = env.run_with(
-        &["comment", "--body", "x", "--reviewer", &reviewer],
-        None,
-        &vars,
-    );
-    let author = &commented["thread"]["comments"][0]["author"];
+    let comment = |vars: &[(&str, &str)]| {
+        let commented = env.run_with(
+            &["comment", "--body", "x", "--reviewer", &reviewer],
+            None,
+            vars,
+        );
+        commented["thread"]["comments"][0]["author"].clone()
+    };
+    let author = comment(&vars);
     assert_eq!(author["model"], "m1", "{author}");
     assert_eq!(author["harness"], "codex", "{author}");
-    assert_eq!(
-        author["session"], "s-env",
-        "a gap the stored reviewer leaves"
-    );
+    assert!(author["session"].is_null(), "{author}");
+    // The stored harness is the detected one, so the environment fills the gap it leaves.
+    let author = comment(&[
+        ("AGT_MODEL", "m-env"),
+        ("AGT_HARNESS", "codex"),
+        ("AGT_SESSION", "s-env"),
+    ]);
+    assert_eq!(author["model"], "m1", "{author}");
+    assert_eq!(author["session"], "s-env", "{author}");
+    let author = comment(&CLAUDE_ENV);
+    assert_eq!(author["harness"], "codex", "{author}");
+    assert!(author["session"].is_null(), "{author}");
+    assert!(author["harness_version"].is_null(), "{author}");
 }
 
 #[test]
-fn claude_code_gives_harness_version_session_and_effort() {
+fn claude_code_gives_harness_version_session_and_effort_only_to_its_own_harness() {
     let env = changed_branch();
     let who = tester(&env, &["--model", "m1"], &CLAUDE_ENV);
     assert_eq!(who["harness"], "claude-code");
     assert_eq!(who["harness_version"], "2.1.9");
     assert_eq!(who["session"], "11111111-aaaa");
     assert_eq!(who["effort"], "high");
-    // AGT_* wins over detection; a path that is no version gives none.
-    let mut vars = CLAUDE_ENV.to_vec();
-    vars.push(("AGT_HARNESS", "mine"));
-    vars[1] = ("CLAUDE_CODE_EXECPATH", "/opt/claude/bin/claude");
-    let who = tester(&env, &["--model", "m1"], &vars);
-    assert_eq!(who["harness"], "mine");
-    assert!(who.get("harness_version").is_none() || who["harness_version"].is_null());
-}
-
-fn write_transcript(env: &Env, session: &str, models: &[&str]) {
-    let dir = env.path("home").join(".claude/projects/-repo");
-    fs::create_dir_all(&dir).unwrap();
-    let lines: Vec<String> = models
-        .iter()
-        .map(|model| format!(r#"{{"type":"assistant","message":{{"model":"{model}"}}}}"#))
-        .collect();
-    fs::write(
-        dir.join(format!("{session}.jsonl")),
-        lines.join("\n") + "\n",
-    )
-    .unwrap();
-}
-
-#[test]
-fn the_model_comes_from_the_last_assistant_record_of_the_main_session() {
-    let env = changed_branch();
-    write_transcript(&env, "11111111-aaaa", &["old-model", "new-model"]);
-    let who = tester(&env, &["--effort", "max"], &CLAUDE_ENV);
-    assert_eq!(who["model"], "new-model");
-    assert_eq!(who["harness"], "claude-code");
-    // AGT_MODEL and `--model` beat the transcript.
-    let mut vars = CLAUDE_ENV.to_vec();
-    vars.push(("AGT_MODEL", "m-env"));
-    assert_eq!(tester(&env, &["--effort", "max"], &vars)["model"], "m-env");
-    assert_eq!(tester(&env, &["--model", "m1"], &CLAUDE_ENV)["model"], "m1");
-}
-
-#[test]
-fn a_subagent_never_takes_its_parents_model() {
-    let env = changed_branch();
-    write_transcript(&env, "11111111-aaaa", &["parent-model"]);
-    let mut vars = CLAUDE_ENV.to_vec();
-    vars.push(("AI_AGENT", "claude-code_2-1-333_agent"));
-    let output = qa_with(&env, &["run", "start", "--effort", "max"], &vars);
+    // The model comes from a flag or AGT_MODEL, never from Claude Code's session.
+    let output = qa_with(&env, &["run", "start", "--effort", "max"], &CLAUDE_ENV);
     assert_eq!(output.status.code(), Some(1));
     let error = stderr(&output);
     assert!(
         error.contains("an agent author needs --model (or AGT_MODEL)"),
         "{error}"
     );
-    vars.push(("AGT_MODEL", "sub-model"));
-    assert_eq!(
-        tester(&env, &["--effort", "max"], &vars)["model"],
-        "sub-model"
+    // Another harness takes none of Claude Code's version, session or effort.
+    let who = tester(
+        &env,
+        &["--model", "gpt-5", "--harness", "codex"],
+        &CLAUDE_ENV,
     );
-    // Outside Claude Code nothing is detected.
-    let output = qa_with(&env, &["run", "start", "--effort", "max"], &[]);
-    assert!(stderr(&output).contains("AGT_MODEL"), "{}", stderr(&output));
+    assert_eq!(who["harness"], "codex");
+    assert_eq!(who["effort"], "default");
+    assert!(who["harness_version"].is_null(), "{who}");
+    assert!(who["session"].is_null(), "{who}");
+    // So does an AGT_HARNESS that names another harness, and a path that is no version gives none.
+    let mut vars = CLAUDE_ENV.to_vec();
+    vars.push(("AGT_HARNESS", "mine"));
+    vars[3] = ("CLAUDE_CODE_EXECPATH", "/opt/claude/bin/claude");
+    let who = tester(&env, &["--model", "m1"], &vars);
+    assert_eq!(who["harness"], "mine");
+    assert_eq!(who["effort"], "default");
+    assert!(who["harness_version"].is_null(), "{who}");
+    assert!(who["session"].is_null(), "{who}");
 }

@@ -53,7 +53,7 @@ pub(super) fn read_role_usage(source: &Path) -> Result<Vec<RoleUsage>> {
     Ok(inputs
         .iter()
         .map(|input| RoleUsage {
-            role: input.who.clone(),
+            role: input.reviewer.clone(),
             usage: input.usage(),
         })
         .collect())
@@ -68,8 +68,8 @@ pub(super) const USAGE_FIELDS: &str =
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UsageInput {
-    #[serde(alias = "reviewer", alias = "role")]
-    pub(super) who: String,
+    #[serde(alias = "role")]
+    pub(super) reviewer: String,
     pub(super) tokens: Option<u64>,
     pub(super) duration_ms: Option<u64>,
     pub(super) tool_uses: Option<u64>,
