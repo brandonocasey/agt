@@ -91,7 +91,7 @@ mod os {
         fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
-    pub fn read(pid: i32) -> Option<Proc> {
+    pub fn read(pid: i32) -> Option<(Proc, Vec<String>)> {
         use std::os::unix::fs::MetadataExt;
         let dir = format!("/proc/{pid}");
         if fs::metadata(&dir).ok()?.uid() != unsafe { libc::getuid() } {
@@ -113,12 +113,13 @@ mod os {
         let start = boot_time()? + i64::try_from(ticks / per_sec).ok()?;
         let environ = fs::read(format!("{dir}/environ")).unwrap_or_default();
         let claude_pid = super::claude_pid(environ.split(|byte| *byte == 0));
-        let args = super::command_line(
+        let argv = super::argv(
             fs::read(format!("{dir}/cmdline"))
                 .unwrap_or_default()
                 .split(|byte| *byte == 0),
         );
-        Some(Proc {
+        let args = argv.join(" ");
+        let proc = Proc {
             pid,
             ppid,
             start,
@@ -130,7 +131,8 @@ mod os {
             cmd: super::shorten(&args),
             args,
             claude_pid,
-        })
+        };
+        Some((proc, argv))
     }
 
     #[cfg(test)]
@@ -326,7 +328,7 @@ mod os {
         Ok(path)
     }
 
-    pub fn read(pid: i32) -> Option<Proc> {
+    pub fn read(pid: i32) -> Option<(Proc, Vec<String>)> {
         let info = info(pid)?;
         // An exited process waiting for its parent to reap it is gone, not running.
         if info.pbi_status == libc::SZOMB {
@@ -337,11 +339,12 @@ mod os {
         }
         let (argv, env) = args(pid);
         let claude_pid = super::claude_pid(env.iter().map(Vec::as_slice));
-        let line = super::command_line(argv.iter().map(Vec::as_slice));
+        let argv = super::argv(argv.iter().map(Vec::as_slice));
+        let line = argv.join(" ");
         let comm = unsafe { CStr::from_ptr(info.pbi_comm.as_ptr()) }
             .to_string_lossy()
             .into_owned();
-        Some(Proc {
+        let proc = Proc {
             pid,
             ppid: i32::try_from(info.pbi_ppid).ok()?,
             start: i64::try_from(info.pbi_start_tvsec).ok()?,
@@ -350,7 +353,8 @@ mod os {
             cmd: super::shorten(&line),
             args: line,
             claude_pid,
-        })
+        };
+        Some((proc, argv))
     }
 }
 
@@ -360,12 +364,12 @@ pub fn cwds_checked() -> std::io::Result<Vec<(i32, PathBuf)>> {
     os::cwds()
 }
 
-fn command_line<'a>(parts: impl Iterator<Item = &'a [u8]>) -> String {
+/// The non-empty elements of a process's argv, from the NUL-separated `parts`.
+fn argv<'a>(parts: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
     parts
         .filter(|part| !part.is_empty())
-        .map(String::from_utf8_lossy)
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
 }
 
 fn shorten(args: &str) -> String {
@@ -387,6 +391,11 @@ pub fn own_claude_pid() -> Option<i32> {
 }
 
 pub fn read(pid: i32) -> Option<Proc> {
+    read_argv(pid).map(|(proc, _)| proc)
+}
+
+/// `read`, plus the process's argv elements, which `Proc::args` joins with spaces.
+pub fn read_argv(pid: i32) -> Option<(Proc, Vec<String>)> {
     os::read(pid)
 }
 

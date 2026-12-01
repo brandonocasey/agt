@@ -106,13 +106,14 @@ fn file_matches(pattern: &Regex, file: &Path) -> bool {
         && std::fs::read(file).is_ok_and(|bytes| pattern.is_match(&String::from_utf8_lossy(&bytes)))
 }
 
-/// Whether `proc` is an `agt wait` started by the `agt` program named `agt_comm`, skipping the
-/// global `-C DIR` before the subcommand.
-fn is_agt_wait(proc: &Proc, agt_comm: &str) -> bool {
+/// Whether `proc`, with the argv elements `argv`, is an `agt wait` started by the `agt` program
+/// named `agt_comm`, skipping the global `-C DIR` before the subcommand. `argv` is not the
+/// space-joined `Proc::args`, which cannot tell `-C "my dir"` from two words.
+fn is_agt_wait(proc: &Proc, argv: &[String], agt_comm: &str) -> bool {
     if proc.comm != agt_comm {
         return false;
     }
-    let mut words = proc.args.split(' ').skip(1);
+    let mut words = argv.iter().map(String::as_str).skip(1);
     while let Some(word) = words.next() {
         if matches!(word, "-C" | "--directory") {
             words.next();
@@ -124,17 +125,18 @@ fn is_agt_wait(proc: &Proc, agt_comm: &str) -> bool {
 }
 
 /// Whether no process that `ignored` leaves in `pids` has a command line matching `pattern`.
+/// `ignored` gets each process and its argv elements.
 /// A process table that could not be read is an error, never an empty one.
 fn none_matching(
     pattern: &Regex,
-    ignored: impl Fn(&Proc) -> bool,
+    ignored: impl Fn(&Proc, &[String]) -> bool,
     pids: std::io::Result<Vec<i32>>,
 ) -> std::io::Result<bool> {
     Ok(!pids?
         .into_iter()
-        .filter_map(agents::read)
-        .filter(|proc| !ignored(proc))
-        .any(|proc| pattern.is_match(&proc.args)))
+        .filter_map(agents::read_argv)
+        .filter(|(proc, argv)| !ignored(proc, argv))
+        .any(|(proc, _)| pattern.is_match(&proc.args)))
 }
 
 fn passes(check: &[OsString], deadline: Instant) -> bool {
@@ -184,8 +186,9 @@ pub fn run(cli: Cli) -> Result<Output> {
                 Condition::Match(pattern, file) => file_matches(pattern, file),
                 Condition::Gone(pid) => agents::is_gone(*pid),
                 Condition::GoneMatching(pattern) => {
-                    let ignored =
-                        |proc: &Proc| skip.contains(&proc.pid) || is_agt_wait(proc, &agt_comm);
+                    let ignored = |proc: &Proc, argv: &[String]| {
+                        skip.contains(&proc.pid) || is_agt_wait(proc, argv, &agt_comm)
+                    };
                     none_matching(pattern, ignored, agents::pids_checked()).unwrap_or_else(
                         |error| {
                             if !warned {
@@ -216,7 +219,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 mod tests {
     use super::*;
 
-    fn proc(comm: &str, args: &str) -> Proc {
+    fn proc(comm: &str) -> Proc {
         Proc {
             pid: 1,
             ppid: 0,
@@ -224,7 +227,7 @@ mod tests {
             start_key: 0,
             comm: comm.into(),
             cmd: String::new(),
-            args: args.into(),
+            args: String::new(),
             claude_pid: None,
         }
     }
@@ -233,23 +236,31 @@ mod tests {
     fn an_unreadable_process_table_is_not_an_empty_one() {
         let anything = Regex::new("x").unwrap();
         let unreadable = Err(std::io::Error::other("no process table"));
-        assert!(none_matching(&anything, |_| false, unreadable).is_err());
-        assert!(none_matching(&anything, |_| false, Ok(Vec::new())).unwrap());
+        assert!(none_matching(&anything, |_, _| false, unreadable).is_err());
+        assert!(none_matching(&anything, |_, _| false, Ok(Vec::new())).unwrap());
     }
 
     #[test]
     fn agt_wait_is_found_after_global_options() {
         for (args, expected) in [
-            ("agt wait --gone-matching x", true),
-            ("/bin/agt -C /tmp/a wait -- true", true),
-            ("agt --directory d wait", true),
-            ("agt --offline wait", true),
-            ("agt ci wait x", false),
-            ("agt wait", true),
-            ("agt", false),
+            (&["agt", "wait", "--gone-matching", "x"][..], true),
+            (&["/bin/agt", "-C", "/tmp/a", "wait", "--", "true"], true),
+            (&["agt", "-C", "/tmp/my dir", "wait"], true),
+            (&["agt", "--directory", "d", "wait"], true),
+            (&["agt", "--offline", "wait"], true),
+            (&["agt", "ci", "wait", "x"], false),
+            (&["agt", "-C", "wait"], false),
+            (&["agt", "wait"], true),
+            (&["agt"], false),
         ] {
-            assert_eq!(is_agt_wait(&proc("agt", args), "agt"), expected, "{args}");
+            let argv: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            assert_eq!(
+                is_agt_wait(&proc("agt"), &argv, "agt"),
+                expected,
+                "{args:?}"
+            );
         }
-        assert!(!is_agt_wait(&proc("sh", "agt wait"), "agt"));
+        let argv = vec!["agt".to_owned(), "wait".to_owned()];
+        assert!(!is_agt_wait(&proc("sh"), &argv, "agt"));
     }
 }

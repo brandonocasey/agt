@@ -272,22 +272,32 @@ fn gone_matching_waits_for_no_process_with_the_command_line() {
 fn gone_matching_ignores_other_agt_wait_processes() {
     let env = Env::new();
     let marker = format!("agt-wait-marker-{}", std::process::id());
-    // Another wait whose command line holds the marker and which stays running.
-    let mut other = env
-        .bin(&env.repo)
-        .args([
-            "wait",
-            "--timeout",
-            "30",
-            "--exists",
-            &format!("/nonexistent/{marker}"),
-        ])
-        .spawn()
-        .unwrap();
-    let (code, out) = wait_1s(&env, &["--gone-matching", &marker]);
-    other.kill().unwrap();
-    other.wait().unwrap();
-    assert_eq!((code, out.starts_with(DONE)), (Some(0), true), "{out}");
+    // A directory whose name holds a space keeps `-C DIR` one argv element.
+    let spaced = env.repo.join("my dir");
+    std::fs::create_dir_all(&spaced).unwrap();
+    for global in [&[][..], &["-C", spaced.to_str().unwrap()]] {
+        // Another wait whose command line holds the marker and which stays running.
+        let mut other = env
+            .bin(&env.repo)
+            .args(global)
+            .args([
+                "wait",
+                "--timeout",
+                "30",
+                "--exists",
+                &format!("/nonexistent/{marker}"),
+            ])
+            .spawn()
+            .unwrap();
+        let (code, out) = wait_1s(&env, &["--gone-matching", &marker]);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(
+            (code, out.starts_with(DONE)),
+            (Some(0), true),
+            "{global:?}: {out}"
+        );
+    }
 }
 
 #[test]
