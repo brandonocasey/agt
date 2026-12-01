@@ -720,7 +720,7 @@ fn an_agent_author_error_lists_the_open_pass_reviewers() {
             )),
             "{error}"
         );
-        assert!(!error.contains("open pass"), "no pass is open: {error}");
+        assert!(!error.contains("candidates"), "no pass is open: {error}");
     }
     let started = env.run_stdin(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
@@ -728,7 +728,7 @@ fn an_agent_author_error_lists_the_open_pass_reviewers() {
     );
     let run = started["run"].as_str().unwrap();
     let pass = started["pass"]["id"].as_str().unwrap();
-    let listed = format!("the open pass has {run}.{pass}.r1, {run}.{pass}.r2");
+    let listed = format!("candidates: {run}.{pass}.r1, {run}.{pass}.r2");
     for (flags, flag) in [(no_model, "--model"), (no_harness, "--harness")] {
         let error = env.fail(&flags, None);
         assert!(
@@ -741,7 +741,7 @@ fn an_agent_author_error_lists_the_open_pass_reviewers() {
     }
     env.run(&["pass", "end", "--run", run, "--pass", pass]);
     let error = env.fail(&no_model, None);
-    assert!(!error.contains("open pass"), "the pass ended: {error}");
+    assert!(!error.contains("candidates"), "the pass ended: {error}");
 }
 
 #[test]
@@ -761,7 +761,7 @@ fn a_qa_agent_author_error_names_model_and_harness_not_reviewer() {
         "{error}"
     );
     assert!(!error.contains("--reviewer"), "{error}");
-    assert!(!error.contains("open pass"), "{error}");
+    assert!(!error.contains("candidates"), "{error}");
 }
 
 #[test]
@@ -779,7 +779,7 @@ fn no_author_names_the_human_and_the_agent_route() {
     for args in &commands {
         let error = env.fail(args, None);
         assert!(error.contains(review), "{args:?}: {error}");
-        assert!(!error.contains("open pass"), "{args:?}: {error}");
+        assert!(!error.contains("candidates"), "{args:?}: {error}");
     }
     let qa_message = "no author: a human passes --author or sets git user.name; \
                       an agent author needs --model (or AGT_MODEL); QA takes --model and --harness";
@@ -795,7 +795,15 @@ fn no_author_names_the_human_and_the_agent_route() {
     let (run, pass) = started_pass(&env);
     let error = env.fail(&commands[0], None);
     assert!(
-        error.contains(&format!("{review}; the open pass has {run}.{pass}.r1")),
+        error.contains(&format!("{review}; candidates: {run}.{pass}.r1")),
+        "{error}"
+    );
+    let (other, other_pass) = started_pass(&env);
+    let error = env.fail(&commands[0], None);
+    assert!(
+        error.contains(&format!(
+            "{review}; candidates: {run}.{pass}.r1, {other}.{other_pass}.r1"
+        )),
         "{error}"
     );
 }
@@ -816,7 +824,7 @@ fn an_open_pass_without_reviewers_leaves_no_dangling_list() {
 fn an_empty_author_or_fixed_says_it_is_empty() {
     let env = changed_branch();
     env.run(&["comment", "--body", "t", "--author", "bob"]);
-    let cases: [(&[&str], &str); 3] = [
+    let cases: [(&[&str], &str); 4] = [
         (
             &["comment", "--body", "x", "--author", ""],
             "--author must not be empty",
@@ -829,6 +837,10 @@ fn an_empty_author_or_fixed_says_it_is_empty() {
             &["resolve", "h1", "--fixed", ""],
             "--fixed must not be empty",
         ),
+        (
+            &["comment", "--body", "x", "--reviewer", ""],
+            "--reviewer must not be empty",
+        ),
     ];
     for (args, expected) in cases {
         let error = env.fail(args, None);
@@ -839,6 +851,13 @@ fn an_empty_author_or_fixed_says_it_is_empty() {
 #[test]
 fn a_bare_reviewer_id_expands_to_the_only_open_pass_that_has_it() {
     let env = changed_branch();
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", "fix"], None);
+    assert!(
+        error.trim_end().ends_with(
+            "--reviewer fix: no open pass has that reviewer; name one as <run>.<pass>.<reviewer>"
+        ),
+        "{error}"
+    );
     let first = env.run_stdin(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
         r#"[{"model":"m1","harness":"codex"},{"model":"m2","harness":"codex"}]"#,
@@ -882,6 +901,25 @@ fn a_bare_reviewer_id_expands_to_the_only_open_pass_that_has_it() {
             && error.contains(".r1"),
         "{error}"
     );
+    let short = format!("{run}.{pass}");
+    let error = env.fail(&["comment", "--body", "x", "--reviewer", &short], None);
+    assert!(
+        error.contains(&format!(
+            "--reviewer {short}: must be <run>.<pass>.<reviewer>"
+        )),
+        "{error}"
+    );
+    let missing = format!("{run}.{pass}.r9");
+    let args = ["comment", "--body", "x", "--reviewer", &missing];
+    let error = env.fail(&args, None);
+    assert!(
+        error.contains(&format!(
+            "--reviewer {missing}: pass {run}.{pass} has no reviewer r9 (it has r1, r2); an agent author needs --model"
+        )),
+        "{error}"
+    );
+    let named = env.run(&[&args[..], &["--model", "m9", "--harness", "codex"]].concat());
+    assert_eq!(named["thread"]["comments"][0]["author"]["reviewer"], "r9");
     let long = "x".repeat(60);
     let error = env.fail(&["comment", "--body", "x", "--reviewer", &long], None);
     assert!(

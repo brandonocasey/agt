@@ -337,7 +337,9 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   `--reviewer <run>.<pass>.<id>` (such as `rv-7k2m.c1p0.r1`) names a reviewer of a stored
   pass and fills the rest from it, and records that run, pass and reviewer on the author. A bare id (`r1`, `fix`) expands to
   `<run>.<pass>.<id>` when the target has exactly one open pass whose reviewers include it; with none or several the
-  error lists the candidates (a long list is cut at 200 characters, and the id at 40); `--session` is the harness's id for the agent,
+  error says so and, when there are any, ends `; candidates: <run>.<pass>.<id>, ...` (a long list is cut at 200 characters, and the id at 40);
+  an empty `--reviewer` fails as empty, and an id that is neither bare nor `<run>.<pass>.<id>` fails with `--reviewer <id>: must be <run>.<pass>.<reviewer>...`;
+  a full id whose pass has no such reviewer is accepted when the flags give `--model` and `--harness`, and otherwise the error names the pass's reviewers; `--session` is the harness's id for the agent,
   such as the main session's. An agent author that lacks a required flag fails with an error that names `--reviewer` and the `AGT_*` variable.
   Order: a flag, then the stored reviewer `--reviewer` names, then `AGT_MODEL`, `AGT_EFFORT`, `AGT_HARNESS`,
   `AGT_HARNESS_VERSION` and `AGT_SESSION`, then what Claude Code gives: with `CLAUDECODE=1`, the harness `claude-code`,
@@ -347,7 +349,7 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   never conflicts with it. With no flag and no git `user.name`, an environment that names a model and a harness is the
   author. A Claude Code sub-agent shares its parent's session id and agt cannot tell which transcript is its own, so a
   sub-agent has no detected model: set `AGT_MODEL`. Codex is not detected.
-  With an open pass that has reviewers, the error also lists them as `<run>.<pass>.<id>`. With no flag and no git `user.name`
+  With open passes that have reviewers, the error ends `; candidates: <run>.<pass>.<id>, ...` listing them all, across passes. With no flag and no git `user.name`
   and no environment that names an agent, the error names both routes: `--author` or git `user.name` for a human, and `--model`
   (or `AGT_MODEL`) or a stored `--reviewer` for an agent (QA names `--model` and `--harness`). An empty `--author` or `--fixed` fails as empty. With no author flags the author is the forge login that
   `sync` last authenticated as for this repository, else git `user.name`,

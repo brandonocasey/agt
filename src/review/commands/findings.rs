@@ -93,16 +93,16 @@ fn open_reviewers(target: &Target) -> Vec<ReviewerId<'_>> {
         .collect()
 }
 
-fn reviewer_list(ids: &[ReviewerId]) -> String {
+/// `; candidates: <run>.<pass>.<reviewer>, ...` for `ids`, cut at 200 characters; empty for none.
+fn candidates_suffix(ids: &[ReviewerId]) -> String {
+    if ids.is_empty() {
+        return String::new();
+    }
     let full: Vec<String> = ids
         .iter()
         .map(|(run, pass, reviewer)| format!("{run}.{pass}.{reviewer}"))
         .collect();
-    if full.is_empty() {
-        "none".to_owned()
-    } else {
-        full.join(", ")
-    }
+    format!("; candidates: {}", cut(&full.join(", "), 200, 197))
 }
 
 /// The error for a missing agent author `flag`. QA rejects `--reviewer`, so it names the QA flags.
@@ -115,21 +115,21 @@ fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
     }
     let mut message =
         format!("an agent author needs {flag} (or AGT_{env}), or a stored --reviewer");
-    let open = open_reviewers(target);
-    if !open.is_empty() {
-        message.push_str(&format!("; the open pass has {}", reviewer_list(&open)));
-    }
+    message.push_str(&candidates_suffix(&open_reviewers(target)));
     Error(message)
 }
 
 fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
+    if id.is_empty() {
+        return fail("--reviewer must not be empty");
+    }
     let mut parts = id.splitn(3, '.');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(run), Some(pass), Some(reviewer)) if !reviewer.is_empty() => {
             Ok((run, pass, reviewer))
         }
         _ => fail(format!(
-            "--reviewer must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1, or the id of a reviewer of the open pass: {}",
+            "--reviewer {}: must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1, or the id of a reviewer of the open pass",
             cut(id, 40, 37)
         )),
     }
@@ -156,9 +156,9 @@ fn expand_reviewer_id(target: &Target, id: &str) -> Result<String> {
         ("several open passes have", named)
     };
     fail(format!(
-        "--reviewer {}: {problem} that reviewer; name one as <run>.<pass>.<reviewer>: {}",
+        "--reviewer {}: {problem} that reviewer; name one as <run>.<pass>.<reviewer>{}",
         cut(id, 40, 37),
-        cut(&reviewer_list(&candidates), 200, 197)
+        candidates_suffix(&candidates)
     ))
 }
 
@@ -247,12 +247,27 @@ pub(super) fn author(
         .map(|id| expand_reviewer_id(target, id))
         .transpose()?;
     let named = expanded.as_deref().map(parse_reviewer_id).transpose()?;
-    let stored = match named {
-        Some((run, pass, id)) => find_pass(target, run, pass)?
-            .reviewers
-            .iter()
-            .find(|reviewer| reviewer.id == id),
-        None => None,
+    let named_pass = named
+        .map(|(run, pass, _)| find_pass(target, run, pass))
+        .transpose()?;
+    let stored = named
+        .zip(named_pass)
+        .and_then(|((_, _, id), pass)| pass.reviewers.iter().find(|reviewer| reviewer.id == id));
+    // A full id whose pass lacks the reviewer still works when the flags name the whole identity.
+    let needs = |flag: &str| match (named, named_pass, stored) {
+        (Some((run, pass, id)), Some(found), None) => {
+            let have: Vec<&str> = found.reviewers.iter().map(|r| r.id.as_str()).collect();
+            let have = if have.is_empty() {
+                "no reviewers".to_owned()
+            } else {
+                have.join(", ")
+            };
+            Error(format!(
+                "--reviewer {run}.{pass}.{id}: pass {run}.{pass} has no reviewer {id} (it has {have}); {}",
+                needs_agent_flag(target, flag, workflow).0
+            ))
+        }
+        _ => needs_agent_flag(target, flag, workflow),
     };
     // Flags, then the stored reviewer, then the environment and Claude Code; each fills only a gap.
     let flagged = flag_identity(args).or(stored_identity(stored));
@@ -260,13 +275,9 @@ pub(super) fn author(
         .clone()
         .or(harness::current(flagged.model.is_none()));
     Ok(Author::Agent {
-        model: identity
-            .model
-            .ok_or_else(|| needs_agent_flag(target, "--model", workflow))?,
+        model: identity.model.ok_or_else(|| needs("--model"))?,
         effort: identity.effort.unwrap_or_else(|| "default".to_owned()),
-        harness: identity
-            .harness
-            .ok_or_else(|| needs_agent_flag(target, "--harness", workflow))?,
+        harness: identity.harness.ok_or_else(|| needs("--harness"))?,
         harness_version: identity.harness_version,
         run: named.map(|(run, _, _)| run.to_owned()),
         pass: named.map(|(_, pass, _)| pass.to_owned()),
