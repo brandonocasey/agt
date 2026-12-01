@@ -535,7 +535,9 @@ cannot write to a target that has them.
 
 `agt cleanup` checks current and configured repository stores, legacy global stores,
 old cache files and orphan processes. Linked worktrees share one repository store. It also lists leftovers for you to remove
-by hand. By default it changes nothing and prints a JSON plan; `--yes` deletes. `--only`
+by hand. By default it changes nothing and prints a JSON plan; `--yes` deletes. `--yes` scans
+again and deletes what that scan lists, not what an earlier plan listed: an item that appeared or
+aged past a cutoff since the plan is deleted too. `--only`
 limits the pass to `reviews`, `issues`, `checks`, `tasks`, `backups`, `files`,
 `processes`, `manual`, `worktrees` or `worktree-backups` (repeat it for several). `worktrees` runs only when named:
 it removes landed worktrees and deletes their branches ([Worktrees](#worktrees)), so a plain
