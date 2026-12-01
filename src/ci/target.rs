@@ -34,7 +34,7 @@ static FORGEJO_JOB_PATH: LazyLock<Regex> = LazyLock::new(|| {
 static SHA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:[0-9a-fA-F]{4,64}|HEAD)$").expect("valid pattern"));
 
-/// The `@HEAD` a target may name its commit by: the commit checked out in the current repository.
+/// `@HEAD` names the commit checked out in the current repository.
 const HEAD: &str = "HEAD";
 
 /// A target as written; `host` and `repo` are `None` when the argument leaves them to the
@@ -49,7 +49,7 @@ pub struct Target {
     /// The PR, MR, pipeline or run number; 0 for a commit.
     pub number: u64,
     pub sha: Option<String>,
-    /// `@SHA` or `@HEAD` on a PR or MR: the commit may not show on the host yet.
+    /// `@SHA` or `@HEAD` on a PR or MR: the host may not have the commit yet.
     pub awaiting: bool,
     /// The target is the commit `sha` itself, not a PR, MR or pipeline.
     pub commit: bool,
@@ -67,9 +67,8 @@ pub struct ActionsUrl {
     pub job_index: Option<u64>,
 }
 
-/// The run and job an Actions URL names, else `None`. GitHub's own job URL has `/job/ID`; `/jobs/ID`
-/// is a job on GitHub too, and Forgejo's own form. An unknown host is GitHub for a `/job/` URL or
-/// the default host, else Forgejo.
+/// The run and job an Actions URL names, else `None`. On an unknown host, `/jobs/` means Forgejo
+/// unless it is the default host.
 pub fn actions_url(value: &str) -> Option<ActionsUrl> {
     let found = ACTIONS_URL.captures(value)?;
     let host = found[1].to_ascii_lowercase();
@@ -507,7 +506,7 @@ mod tests {
         assert_eq!(unknown.forge, Forge::Forgejo);
         let attempt = actions_url("https://github.com/o/r/actions/runs/5/attempts/2/").unwrap();
         assert_eq!((attempt.run, attempt.job), (5, None));
-        // Nothing may trail a run or a job.
+        // A run or job URL MUST NOT have anything after it.
         for bad in [
             "https://github.com/o/r/actions/runs/5/workflow",
             "https://github.com/o/r/actions/runs/5/job/7/extra",

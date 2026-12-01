@@ -467,7 +467,7 @@ fn a_check_rollup_that_repeats_its_cursor_is_an_error() {
         "\"hasNextPage\":false,\"endCursor\":null",
         "\"hasNextPage\":true,\"endCursor\":\"c1\"",
     );
-    // The error has no HTTP status, so the wait reads again until the fifth failure in a row.
+    // No HTTP status here, so the wait retries until the fifth failure in a row.
     let steps: Vec<Step> = (0..5)
         .flat_map(|_| [step("PullChecks", &stuck), step("cursor=c1", &stuck)])
         .collect();

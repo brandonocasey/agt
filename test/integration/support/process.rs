@@ -117,8 +117,8 @@ pub fn assert_signal_kills_the_tool(mut agt: std::process::Child, signal: i32, p
     assert_gone(pid);
 }
 
-/// Runs `command` to the end and returns its output; kills it and panics once `limit` passes, so a
-/// loop that never ends fails the test instead of hanging it.
+/// Runs `command` to the end and returns its output. Past `limit`, it kills the process and
+/// panics, so a hang fails the test.
 pub fn output_within(command: &mut Command, limit: Duration) -> Output {
     let child = command
         .stdout(Stdio::piped())

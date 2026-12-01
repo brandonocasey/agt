@@ -74,7 +74,7 @@ pub struct NewPr<'a> {
 }
 
 pub trait Provider {
-    /// The forge repository the provider works on; `None` for the local provider, which
+    /// The forge repository the provider works on. `None` for the local provider, which
     /// overrides the methods below that read it.
     fn remote(&self) -> Option<&Remote>;
 

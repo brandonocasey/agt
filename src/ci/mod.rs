@@ -43,8 +43,8 @@ enum Command {
     ///
     /// A GitHub PR is OWNER/REPO#PR, #PR or a PR URL. It lists its failed checks with id, name
     /// and url. So does a Forgejo PR (a PR URL, or #PR in a Forgejo repository). On GitHub it
-    /// also lists the failing specs in the logs of failed Actions jobs. On Forgejo it lists the
-    /// failing steps of failed Actions jobs when the server exposes the Actions jobs API. A PR
+    /// also lists the failing specs in the logs of failed Actions jobs. On Forgejo it lists
+    /// failing steps when the server exposes the Actions jobs API. A PR
     /// has no verdicts and ignores --limit.
     /// `agt ci log` and `agt ci retry` take the id of a GitHub check.
     ///
@@ -71,9 +71,9 @@ enum Command {
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR[@SHA], GitLab GROUP/PROJECT!IID[@SHA], a PR or MR URL,
     /// #PR or !IID in the current repository, or a GitLab pipeline id or URL. Without @SHA, the
-    /// head read at the start is pinned. Right after a push, pass `<target>@HEAD` (the commit checked
-    /// out in the current repository) to wait for checks on that commit first (a PR or MR; a
-    /// pipeline pins it only).
+    /// head read at the start is pinned. Right after a push, pass `<target>@HEAD` to
+    /// wait for that commit on a PR or MR. `@HEAD` is the commit checked out in the current
+    /// repository. On a pipeline it only pins the commit.
     ///
     /// A commit is a target, so a push can be followed without a PR. OWNER/REPO@SHA is the
     /// checks and statuses of the commit on GitHub. GROUP/PROJECT@SHA is its pipelines on

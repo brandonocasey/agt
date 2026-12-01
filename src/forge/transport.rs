@@ -250,7 +250,7 @@ pub struct Cli {
     program: OsString,
     name: &'static str,
     env: Vec<(&'static str, String)>,
-    /// The host the tool is logged in to, for the login command a failure names.
+    /// The host the tool is logged in to.
     host: Option<String>,
 }
 
@@ -360,8 +360,7 @@ impl Cli {
         Ok((output.stdout, stderr))
     }
 
-    /// `error` with the exact login command when the host refused the login (401) or the tool
-    /// says it has none.
+    /// Appends the exact login command to `error` on a 401 or a no-login reply.
     fn with_login_hint(&self, mut error: TransportError) -> TransportError {
         let Some(kind) = SERVICES.iter().find(|kind| kind.tool == self.name) else {
             return error;
@@ -377,7 +376,7 @@ impl Cli {
         error
     }
 
-    /// The error for a tool that did not start; a missing one says where to install it.
+    /// The error for a tool that did not start. A missing one says where to install it.
     fn spawn_failed(&self, error: &std::io::Error) -> TransportError {
         let mut message = format!("run {}: {error}", self.name);
         let kind = SERVICES.iter().find(|kind| kind.tool == self.name);
@@ -1181,8 +1180,8 @@ mod tests {
         assert_eq!((items.len(), asked.len()), (1, 1));
     }
 
-    /// A host whose reads answer with `endCursor` set to each entry of `cursor` in turn, and
-    /// `hasNextPage` true until the entries run out.
+    /// A fake host that answers each read with the next entry of `cursor` as `endCursor`.
+    /// `hasNextPage` stays true until the entries run out.
     struct Cursors {
         cursor: Vec<&'static str>,
         asked: RefCell<Vec<Option<String>>>,

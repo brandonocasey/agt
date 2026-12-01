@@ -1441,7 +1441,7 @@ A commit is a target, so you can follow a push without a PR:
 - `GROUP/PROJECT@SHA` waits on the pipelines of that commit on GitLab.
 - `@SHA` waits on the commit in the current repository's tracker (GitHub, GitLab or Forgejo).
 
-`@HEAD` stands for the commit checked out in the current repository, after any target: `#42@HEAD`, `OWNER/REPO@HEAD` or `@HEAD`.
+`@HEAD` names the commit checked out in the current repository. It follows any target: `#42@HEAD`, `OWNER/REPO@HEAD` or `@HEAD`.
 
 A path of three or more parts is GitLab.
 A path of two parts uses the forge of the current repository's tracker for it. Without one, it is GitHub.
@@ -1457,8 +1457,8 @@ A failed job ends the wait.
 
 Without `@SHA` on a PR, MR or pipeline the head read by the first
 poll is pinned, and a later head is a change. `@SHA` or `@HEAD` on a PR or MR target is for right after a
-push: the target stays pending (`waiting_for_pipeline`) until the head and, on GitLab, a pipeline
-(or merged-results pipeline) is on that commit. `@SHA` may be abbreviated to 7 or more hex
+push. The target stays pending (`waiting_for_pipeline`) until the head is on that commit. On GitLab,
+a pipeline (or merged-results pipeline) must also be on that commit. `@SHA` may be abbreviated to 7 or more hex
 digits, any case; it matches the head it is a prefix of and is pinned to that full SHA. A shorter
 `@SHA` must equal the head, since it could also prefix the old head and pass the wrong commit.
 
@@ -1589,7 +1589,7 @@ and the Forgejo API description. No test ran a real `tea` or Forgejo host; the t
 
 `agt pr` is one GitHub/GitLab/Forgejo-neutral command for the PR/MR of the current repository; the forge
 comes from the tracker of the `origin` remote (or the tracker `--remote <name|host/repo>`, or a PR/MR URL, names; see
-[Issues](#issues)), and `gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in. A forge call that fails with HTTP 401 or a missing login ends with the exact login command (`gh auth login --hostname HOST`, `glab auth login --hostname HOST`, `tea login add --url https://HOST`), and one whose tool is missing says where to install it; `agt issue`, `agt review` and `agt ci` do the same. `create`, `update`,
+[Issues](#issues)), and `gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in. A forge call that fails with HTTP 401 or a missing login ends with the exact login command: `gh auth login --hostname HOST`, `glab auth login --hostname HOST` or `tea login add --url https://HOST`. A call whose tool is missing says where to install it. `agt issue`, `agt review` and `agt ci` do the same. `create`, `update`,
 `merge`, `auto-merge` and `upload` are refused when `push` was set to `off` for the tracker. `--local` works on local branches with no forge. It is global, never
 automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Output is JSON.
 

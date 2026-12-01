@@ -136,7 +136,7 @@ impl Request {
 /// How a service pages a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pagination {
-    /// GraphQL `pageInfo` cursors, which the service's fetch follows with a `GraphqlPager`.
+    /// GraphQL `pageInfo` cursors.
     GraphqlCursor,
     /// The CLI joins the pages (`--paginate`).
     CliPaginate,
