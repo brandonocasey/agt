@@ -5,10 +5,12 @@
 //! build-cache directories (`node_modules/`, `target/`) from inactive kept worktrees. The
 //! worktree and its branch stay.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::idle::{Allow, Cwds, blocker, note_listed};
@@ -34,6 +36,9 @@ pub struct Options {
     /// Set from `agt cleanup --yes`.
     #[arg(skip)]
     pub yes: bool,
+    /// Set from `agt cleanup --plan`: acts only on the rows that plan listed.
+    #[arg(skip)]
+    plan: Option<Rows>,
     /// Also remove worktrees with uncommitted work: tracked edits stay in the snapshot backup,
     /// but untracked files are lost. Ignored files never keep a worktree.
     #[arg(long)]
@@ -52,7 +57,85 @@ pub struct Options {
     only: Vec<String>,
 }
 
+/// The worktree flags a preview ran with, which `agt cleanup --plan` replays.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Scope {
+    all: bool,
+    dirty: bool,
+    recent: bool,
+    stop_daemons: bool,
+}
+
+/// One row of a worktree or backup preview, by its full identity.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Row {
+    Worktree {
+        repository: PathBuf,
+        branch: Option<String>,
+        path: PathBuf,
+    },
+    Branch {
+        repository: PathBuf,
+        branch: String,
+    },
+    Cache {
+        path: PathBuf,
+    },
+    Backup {
+        id: String,
+        path: PathBuf,
+    },
+}
+
+/// The rows the preview `id` listed.
+pub struct Rows {
+    id: String,
+    rows: HashSet<Row>,
+}
+
+impl Rows {
+    pub fn new(id: String, rows: HashSet<Row>) -> Self {
+        Self { id, rows }
+    }
+
+    /// Why a confirmed run must leave `row` alone, `None` when the preview listed it.
+    pub fn refusal(&self, row: &Row) -> Option<String> {
+        (!self.rows.contains(row)).then(|| not_in_plan(&self.id))
+    }
+}
+
+/// The reason for an item that a confirmed run found and the preview `id` did not list.
+pub fn not_in_plan(id: &str) -> String {
+    format!("not in plan {id}")
+}
+
 impl Options {
+    pub fn scope(&self) -> Scope {
+        Scope {
+            all: self.all,
+            dirty: self.dirty,
+            recent: self.recent,
+            stop_daemons: self.stop_daemons,
+        }
+    }
+
+    /// Takes the flags of an earlier preview and acts only on the rows it listed.
+    pub fn replay(&mut self, scope: Scope, plan: Rows) {
+        self.all = scope.all;
+        self.dirty = scope.dirty;
+        self.recent = scope.recent;
+        self.stop_daemons = scope.stop_daemons;
+        self.plan = Some(plan);
+    }
+
+    pub fn plan(&self) -> Option<&Rows> {
+        self.plan.as_ref()
+    }
+
+    fn refusal(&self, row: &Row) -> Option<String> {
+        self.plan()?.refusal(row)
+    }
+
     /// The first worktree flag given, for the error when `--only worktrees` is missing.
     pub fn flag_given(&self) -> Option<&'static str> {
         [
@@ -109,9 +192,12 @@ struct Report {
     warnings: Vec<String>,
     /// The indexes of the `--only` names that matched a row of this repository.
     hit: Vec<usize>,
+    /// The rows a preview listed.
+    planned: Vec<Row>,
 }
 
-pub fn run(cli: &Options) -> Result<Value> {
+/// The report, and the rows a preview listed.
+pub fn run(cli: &Options) -> Result<(Value, Vec<Row>)> {
     let repos: Vec<Repo> = if cli.all {
         roots::repositories()?.into_iter().map(Repo::at).collect()
     } else {
@@ -121,10 +207,11 @@ pub fn run(cli: &Options) -> Result<Value> {
     let mut hit = vec![false; cli.only.len()];
     let mut cwds = Cwds::new(cli.stop_daemons);
     let mut rows = Vec::new();
+    let mut planned = Vec::new();
     for repo in repos {
         let swept = info::main_checkout(&repo)
             .and_then(|main| sweep(&repo, cli, &only, &mut cwds).map(|report| (main.path, report)));
-        let (main, report) = match swept {
+        let (main, mut report) = match swept {
             Ok(done) => done,
             Err(error) if cli.all => (
                 repo.root().to_owned(),
@@ -138,6 +225,7 @@ pub fn run(cli: &Options) -> Result<Value> {
         for index in &report.hit {
             hit[*index] = true;
         }
+        planned.append(&mut report.planned);
         let (removed, deleted) = if cli.yes {
             ("removed", "deleted")
         } else {
@@ -172,7 +260,7 @@ pub fn run(cli: &Options) -> Result<Value> {
     if !cli.yes {
         out["next"] = json!("pass --yes to remove and delete");
     }
-    Ok(out)
+    Ok((out, planned))
 }
 
 /// What one sweep of a repository reads once and every row needs.
@@ -290,6 +378,20 @@ impl Sweep<'_> {
         for inner in nested::linked_inside(&self.main, &real)? {
             caches.retain(|cache| !inner.path.starts_with(real.join(cache)));
         }
+        caches.retain(|cache| {
+            let Some(reason) = self.cli.refusal(&Row::Cache {
+                path: real.join(cache),
+            }) else {
+                return true;
+            };
+            report.kept.push(json!({
+                "branch": entry.branch,
+                "path": real.join(cache),
+                "verdict": null,
+                "reason": reason,
+            }));
+            false
+        });
         if caches.is_empty() {
             return Ok(());
         }
@@ -308,6 +410,9 @@ impl Sweep<'_> {
         if !self.cli.yes {
             row["action"] =
                 json!("delete these ignored cache directories; the worktree and its branch stay");
+            report.planned.extend(caches.iter().map(|cache| Row::Cache {
+                path: real.join(cache),
+            }));
             report.caches.push(row);
             return Ok(());
         }
@@ -417,7 +522,7 @@ impl Sweep<'_> {
         {
             return Ok(());
         }
-        delete_branch(&self.shared, &subject, self.cli.yes, report)
+        delete_branch(&self.shared, &subject, self.cli, report)
     }
 }
 
@@ -485,6 +590,15 @@ fn remove_worktree(
         return Ok(false);
     }
     let real = info::real(path)?;
+    let planned = Row::Worktree {
+        repository: main.to_path_buf(),
+        branch: subject.branch.map(str::to_owned),
+        path: real.clone(),
+    };
+    if let Some(reason) = cli.refusal(&planned) {
+        report.kept.push(kept(subject, Some(path), &reason));
+        return Ok(false);
+    }
     report.warnings.extend(cwds.own_in(&real));
     let daemons = cwds.daemons(&real);
     let action = format!(
@@ -511,6 +625,7 @@ fn remove_worktree(
             Err(error) => row["hooks"] = json!({"error": error.to_string()}),
         }
         report.remove.push(row);
+        report.planned.push(planned);
         return Ok(true);
     }
     // A sweep can take minutes; stderr shows each step while stdout keeps the JSON report.
@@ -567,7 +682,7 @@ fn remove_worktree(
     }
 }
 
-fn delete_branch(repo: &Repo, subject: &Subject, yes: bool, report: &mut Report) -> Result<()> {
+fn delete_branch(repo: &Repo, subject: &Subject, cli: &Options, report: &mut Report) -> Result<()> {
     let Some(branch) = subject.branch else {
         return Ok(());
     };
@@ -582,9 +697,18 @@ fn delete_branch(repo: &Repo, subject: &Subject, yes: bool, report: &mut Report)
         "verdict": subject.finding.verdict.as_str(),
         "evidence": subject.finding.evidence,
     });
-    if !yes {
+    let planned = Row::Branch {
+        repository: repo.root().to_path_buf(),
+        branch: branch.to_owned(),
+    };
+    if let Some(reason) = cli.refusal(&planned) {
+        report.kept.push(kept(subject, None, &reason));
+        return Ok(());
+    }
+    if !cli.yes {
         row["action"] = json!(format!("git branch {flag} {branch}"));
         report.delete.push(row);
+        report.planned.push(planned);
         return Ok(());
     }
     if repo.branch_tip(branch)?.as_deref() != Some(subject.tip) {

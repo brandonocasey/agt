@@ -642,8 +642,15 @@ old cache files and orphan processes. Linked worktrees share one repository stor
 leftovers for you to remove by hand. By default it changes nothing and prints a JSON plan;
 `--yes` deletes.
 
-`--yes` scans again and deletes what that scan lists, not what an earlier plan listed. An item that
-appeared or aged past a cutoff since the plan is deleted too.
+A plan prints `plan_id` and a `next` command, and saves what it listed to
+`agents/cleanup/plans/<id>.json` under the state directory for a day (each plan prunes older ones).
+`--yes --plan <id>` scans again and acts only on the items that plan listed, with the same kinds and
+worktree flags (`--only`, `--all-repos`, `--dirty`, `--recent` and `--stop-daemons` are refused with
+`--plan`, which also needs `--yes`; `--worktree` may still narrow it). An item that appeared or aged
+past a cutoff since the plan is skipped as `not in plan <id>`, and a process whose pid was reused is
+a different item. An unknown, unreadable or expired id is an error and deletes nothing. A plain `--yes`
+(the unattended session hook) scans again and deletes what that scan lists, not what an earlier plan
+listed, so an item that appeared or aged past a cutoff since the plan is deleted too.
 
 `--only` limits the pass to `reviews`, `issues`, `checks`, `tasks`, `backups`, `files`,
 `processes`, `manual`, `worktrees` or `worktree-backups` (repeat it for several). `worktrees` and
@@ -654,7 +661,8 @@ branches ([Worktrees](#worktrees)), so a plain `--yes` never does. Before 0.8.0 
 ```sh
 agt cleanup                            # print the plan
 agt cleanup --only backups             # plan for one kind
-agt cleanup --yes                      # delete; processes and worktrees are left alone
+agt cleanup --yes --plan <id>          # delete only what that plan listed
+agt cleanup --yes                      # delete what a fresh scan finds; processes and worktrees are left alone
 agt cleanup --only processes --yes     # stop orphan processes
 agt cleanup --only worktrees [--all-repos] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]... [--yes]
 agt cleanup --only worktree-backups [--yes]   # old worktree backups that hold nothing beyond a landed head

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::backup::{self, Record};
+use super::cleanup::{Row, Rows};
 use super::extras;
 use super::gate;
 use super::info;
@@ -53,9 +54,10 @@ const BACKUP_MIN_DAYS: i64 = 30;
 /// Lists each worktree backup at least [`BACKUP_MIN_DAYS`] old that may go, and deletes it
 /// with `yes`. A backup may go when its head is in its repository's default branch or a remote
 /// branch, and it holds nothing beyond that head. An old backup that fails either test, or
-/// cannot be checked, is listed as kept with the reason.
-pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
-    let (mut removing, mut kept) = (Vec::new(), Vec::new());
+/// cannot be checked, is listed as kept with the reason. With `plan`, a backup it did not list
+/// is kept too. Also returns the backups it listed.
+pub fn expire_backups(now: i64, yes: bool, plan: Option<&Rows>) -> Result<(Value, Vec<Row>)> {
+    let (mut removing, mut kept, mut planned) = (Vec::new(), Vec::new(), Vec::new());
     for (record, path) in backup::all()? {
         let Some(verdict) = expiry(&record, &path, now) else {
             continue;
@@ -68,8 +70,13 @@ pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
             }
             Ok(evidence) => {
                 row["evidence"] = json!(evidence);
+                let listed = Row::Backup {
+                    id: record.id.clone(),
+                    path: path.clone(),
+                };
                 let failure = if yes {
-                    delete_failure(&record, &path)
+                    plan.and_then(|rows| rows.refusal(&listed))
+                        .or_else(|| delete_failure(&record, &path))
                 } else {
                     None
                 };
@@ -78,13 +85,16 @@ pub fn expire_backups(now: i64, yes: bool) -> Result<Value> {
                         row["reason"] = json!(reason);
                         kept.push(row);
                     }
-                    None => removing.push(row),
+                    None => {
+                        removing.push(row);
+                        planned.push(listed);
+                    }
                 }
             }
         }
     }
     let key = if yes { "removed" } else { "remove" };
-    Ok(json!({ key: removing, "kept": kept }))
+    Ok((json!({ key: removing, "kept": kept }), planned))
 }
 
 /// `None` for a backup younger than [`BACKUP_MIN_DAYS`].

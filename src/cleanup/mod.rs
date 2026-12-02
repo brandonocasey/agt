@@ -8,8 +8,10 @@ mod files;
 mod manual;
 mod plan;
 mod procs;
+mod saved;
 
 use clap::{Args, ValueEnum};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::clock;
@@ -21,14 +23,28 @@ use crate::worktree;
 #[derive(Args)]
 #[command(after_help = "\
 Examples:
-  agt cleanup                         # prints the plan, deletes nothing
-  agt cleanup --yes                   # deletes what the plan lists
+  agt cleanup                         # prints the plan and its id, deletes nothing
+  agt cleanup --yes --plan cp-k3x9a2bq  # deletes only what that plan listed
+  agt cleanup --yes                   # deletes what a fresh scan finds, listed or not
   agt cleanup --only reviews --only issues --yes
   agt cleanup --only worktrees --worktree feat/login --yes")]
 pub struct Cli {
-    /// Delete what the plan lists. Without it nothing is deleted and the plan is printed.
+    /// Delete what a fresh scan finds, which may include what an earlier plan did not list. Add
+    /// `--plan` to delete only what that plan listed. Without `--yes` nothing is deleted and
+    /// the plan is printed and saved.
     #[arg(long)]
     yes: bool,
+    /// With `--yes`, act only on the items the plan with this id listed (shown by the plan, and
+    /// valid for a day); anything else the scan finds is skipped. The plan fixes the kinds and
+    /// the worktree flags, so `--only` and those flags are refused; `--worktree` may still
+    /// narrow it.
+    #[arg(
+        long,
+        value_name = "ID",
+        requires = "yes",
+        conflicts_with_all = ["only", "count", "all", "dirty", "recent", "stop_daemons"]
+    )]
+    plan: Option<String>,
     /// Limit the pass to these kinds of thing; repeat for several. Default: all but
     /// `worktrees` and `worktree-backups`. `--yes` signals processes only when `processes` is
     /// named here.
@@ -42,7 +58,8 @@ pub struct Cli {
     worktrees: worktree::cleanup::Options,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum Only {
     /// Review targets, `local/` repositories whose targets have all expired, and review lock
     /// files whose document is gone.
@@ -79,8 +96,20 @@ enum Only {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    let sweep = cli.only.contains(&Only::Worktrees);
-    if !sweep && let Some(flag) = cli.worktrees.flag_given() {
+    let saved = match &cli.plan {
+        Some(id) => Some(saved::Saved::load(id, clock::now_secs()?)?),
+        None => None,
+    };
+    let mut worktrees = cli.worktrees;
+    let kinds = match &saved {
+        Some(saved) => {
+            worktrees.replay(saved.scope(), saved.rows());
+            saved.kinds().to_vec()
+        }
+        None => cli.only,
+    };
+    let sweep = kinds.contains(&Only::Worktrees);
+    if !sweep && let Some(flag) = worktrees.flag_given() {
         return fail(format!("{flag} needs --only worktrees"));
     }
     if cli.count {
@@ -93,23 +122,27 @@ pub fn run(cli: Cli) -> Result<Output> {
     }
     // The sweep runs first: its error (such as no repository here) then stops the pass before
     // anything is deleted, and the manual list below no longer shows what it removed.
-    let mut worktrees = cli.worktrees;
     worktrees.yes = cli.yes;
-    let worktrees = if sweep {
-        Some(worktree::cleanup::run(&worktrees)?)
+    let mut listed = Vec::new();
+    let mut worktrees_report = if sweep {
+        let (report, rows) = worktree::cleanup::run(&worktrees)?;
+        listed.extend(rows);
+        Some(report)
     } else {
         None
     };
     let now = clock::now_secs()?;
-    let backups = if cli.only.contains(&Only::WorktreeBackups) {
-        Some(worktree::prune::expire_backups(now, cli.yes)?)
+    let backups = if kinds.contains(&Only::WorktreeBackups) {
+        let (report, rows) = worktree::prune::expire_backups(now, cli.yes, worktrees.plan())?;
+        listed.extend(rows);
+        Some(report)
     } else {
         None
     };
     // Removing worktrees, or deleting branches or backups, is never in the default pass.
     let only = |kind: Only| {
-        cli.only.contains(&kind)
-            || (cli.only.is_empty() && !matches!(kind, Only::Worktrees | Only::WorktreeBackups))
+        kinds.contains(&kind)
+            || (kinds.is_empty() && !matches!(kind, Only::Worktrees | Only::WorktreeBackups))
     };
     let mut plan = plan::Plan::default();
     if only(Only::Reviews) {
@@ -140,8 +173,15 @@ pub fn run(cli: Cli) -> Result<Output> {
     } else {
         None
     };
-    let signal = cli.only.contains(&Only::Processes);
-    let outcome = cli.yes.then(|| apply::run(&plan, now, signal));
+    let signal = kinds.contains(&Only::Processes);
+    let outcome = cli
+        .yes
+        .then(|| apply::run(&plan, now, signal, saved.as_ref()));
+    let plan_id = match &saved {
+        Some(saved) => Some(saved.id().to_owned()),
+        None if cli.yes => None,
+        None => save_preview(&kinds, worktrees.scope(), &mut plan, listed),
+    };
     let mut report = json!({
         "dry_run": !cli.yes,
         "now": clock::format(now),
@@ -154,7 +194,17 @@ pub fn run(cli: Cli) -> Result<Output> {
         if let Some(outcome) = outcome {
             map.extend(outcome.json());
         }
-        if let Some(worktrees) = worktrees {
+        if let Some(id) = &plan_id {
+            map.insert("plan_id".into(), json!(id));
+            if !cli.yes {
+                let next = format!("agt cleanup --yes --plan {id}");
+                if let Some(worktrees) = worktrees_report.as_mut().and_then(Value::as_object_mut) {
+                    worktrees.insert("next".into(), json!(next));
+                }
+                map.insert("next".into(), json!(next));
+            }
+        }
+        if let Some(worktrees) = worktrees_report {
             map.insert("worktrees".into(), worktrees);
         }
         if let Some(backups) = backups {
@@ -165,6 +215,25 @@ pub fn run(cli: Cli) -> Result<Output> {
         }
     }
     Ok(Output::Json(report))
+}
+
+/// Saves what the preview listed and returns its plan id. A failed save only warns: the
+/// preview is still the main result, and `--yes` without `--plan` needs no saved plan.
+fn save_preview(
+    kinds: &[Only],
+    scope: worktree::cleanup::Scope,
+    plan: &mut plan::Plan,
+    listed: Vec<worktree::cleanup::Row>,
+) -> Option<String> {
+    let saved = saved::Saved::new(kinds, scope, plan, listed)
+        .and_then(|saved| saved.save(&mut plan.warnings).map(|()| saved));
+    match saved {
+        Ok(saved) => Some(saved.id().to_owned()),
+        Err(error) => {
+            plan.warnings.push(format!("plan not saved: {error}"));
+            None
+        }
+    }
 }
 
 /// Adds the manual list to the report; with `--yes` it also saves the list. What was already
