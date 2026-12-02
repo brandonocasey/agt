@@ -1163,7 +1163,7 @@ fn gitlab_auto_merge_on_that_merges_at_once_succeeds_and_forgets_the_memo() {
 const GL_CANCEL: &str = "projects/g%2Fp/merge_requests/3/cancel_auto_merge";
 const GL_CANCEL_OLD: &str = "projects/g%2Fp/merge_requests/3/cancel_merge_when_pipeline_succeeds";
 
-/// A GitLab MR with auto-merge on, and the merge train lookup an open one makes answered 404.
+/// A GitLab MR with auto-merge on, whose merge train lookup answers 404.
 fn gl_auto_merge_on(env: &Env) {
     gl_get(
         env,
