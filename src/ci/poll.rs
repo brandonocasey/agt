@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::classify::{
     Head, State, blocked, classify, classify_commit_pipelines, classify_gitlab, classify_pipeline,
@@ -93,8 +93,7 @@ const MIN_ABBREV: usize = 7;
 /// The pinned head, with an abbreviated (at least `MIN_ABBREV` digits) or differently cased SHA
 /// replaced by the full `observed` head it names, so comparisons with the host's full SHA match.
 /// Any other head is kept: when none is pinned yet, the observed head.
-fn pin(head: Option<String>, observed: &Value) -> Option<String> {
-    let observed = observed.as_str();
+fn pin(head: Option<String>, observed: Option<&str>) -> Option<String> {
     match head {
         Some(head) => Some(
             observed
@@ -128,9 +127,9 @@ fn github(
     };
     // A commit or run is read by its own id. Its head is what the host names, not a pin.
     let head = if subject.commit || subject.pipeline {
-        pull.view["headRefOid"].as_str().map(str::to_owned)
+        pull.view.head_ref_oid.clone()
     } else {
-        pin(head, &pull.view["headRefOid"])
+        pin(head, pull.view.head_ref_oid.as_deref())
     };
     let expected = head.as_deref().unwrap_or("");
     let head_state = Head {
@@ -288,7 +287,7 @@ fn require_reported(
     let reported: HashSet<&str> = pull
         .checks
         .iter()
-        .filter_map(|check| check["name"].as_str())
+        .filter_map(|check| check.name.as_deref())
         .collect();
     let names: Vec<String> = contexts
         .into_iter()
@@ -343,7 +342,7 @@ fn forgejo(
         ),
         None => {
             let pull = forgejo.pull_checks(&target.repo, target.target.number)?;
-            let head = pin(head, &pull.view["headRefOid"]);
+            let head = pin(head, pull.view.head_ref_oid.as_deref());
             (pull, head)
         }
     };
@@ -364,7 +363,7 @@ fn forgejo(
         names,
         reason: "job_not_found",
     };
-    let idle = !pull.checks.iter().any(|check| check["bucket"] == "pending");
+    let idle = !pull.checks.iter().any(|check| check.bucket == "pending");
     let (state, idle_since) = hold_missing(state, missing, idle, clock);
     Ok((state, head, idle_since))
 }
@@ -403,7 +402,7 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
     let gitlab = gitlab::connect(&target.host);
     let base = project_path(&target.repo);
     let mr = gitlab.merge_request(&base, target.target.number)?;
-    let head = pin(head, &mr["sha"]);
+    let head = pin(head, mr["sha"].as_str());
     let expected = head.as_deref().unwrap_or("");
     let pending = Head {
         expected,
@@ -508,36 +507,28 @@ mod tests {
     #[test]
     fn pins_an_abbreviated_sha_to_the_full_head_it_names() {
         let full = "5eafee2fc228271177ace288081fbd621b5f0723";
-        let pinned = |head: Option<&str>, observed: Value| pin(head.map(str::to_owned), &observed);
-        assert_eq!(
-            pinned(Some("5eafee2fc"), json!(full)).as_deref(),
-            Some(full)
-        );
-        assert_eq!(
-            pinned(Some("5EAFEE2FC"), json!(full)).as_deref(),
-            Some(full)
-        );
-        assert_eq!(pinned(Some(full), json!(full)).as_deref(), Some(full));
-        assert_eq!(pinned(None, json!(full)).as_deref(), Some(full));
+        let pinned =
+            |head: Option<&str>, observed: Option<&str>| pin(head.map(str::to_owned), observed);
+        assert_eq!(pinned(Some("5eafee2fc"), Some(full)).as_deref(), Some(full));
+        assert_eq!(pinned(Some("5EAFEE2FC"), Some(full)).as_deref(), Some(full));
+        assert_eq!(pinned(Some(full), Some(full)).as_deref(), Some(full));
+        assert_eq!(pinned(None, Some(full)).as_deref(), Some(full));
         // A head that has not reached the commit yet keeps the pin as given.
         assert_eq!(
-            pinned(Some("5eafee2fc"), json!("0123456789abcdef")).as_deref(),
+            pinned(Some("5eafee2fc"), Some("0123456789abcdef")).as_deref(),
             Some("5eafee2fc")
         );
-        assert_eq!(
-            pinned(Some(full), json!("5eafee2fc")).as_deref(),
-            Some(full)
-        );
+        assert_eq!(pinned(Some(full), Some("5eafee2fc")).as_deref(), Some(full));
         // Below the minimum a prefix is not enough: it could be the old head's.
         assert_eq!(
-            pinned(Some("5eafee"), json!(full)).as_deref(),
+            pinned(Some("5eafee"), Some(full)).as_deref(),
             Some("5eafee")
         );
         assert_eq!(
-            pinned(Some("ABC123"), json!("abc123")).as_deref(),
+            pinned(Some("ABC123"), Some("abc123")).as_deref(),
             Some("abc123")
         );
-        assert_eq!(pinned(Some("abc"), json!(null)).as_deref(), Some("abc"));
-        assert_eq!(pinned(None, json!(null)), None);
+        assert_eq!(pinned(Some("abc"), None).as_deref(), Some("abc"));
+        assert_eq!(pinned(None, None), None);
     }
 }

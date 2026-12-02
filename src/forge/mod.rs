@@ -1,5 +1,6 @@
 pub mod anchors;
 pub mod auto;
+pub mod checks;
 #[cfg(test)]
 mod contract;
 pub mod forgejo;

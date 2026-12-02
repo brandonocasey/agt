@@ -1,11 +1,13 @@
 //! The state of a PR and its checks, for `agt ci wait`.
 
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::Github;
+use crate::forge::checks::{Check, PullView};
 use crate::forge::service::{Method, Pagination, Request, Var};
 use crate::forge::split_repo_strict;
-use crate::forge::transport::{GraphqlPager, TransportError};
+use crate::forge::transport::{GraphqlPager, TransportError, parse};
 use crate::store::model::Forge;
 
 const QUERY: &str = "query PullChecks($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){number url baseRefName state mergedAt closed headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{databaseId name status conclusion title detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state description targetUrl isRequired(pullRequestNumber:$number)}}}}}}}}}}";
@@ -17,13 +19,10 @@ const JOBS_PER_PAGE: usize = 100;
 
 /// A PR, commit or Actions run and its checks.
 pub struct Pull {
-    /// `number`, `url`, `state` (`OPEN`, `CLOSED` or `MERGED`), `mergedAt`, `closed` and
-    /// `headRefOid`.
-    pub view: Value,
-    /// `id` is null for a status. `bucket` is `pass`, `fail`, `pending`, `skipping` or `cancel`.
-    pub checks: Vec<Value>,
+    pub view: PullView,
+    pub checks: Vec<Check>,
     /// Every check and status, used when no required contexts are configured.
-    pub all_checks: Vec<Value>,
+    pub all_checks: Vec<Check>,
     /// How many checks and statuses the rollup holds, required or not.
     pub rollup: usize,
     /// Whether any check or status in the rollup, required or not, has not completed.
@@ -56,50 +55,180 @@ fn status_bucket(state: &str) -> String {
     .to_owned()
 }
 
-/// Whether a rollup entry is queued, in progress or otherwise not completed.
-fn unfinished(node: &Value) -> bool {
-    if node["__typename"] == "StatusContext" {
-        return matches!(node["state"].as_str(), Some("PENDING" | "EXPECTED"));
-    }
-    node["status"] != "COMPLETED"
+/// A rollup entry: a check run, a commit status, or a kind this code does not read.
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum Context {
+    CheckRun(CheckRun),
+    StatusContext(StatusContext),
+    #[serde(other)]
+    Other,
 }
 
-/// The check or status a rollup entry describes.
-fn check(node: &Value) -> Option<Value> {
-    let text = |pointer: &str| node.pointer(pointer).and_then(Value::as_str).unwrap_or("");
-    match text("/__typename") {
-        "CheckRun" => {
-            let state = [text("/conclusion"), text("/status")]
-                .into_iter()
-                .find(|state| !state.is_empty())
-                .unwrap_or("");
-            Some(json!({
-                "id": node["databaseId"],
-                "name": node["name"],
-                "state": state,
-                "bucket": bucket(text("/status"), text("/conclusion")),
-                "description": node["title"],
-                "link": node["detailsUrl"],
-                "workflow": node.pointer("/checkSuite/workflowRun/workflow/name"),
-                "event": node.pointer("/checkSuite/workflowRun/event"),
-            }))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckRun {
+    database_id: Option<u64>,
+    name: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    title: Option<String>,
+    details_url: Option<String>,
+    is_required: Option<bool>,
+    check_suite: Option<CheckSuite>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckSuite {
+    workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowRun {
+    event: Option<String>,
+    workflow: Option<Workflow>,
+}
+
+#[derive(Deserialize)]
+struct Workflow {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusContext {
+    context: Option<String>,
+    state: Option<String>,
+    description: Option<String>,
+    target_url: Option<String>,
+    is_required: Option<bool>,
+}
+
+impl Context {
+    fn is_required(&self) -> bool {
+        match self {
+            Self::CheckRun(run) => run.is_required == Some(true),
+            Self::StatusContext(status) => status.is_required == Some(true),
+            Self::Other => false,
         }
-        "StatusContext" => Some(json!({
-            "id": null,
-            "name": node["context"],
-            "state": node["state"],
-            "bucket": status_bucket(text("/state")),
-            "description": node["description"],
-            "link": node["targetUrl"],
-            "workflow": "",
-            "event": "",
-        })),
-        _ => None,
+    }
+
+    /// Whether the entry is queued, in progress or otherwise not completed.
+    fn unfinished(&self) -> bool {
+        match self {
+            Self::CheckRun(run) => run.status.as_deref() != Some("COMPLETED"),
+            Self::StatusContext(status) => {
+                matches!(status.state.as_deref(), Some("PENDING" | "EXPECTED"))
+            }
+            Self::Other => true,
+        }
+    }
+
+    /// The check or status the entry describes.
+    fn check(&self) -> Option<Check> {
+        match self {
+            Self::CheckRun(run) => {
+                let status = run.status.as_deref().unwrap_or("");
+                let conclusion = run.conclusion.as_deref().unwrap_or("");
+                let state = [conclusion, status]
+                    .into_iter()
+                    .find(|state| !state.is_empty())
+                    .unwrap_or("");
+                let workflow_run = run
+                    .check_suite
+                    .as_ref()
+                    .and_then(|suite| suite.workflow_run.as_ref());
+                Some(Check {
+                    id: run.database_id,
+                    name: run.name.clone(),
+                    state: Some(state.to_owned()),
+                    bucket: bucket(status, conclusion),
+                    description: run.title.clone(),
+                    link: run.details_url.clone(),
+                    workflow: workflow_run
+                        .and_then(|run| run.workflow.as_ref())
+                        .and_then(|workflow| workflow.name.clone()),
+                    event: workflow_run.and_then(|run| run.event.clone()),
+                })
+            }
+            Self::StatusContext(status) => Some(Check {
+                id: None,
+                name: status.context.clone(),
+                state: status.state.clone(),
+                bucket: status_bucket(status.state.as_deref().unwrap_or("")),
+                description: status.description.clone(),
+                link: status.target_url.clone(),
+                workflow: Some(String::new()),
+                event: Some(String::new()),
+            }),
+            Self::Other => None,
+        }
+    }
+}
+
+/// One page of a rollup's `contexts`. A `null` entry counts as one that is not completed.
+#[derive(Deserialize)]
+struct Contexts {
+    nodes: Option<Vec<Option<Context>>>,
+}
+
+/// The PR or commit a rollup read found, with the fields of either.
+#[derive(Default, Deserialize)]
+struct Root {
+    #[serde(rename = "__typename")]
+    typename: Option<String>,
+    oid: Option<String>,
+    #[serde(rename = "baseRefName")]
+    base_ref_name: Option<String>,
+    #[serde(flatten)]
+    view: PullView,
+}
+
+/// An Actions run or one of its jobs. A job has no `event`; it takes the run's.
+#[derive(Deserialize)]
+struct ActionsItem {
+    id: Option<u64>,
+    name: Option<String>,
+    event: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    html_url: Option<String>,
+    head_sha: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct JobsPage {
+    jobs: Option<Vec<ActionsItem>>,
+}
+
+impl ActionsItem {
+    /// The check this job is, named after `run`'s workflow and event. A run with no jobs is its
+    /// own check.
+    fn check(&self, run: &Self) -> Check {
+        let upper = |field: &Option<String>| field.as_deref().unwrap_or("").to_uppercase();
+        Check {
+            id: self.id,
+            name: self.name.clone(),
+            state: Some(
+                self.conclusion
+                    .clone()
+                    .or_else(|| self.status.clone())
+                    .unwrap_or_default(),
+            ),
+            bucket: bucket(&upper(&self.status), &upper(&self.conclusion)),
+            description: Some(String::new()),
+            link: self.html_url.clone(),
+            workflow: run.name.clone(),
+            event: run.event.clone(),
+        }
     }
 }
 
 /// One read of a rollup: where its object and contexts are in the GraphQL reply.
 struct RollupRead<'a> {
+    /// What the root is, for an unreadable reply: `pull request` or `commit`.
+    what: &'a str,
     query: &'a str,
     /// The variables that name the subject, after owner and name.
     subject: Vec<Var>,
@@ -112,10 +241,10 @@ struct RollupRead<'a> {
 
 /// The object a rollup read found and the contexts of every page.
 struct Rollup {
-    root: Value,
+    root: Root,
     /// The contexts GitHub marks required, as checks.
-    required: Vec<Value>,
-    all: Vec<Value>,
+    required: Vec<Check>,
+    all: Vec<Check>,
     /// How many contexts the rollup holds, of any kind.
     count: usize,
     running: bool,
@@ -130,7 +259,7 @@ impl Github {
         vars.push(Var::text("query", read.query));
         let mut pager = GraphqlPager::new(&*self.transport, Forge::Github, "cursor", vars);
         let mut rollup = Rollup {
-            root: Value::Null,
+            root: Root::default(),
             required: Vec::new(),
             all: Vec::new(),
             count: 0,
@@ -142,23 +271,28 @@ impl Github {
                 return Err(TransportError::new(read.not_found.clone()));
             };
             let contexts = root.pointer(read.contexts);
-            let nodes = contexts
-                .and_then(|contexts| contexts["nodes"].as_array())
-                .map_or(&[][..], Vec::as_slice);
+            let page: Contexts = match contexts {
+                Some(contexts) => parse(contexts, "check rollup")?,
+                None => Contexts { nodes: None },
+            };
+            let nodes = page.nodes.unwrap_or_default();
             rollup.count += nodes.len();
+            let known = nodes.iter().flatten();
             rollup.required.extend(
-                nodes
-                    .iter()
-                    .filter(|node| node["isRequired"] == true)
-                    .filter_map(check),
+                known
+                    .clone()
+                    .filter(|node| node.is_required())
+                    .filter_map(Context::check),
             );
-            rollup.all.extend(nodes.iter().filter_map(check));
-            rollup.running |= nodes.iter().any(unfinished);
+            rollup.all.extend(known.filter_map(Context::check));
+            rollup.running |= nodes
+                .iter()
+                .any(|node| node.as_ref().is_none_or(Context::unfinished));
             let more = match contexts {
                 Some(contexts) => pager.advance(contexts)?,
                 None => false,
             };
-            rollup.root = root.clone();
+            rollup.root = parse(root, read.what)?;
             if !more {
                 return Ok(rollup);
             }
@@ -170,6 +304,7 @@ impl Github {
         let rollup = self.rollup(
             repo,
             &RollupRead {
+                what: "pull request",
                 query: QUERY,
                 subject: vec![Var::typed("number", number.to_string())],
                 root: "/data/repository/pullRequest",
@@ -177,19 +312,11 @@ impl Github {
                 not_found: format!("{repo}#{number} was not found"),
             },
         )?;
-        let pull = &rollup.root;
         Ok(Pull {
-            view: json!({
-                "number": pull["number"],
-                "url": pull["url"],
-                "state": pull["state"],
-                "mergedAt": pull["mergedAt"],
-                "closed": pull["closed"],
-                "headRefOid": pull["headRefOid"],
-            }),
+            view: rollup.root.view,
             rollup: rollup.count,
             running: rollup.running,
-            base: pull["baseRefName"].as_str().unwrap_or("").to_owned(),
+            base: rollup.root.base_ref_name.unwrap_or_default(),
             checks: rollup.required,
             all_checks: rollup.all,
         })
@@ -201,6 +328,7 @@ impl Github {
         let rollup = self.rollup(
             repo,
             &RollupRead {
+                what: "commit",
                 query: COMMIT_QUERY,
                 subject: vec![Var::text("sha", sha)],
                 root: "/data/repository/object",
@@ -208,18 +336,18 @@ impl Github {
                 not_found: format!("{repo}@{sha} was not found"),
             },
         )?;
-        if rollup.root["__typename"] != "Commit" {
+        if rollup.root.typename.as_deref() != Some("Commit") {
             return Err(TransportError::new(format!("{repo}@{sha} is not a commit")));
         }
         Ok(Pull {
-            view: json!({
-                "number": null,
-                "url": rollup.root["url"],
-                "state": "OPEN",
-                "mergedAt": null,
-                "closed": false,
-                "headRefOid": rollup.root["oid"],
-            }),
+            view: PullView {
+                number: None,
+                url: rollup.root.view.url,
+                state: Some("OPEN".to_owned()),
+                merged_at: None,
+                closed: Some(false),
+                head_ref_oid: rollup.root.oid,
+            },
             rollup: rollup.count,
             running: rollup.running,
             base: String::new(),
@@ -233,51 +361,37 @@ impl Github {
     pub fn run_checks(&self, repo: &str, id: u64) -> Result<Pull, TransportError> {
         let path = format!("repos/{repo}/actions/runs/{id}");
         let run = self.transport.json(&Request::get(path.clone()))?;
-        let mut jobs: Vec<Value> = Vec::new();
+        let run: ActionsItem = parse(&run, "Actions run")?;
+        let mut jobs: Vec<ActionsItem> = Vec::new();
         for page in 1.. {
             let reply = self.transport.json(&Request::get(format!(
                 "{path}/jobs?per_page={JOBS_PER_PAGE}&page={page}"
             )))?;
-            let listed = reply["jobs"].as_array().cloned().unwrap_or_default();
+            let listed = parse::<JobsPage>(&reply, "Actions jobs")?
+                .jobs
+                .unwrap_or_default();
             let last = listed.len() < JOBS_PER_PAGE;
             jobs.extend(listed);
             if last {
                 break;
             }
         }
-        let check_of = |job: &Value| {
-            let upper = |field: &str| job[field].as_str().unwrap_or("").to_uppercase();
-            let (status, conclusion) = (upper("status"), upper("conclusion"));
-            json!({
-                "id": job["id"],
-                "name": job["name"],
-                "state": job["conclusion"].as_str().unwrap_or(job["status"].as_str().unwrap_or("")),
-                "bucket": bucket(&status, &conclusion),
-                "description": "",
-                "link": job["html_url"],
-                "workflow": run["name"],
-                "event": run["event"],
-            })
-        };
-        let checks: Vec<Value> = if jobs.is_empty() {
-            vec![check_of(&json!({
-                "id": run["id"], "name": run["name"], "status": run["status"],
-                "conclusion": run["conclusion"], "html_url": run["html_url"],
-            }))]
+        let checks: Vec<Check> = if jobs.is_empty() {
+            vec![run.check(&run)]
         } else {
-            jobs.iter().map(check_of).collect()
+            jobs.iter().map(|job| job.check(&run)).collect()
         };
         Ok(Pull {
-            view: json!({
-                "number": run["id"],
-                "url": run["html_url"],
-                "state": "OPEN",
-                "mergedAt": null,
-                "closed": false,
-                "headRefOid": run["head_sha"],
-            }),
+            view: PullView {
+                number: run.id,
+                url: run.html_url.clone(),
+                state: Some("OPEN".to_owned()),
+                merged_at: None,
+                closed: Some(false),
+                head_ref_oid: run.head_sha.clone(),
+            },
             rollup: checks.len(),
-            running: run["status"] != "completed",
+            running: run.status.as_deref() != Some("completed"),
             base: String::new(),
             checks: checks.clone(),
             all_checks: checks,
