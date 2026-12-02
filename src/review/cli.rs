@@ -231,7 +231,7 @@ pub enum PassAction {
         issue: Option<String>,
         /// A commit of the target's range this pass counts as reviewed, such as one whose diff
         /// `git range-diff` showed unchanged after a rebase (repeatable).
-        #[arg(long, value_name = "SHA")]
+        #[arg(long, value_name = "SHA", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         cover: Vec<String>,
         /// Print which of the requested commits earlier passes already reviewed, and start
         /// nothing.

@@ -1564,6 +1564,29 @@ fn cover_of_a_sha_outside_the_range_fails_and_stores_nothing() {
 }
 
 #[test]
+fn cover_of_a_merge_in_the_range_names_it_a_merge() {
+    let env = Env::with_branch();
+    env.write("a.txt", "a\n");
+    env.commit_all("A");
+    env.git(&["switch", "-q", "-c", "side"]);
+    env.write("s.txt", "s\n");
+    env.commit_all("S");
+    env.git(&["switch", "-q", "feat"]);
+    env.write("b.txt", "b\n");
+    env.commit_all("B");
+    env.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let merge = env.git(&["rev-parse", "HEAD"]);
+    let error = env.fail(
+        &["pass", "start", "--kind", "full", "--cover", &merge],
+        None,
+    );
+    assert!(
+        error.contains(&format!("--cover {merge} is a merge commit of ")),
+        "{error}"
+    );
+}
+
+#[test]
 fn pass_without_cover_stores_no_covered_field_and_status_reads_it() {
     let env = Env::with_branch();
     env.write("x.txt", "A\n");

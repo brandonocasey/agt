@@ -205,8 +205,10 @@ the same), naming the sha and the range. The pass stores the commits and their p
 `covered`, which the pass output reduces to `covered_count` and `show <run>.<pass>` prints. Once
 the pass ends, `status` counts them reviewed, and so does a later rebase that keeps their
 patch-id; their `by` entries have `via: "cover"`. A target written without `--cover` loads and
-is written unchanged. Agt versions that predate `--cover` read a target that carries `covered` but refuse to
-write to it ("has field ... that this agt does not know"), so give the flag only once every host that touches the repository runs an agt that knows it.
+is written unchanged. Agt versions that predate `--cover` read a target that carries `covered`,
+but count a commit only `--cover` reviewed as unreviewed. They refuse to write to that target
+("has field ... that this agt does not know"). So give the flag only once every host that
+touches the repository runs an agt that knows it.
 
 Optional analysis fields let later work measure rework by task type, risk tier and
 implementer. `pass start --task-type <design|bug|feature|fix|other>` and

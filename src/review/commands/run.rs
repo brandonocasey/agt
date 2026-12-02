@@ -342,7 +342,7 @@ pub(super) fn pass_dry_run(
         ctx.check_first(&plan.scope, |target| check_pass_start(target, run_id, meta))?;
     }
     let already_reviewed = overlap(ctx, &plan, run_id, kind)?;
-    Ok(json!({
+    let mut view = json!({
         "target": plan.scope.key,
         "run": run_id,
         "dry_run": true,
@@ -350,9 +350,12 @@ pub(super) fn pass_dry_run(
         "head": plan.scope.head,
         "partial": plan.partial,
         "commit_count": plan.commits.len(),
-        "covered_count": meta.covered.len(),
         "already_reviewed": already_reviewed,
-    }))
+    });
+    if !meta.covered.is_empty() {
+        view["covered_count"] = json!(meta.covered.len());
+    }
+    Ok(view)
 }
 
 /// The optional inputs of `pass start`: `task_type`, `implementer` and `issue` belong to the run,
@@ -413,11 +416,7 @@ impl PassMeta {
             return Ok(self);
         }
         let scope = ctx.scope_at(head)?;
-        let range = format!(
-            "{}..{}",
-            scope.base.as_deref().unwrap_or_default(),
-            scope.head
-        );
+        let range = range_text(&scope);
         let commits = ctx.repo.commits(scope.base.as_deref(), &scope.head)?;
         for rev in revs {
             let sha = ctx.repo.commit(rev).map_err(|cause| {
@@ -427,9 +426,7 @@ impl PassMeta {
                 ))
             })?;
             let Some(commit) = commits.iter().find(|commit| commit.sha == sha) else {
-                return fail(format!(
-                    "--cover {rev} is not a commit of {range}; it must be a non-merge commit between the target's base and head"
-                ));
+                return fail(not_coverable(ctx, &scope, rev, &sha)?);
             };
             if !self.covered.iter().any(|known| known.sha == sha) {
                 self.covered.push(CommitPatch {
@@ -507,6 +504,33 @@ impl PassMeta {
         }
         Ok(())
     }
+}
+
+/// Why `--cover <rev>`, which resolved to `sha`, names no commit `--cover` can take: a merge
+/// inside `scope`'s range, or a commit outside it.
+fn not_coverable(ctx: &Ctx, scope: &Scope, rev: &str, sha: &str) -> Result<String> {
+    let range = range_text(scope);
+    let before_base = match scope.base.as_deref() {
+        Some(base) => ctx.repo.is_ancestor(sha, base)?,
+        None => false,
+    };
+    if !before_base && ctx.repo.is_ancestor(sha, &scope.head)? {
+        return Ok(format!(
+            "--cover {rev} is a merge commit of {range}; name the non-merge commits it brings in"
+        ));
+    }
+    Ok(format!(
+        "--cover {rev} is not a commit of {range}; it must be a non-merge commit between the target's base and head"
+    ))
+}
+
+/// `scope`'s range as `base..head`, for messages.
+fn range_text(scope: &Scope) -> String {
+    format!(
+        "{}..{}",
+        scope.base.as_deref().unwrap_or_default(),
+        scope.head
+    )
 }
 
 pub(super) fn pass_start(
