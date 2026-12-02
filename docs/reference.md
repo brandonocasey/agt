@@ -582,6 +582,11 @@ cannot write to a target that has them.
 - A check records its name, kind (`manual`, `automated`, `exploratory`), outcome (`pass`, `fail`,
   `blocked`, `skipped`), steps, command, environment, evidence and note, against the current
   head and tree. A dirty work tree is recorded by its tree, with no head.
+- `--command TEXT` records the command an automated check ran. `--note TEXT` records a
+  free-form remark about the check. Both are optional, but a value given must be non-empty text of
+  at most 65536 bytes; a blank one fails with "must not be empty". The stored check and the
+  `qa check` result carry both. `agt qa status` shows the note in its `note` field, and `agt status`
+  prints it after the name of a failed or blocked check. Nothing posts either to the host.
 - `--env key=value` on a check adds to the run's environment; the same key replaces the run's
   value.
 - The latest check of a name replaces earlier ones. A check is current while the evaluated tree
@@ -1352,6 +1357,27 @@ the one positional argument: `agt task create <id> --objective ...`, `agt task u
 together), optionally `--check-code-revision` (default: the task's HEAD as this update records it),
 `--check-inputs` and `--check-environment` (default: the platform and host name); the update and
 the check are one revision bump.
+`create` and `update` share these free-text fields:
+
+- `--parent-pr`: the PR.
+- `--target-branch`: the branch the work lands on.
+- `--task-boundary`: what the task may touch.
+- `--next-step`: what comes next.
+
+Each is stored as given, and a PR is not resolved or checked. Each is `null` until set. A value
+must be non-empty text of at most 16384 bytes. `update` replaces the stored value.
+
+`--authorization` says where the user's authorization for the work came from. `--scope` says
+what it covers. They are stored together as `authorization.provenance` and
+`authorization.scope`.
+
+`create --authorization` sets the scope to `unspecified` unless `--scope` is given.
+`create --scope` alone stores nothing.
+
+`update` keeps the value it is not given. It fails with exit 1 when either value would still
+be missing, such as `--scope` on a task created with no authorization. `update --correction
+TEXT` appends `{text, at}` to `corrections`, the user's corrections.
+
 Arguments are parsed like every other `agt` command, so a usage error (a missing value, an
 unknown flag or command, a bad `--status`, a `--revision` below 1, no command at all) exits with
 2 and clap's message; other errors exit with 1.

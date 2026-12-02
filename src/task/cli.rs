@@ -7,6 +7,12 @@ use crate::task::records;
 
 /// Durable task records.
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt task create fix-login --objective \"Fix the expired-password login\" --target-branch main
+  agt task list                       # most recently updated first
+  agt task show fix-login --pick status
+  agt task update fix-login --revision 1 --check-name \"unit tests\" --check-result pass")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,

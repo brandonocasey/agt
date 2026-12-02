@@ -30,6 +30,12 @@ use crate::core::output::{Output, write_stdout};
 /// are skipped unless `--scratch` is given. `search` keeps a private index of the transcripts
 /// to find sessions and what was typed in them.
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt sessions report --days 7                        # cost, time, tools, cache gaps, errors, friction
+  agt sessions report --sections cost --by project    # one table, grouped by project
+  agt sessions search --query \"agt wait\" --limit 5   # what you typed, in any session
+  agt sessions search --session SESSION_ID            # the transcripts and turn count of one session")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,

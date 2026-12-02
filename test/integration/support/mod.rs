@@ -11,6 +11,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 pub mod forge;
+pub mod help;
 pub mod issue;
 pub mod process;
 pub mod scenario;

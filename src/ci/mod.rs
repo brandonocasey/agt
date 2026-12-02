@@ -26,6 +26,12 @@ use table::Out;
 
 /// GitHub, GitLab and Forgejo CI: wait for checks, triage failures, read job logs, retry jobs.
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt ci wait '#123'                  # until the checks of PR 123 finish; exit 1 on a failure
+  agt ci wait '#123' --merged         # until the PR merges, whatever the checks do
+  agt ci failures '#123'              # failed jobs and failing specs
+  agt ci log 456 --tail 50            # the last 50 lines of job 456")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,

@@ -19,6 +19,12 @@ use crate::store::prune::PRUNE_AFTER_SECS;
 use crate::worktree;
 
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt cleanup                         # prints the plan, deletes nothing
+  agt cleanup --yes                   # deletes what the plan lists
+  agt cleanup --only reviews --only issues --yes
+  agt cleanup --only worktrees --worktree feat/login --yes")]
 pub struct Cli {
     /// Delete what the plan lists. Without it nothing is deleted and the plan is printed.
     #[arg(long)]
