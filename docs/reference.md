@@ -750,9 +750,11 @@ commit time, a worktree backup by its record's creation time, anything else by t
 of any file in it), in `manual` by section: `branches` (local branches in
 the default branch, not protected and not checked out, as `git -C <repo> branch -d <name>`), for
 the repositories under the `agt worktree` roots; this uses local ancestry, without network calls.
-A repository git cannot read adds a `warnings` entry. The rest are still listed. So does the current
-repository when git runs but rejects it, as for a config it cannot parse (`current repository skipped: <git's
-message>`), once in the report; outside any repository, or with git not installed, there is no such entry.
+A repository git cannot read adds a `warnings` entry. The rest are still listed.
+
+The current repository adds one when git rejects it (`current repository skipped: <git's message>`),
+once per report. There is none outside a repository or without git.
+
 Merged worktrees are not listed: `agt cleanup --only worktrees --all-repos --offline` plans their
 removal.
 
@@ -2212,7 +2214,7 @@ warning); the running agt version against the one `mise ls --current` pins for
 `github:brandonocasey/agt` (older: warn, `mise install`; when `mise ls` fails, the detail is its first stderr line containing `ERROR`, else its last line and the fix is
 `mise trust` or "fix the mise error above"); the global git ignore covering
 `.worktrees/`, `/.agt/` and `/.cache/agents/scratch/`; the state and config directories and both config
-files parsing; a `repository` warning row carrying git's message when git runs but rejects the current directory's repository, such as a config it cannot parse or an unsafe directory (no row outside a repository, or when git is not installed, which the `git` row reports); and, inside a repository, the origin, the default branch and stray agt lock
+files parsing; a `repository` row shows git's message when git rejects the repository, such as an unparsable config; no row appears outside a repository or without git, which the `git` row reports; and, inside a repository, the origin, the default branch and stray agt lock
 files. Outside a repository the ignore check reads the global excludes file itself.
 A line that names a probe path or a parent directory counts. A later `!` line re-includes it.
 Patterns are compared literally, with no globs.
