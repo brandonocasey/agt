@@ -8,7 +8,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::{Env, numbered};
+use crate::support::{Env, OutputText, numbered};
 
 fn changed_branch() -> Env {
     let env = Env::with_branch().offline();
@@ -26,13 +26,9 @@ fn qa(env: &Env, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt qa {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// Rewrites the only stored target as `edit` changes its JSON.
@@ -58,7 +54,7 @@ fn pass_start(env: &Env, extra: &[&str]) -> Output {
 }
 
 fn json(output: &Output) -> Value {
-    assert!(output.status.success(), "failed: {}", stderr(output));
+    assert!(output.status.success(), "failed: {}", output.stderr_text());
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
@@ -180,14 +176,17 @@ fn invalid_review_values_are_rejected_and_start_nothing() {
             output.status.code(),
             Some(2),
             "{args:?}: {}",
-            stderr(&output)
+            output.stderr_text()
         );
-        assert!(stderr(&output).contains("possible values"), "{args:?}");
+        assert!(output.stderr_text().contains("possible values"), "{args:?}");
     }
     for implementer in ["", "  ", "two\nlines"] {
         let output = pass_start(&env, &["--implementer", implementer]);
         assert_eq!(output.status.code(), Some(1), "{implementer:?}");
-        assert!(stderr(&output).contains("--implementer"), "{implementer:?}");
+        assert!(
+            output.stderr_text().contains("--implementer"),
+            "{implementer:?}"
+        );
     }
     assert!(
         env.run(&["status", "--full"])["runs"]
@@ -214,10 +213,10 @@ fn a_later_pass_may_not_contradict_the_run_level_fields() {
     };
     let wrong_type = start(&["--task-type", "bug"]);
     assert_eq!(wrong_type.status.code(), Some(1));
-    assert!(stderr(&wrong_type).contains("task type feature"));
+    assert!(wrong_type.stderr_text().contains("task type feature"));
     let wrong_model = start(&["--implementer", "model-b"]);
     assert_eq!(wrong_model.status.code(), Some(1));
-    assert!(stderr(&wrong_model).contains("implementer model-a"));
+    assert!(wrong_model.stderr_text().contains("implementer model-a"));
     // Nothing was written by the failed starts.
     let shown = env.run(&["show", &run]);
     assert_eq!(shown["run"]["passes"].as_array().unwrap().len(), 1);
@@ -251,7 +250,7 @@ fn a_later_pass_cannot_add_a_run_field_the_run_lacks() {
         &[],
     );
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("has no task type"));
+    assert!(output.stderr_text().contains("has no task type"));
 }
 
 /// Every file under the state directory, by name, so a test can see that nothing was written.
@@ -298,9 +297,9 @@ fn pass_start_dry_run_refuses_what_a_real_start_refuses() {
             dry.status.code(),
             Some(1),
             "{extra:?} dry: {}",
-            stderr(&dry)
+            dry.stderr_text()
         );
-        assert_eq!(stderr(&dry), stderr(&real), "{extra:?}");
+        assert_eq!(dry.stderr_text(), real.stderr_text(), "{extra:?}");
         assert!(dry.stdout.is_empty(), "{extra:?}");
     }
     // An invalid implementer is refused for a run-starting dry run too.
@@ -317,8 +316,8 @@ fn pass_start_dry_run_refuses_what_a_real_start_refuses() {
         None,
         &[],
     );
-    assert_eq!(dry.status.code(), Some(1), "{}", stderr(&dry));
-    assert!(stderr(&dry).contains("--implementer"));
+    assert_eq!(dry.status.code(), Some(1), "{}", dry.stderr_text());
+    assert!(dry.stderr_text().contains("--implementer"));
     assert_eq!(stored_files(&env), before, "a refused dry run wrote");
 }
 
@@ -391,7 +390,7 @@ fn a_run_field_the_run_lacks_is_described_as_missing() {
         ("--task-type", "bug", "task type"),
         ("--implementer", "model-a", "implementer"),
     ] {
-        let message = stderr(&start(&[flag, value]));
+        let message = start(&[flag, value]).stderr_text();
         assert!(
             message.contains(&format!("run {run} has no {name}")),
             "{message}"
@@ -549,7 +548,10 @@ fn invalid_qa_values_are_rejected() {
     for implementer in ["", "   ", "a\nb"] {
         let output = qa_exec(&env, &["run", "start", "--implementer", implementer]);
         assert_eq!(output.status.code(), Some(1), "{implementer:?}");
-        assert!(stderr(&output).contains("--implementer"), "{implementer:?}");
+        assert!(
+            output.stderr_text().contains("--implementer"),
+            "{implementer:?}"
+        );
     }
     assert!(qa(&env, &["list"])["runs"].as_array().unwrap().is_empty());
 }
@@ -594,7 +596,7 @@ fn help_describes_the_fields() {
         assert!(review.contains(text), "{text}");
     }
     let output = qa_exec(&env, &["run", "start", "--help"]);
-    let help = String::from_utf8_lossy(&output.stdout).into_owned();
+    let help = output.stdout_text();
     for text in ["--implementer", "--round"] {
         assert!(help.contains(text), "{text}");
     }
@@ -787,9 +789,9 @@ fn no_author_names_the_human_and_the_agent_route() {
         let output = qa_exec(&env, &args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(
-            stderr(&output).contains(qa_message),
+            output.stderr_text().contains(qa_message),
             "{args:?}: {}",
-            stderr(&output)
+            output.stderr_text()
         );
     }
     let (run, pass) = started_pass(&env);
@@ -1083,9 +1085,9 @@ fn an_empty_value_error_names_the_flag() {
         ],
     );
     assert!(
-        stderr(&output).contains("--note must not be empty"),
+        output.stderr_text().contains("--note must not be empty"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -1151,7 +1153,7 @@ fn tester(env: &Env, args: &[&str], vars: &[(&str, &str)]) -> Value {
     let mut all = vec!["run", "start"];
     all.extend(args);
     let output = qa_with(env, &all, vars);
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     json(&output)["tester"].clone()
 }
 
@@ -1238,7 +1240,7 @@ fn claude_code_gives_harness_version_session_and_effort_only_to_its_own_harness(
     // The model comes from a flag or AGT_MODEL, never from Claude Code's session.
     let output = qa_with(&env, &["run", "start", "--effort", "max"], &CLAUDE_ENV);
     assert_eq!(output.status.code(), Some(1));
-    let error = stderr(&output);
+    let error = output.stderr_text();
     assert!(
         error.contains("an agent author needs --model (or AGT_MODEL)"),
         "{error}"

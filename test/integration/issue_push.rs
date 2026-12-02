@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::support::issue::{IssueFake, Spec, Update};
-use crate::support::{Env, strs};
+use crate::support::{Env, OutputText, strs};
 
 type Fake<'a> = &'a dyn IssueFake;
 
@@ -608,7 +608,7 @@ fn push_stays_local_while_push_is_off(fake: Fake) {
     let calls = env.forge_calls().len();
     let output = env.issue_exec(&["push", "--tracker", fake.repo()], "", &[]);
     assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("push is off for"), "{stderr}");
     assert!(stderr.contains("`[issues]`"), "{stderr}");
     assert_eq!(env.forge_calls().len(), calls);
@@ -645,7 +645,7 @@ fn sync_only_pulls_while_push_is_off(fake: Fake) {
     ));
     fake.serve_since(&env, "2026-10-10T09%3A55%3A00Z", &[issue()]);
     let output = env.issue_exec(&["sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("kept local"), "{stderr}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -682,8 +682,8 @@ fn no_token_reaches_a_call_a_file_or_the_output(fake: Fake) {
     let mut seen = String::new();
     let mut run = |args: &[&str]| {
         let output = env.issue_exec(args, "", &tokens);
-        seen.push_str(&String::from_utf8_lossy(&output.stdout));
-        seen.push_str(&String::from_utf8_lossy(&output.stderr));
+        seen.push_str(&output.stdout_text());
+        seen.push_str(&output.stderr_text());
     };
     run(&["sync"]);
     run(&["comment", "1", "Thanks"]);
@@ -862,18 +862,9 @@ fn automatic_create_attaches_one_issue_and_returns_its_canonical_key() {
         "",
         &[],
     );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let made: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        made["key"],
-        "o/r#5",
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_eq!(made["key"], "o/r#5", "{}", output.stderr_text());
     assert_eq!(
         env.issue_doc("local", other)["comments"][0]["post"],
         "pending"
@@ -898,7 +889,7 @@ fn auto_push_sends_nothing_while_the_tracker_push_is_off() {
     let calls = env.forge_calls().len();
     let output = env.issue_exec(&["comment", "1", "Thanks"], "", &[]);
     assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(!stderr.contains("skipped"), "{stderr}");
     assert_eq!(env.forge_calls().len(), calls);
     assert_eq!(doc(&env, fake, "1")["comments"][0]["post"], "pending");
@@ -1178,7 +1169,7 @@ fn waiting_issue_mutation_does_not_recreate_the_source(attach: bool) {
     let output = child.wait_with_output().unwrap();
     assert!(!path.exists(), "waiting edit recreated the attached issue");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("retry"));
+    assert!(output.stderr_text().contains("retry"));
     let moved: Value = serde_json::from_slice(&std::fs::read(destination).unwrap()).unwrap();
     assert_eq!(moved["fields"]["title"], "Move me");
 }

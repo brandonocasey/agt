@@ -9,7 +9,7 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::support::process;
-use crate::support::{BIN, Env, proc_start, read_backup, replace_backup_entry};
+use crate::support::{BIN, Env, OutputText, proc_start, read_backup, replace_backup_entry};
 
 mod aged_backups;
 mod blockers;
@@ -69,7 +69,7 @@ impl Fixture {
         assert!(
             output.status.success(),
             "agt worktree {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -77,7 +77,7 @@ impl Fixture {
     fn refuses(&self, dir: &Path, args: &[&str], message: &str) {
         let output = self.agt(dir, args);
         assert_eq!(output.status.code(), Some(1), "agt worktree {args:?}");
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         assert!(error.contains(message), "{error}");
     }
 
@@ -91,7 +91,7 @@ fn wgit(env: &Env, dir: &Path, args: &[&str]) -> String {
     assert!(
         output.status.success(),
         "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     String::from_utf8(output.stdout)
         .unwrap()
@@ -235,11 +235,7 @@ fn restore_preserves_regular_file_modes_across_umasks() {
             ])
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
         for (name, mode) in files {
             assert_eq!(
                 fs::metadata(f.wt.join(name)).unwrap().permissions().mode() & 0o7777,
@@ -605,11 +601,7 @@ fn an_unfinished_archive_does_not_block_the_next_backup_of_the_same_minute() {
         .args(["worktree", "remove", &f.wt.to_string_lossy(), "--yes"])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let removed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(removed["id"], "20260921-1413-worktree-feat-2");
     assert!(stale.exists());
@@ -1093,7 +1085,7 @@ fn a_nested_repository_blocks_removal_in_plan_and_yes_alike() {
     for args in [vec!["remove", &path], vec!["remove", &path, "--yes"]] {
         let output = f.agt(&f.env.repo, &args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         for nested in ["vendor/lib", "tools/deep/clone"] {
             assert!(error.contains(nested), "{nested}: {error}");
         }
@@ -1350,7 +1342,7 @@ fn a_directory_git_cannot_empty_refuses_removal_and_says_how_to_fix_it() {
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
         for output in [plan, output] {
             assert_eq!(output.status.code(), Some(1), "{mode:o}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr = output.stderr_text();
             assert!(
                 stderr.contains(&format!(
                     "cannot delete what is in {}: {cause}",
@@ -1463,11 +1455,7 @@ fn the_calling_session_does_not_block_its_own_removal_but_another_does() {
         .args(["worktree", "remove", &wt])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
 
     // Without CLAUDE_PID it is another live session.
     f.refuses(&f.env.repo, &["remove", &wt, "--yes"], "session");
@@ -1490,7 +1478,7 @@ fn a_process_with_its_directory_inside_the_worktree_blocks_removal() {
     for args in [vec!["remove", &wt], vec!["remove", &wt, "--yes"]] {
         let output = f.agt(&f.env.repo, &args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         assert!(error.contains(&pid) && error.contains("sleep"), "{error}");
     }
     assert!(f.wt.join("feature.txt").exists());
@@ -1529,11 +1517,7 @@ fn a_relative_restore_path_means_the_callers_directory() {
     fs::create_dir_all(&cwd).unwrap();
 
     let output = f.agt(&cwd, &["restore", &id, "--path", "back"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert!(cwd.join("back/feature.txt").exists());
     assert!(!f.env.repo.join("back").exists());
 }
@@ -1569,11 +1553,7 @@ fn the_calling_sessions_own_processes_do_not_block_removal_but_others_do() {
     };
 
     let output = remove(&[&wt]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
     let warnings = plan["warnings"].as_array().unwrap();
     // The shell forks a subshell that holds the directory too.
@@ -1601,7 +1581,7 @@ fn the_calling_sessions_own_processes_do_not_block_removal_but_others_do() {
     process::wait_for_cwd(stranger.0.id(), &f.wt);
     let output = remove(&[&wt, "--yes"]);
     assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(error.contains(&stranger.0.id().to_string()), "{error}");
     assert!(f.wt.exists());
 }
@@ -1770,11 +1750,7 @@ fn backup_ids_are_unique_across_repositories() {
             .args(["worktree", "remove", &path.to_string_lossy(), "--yes"])
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
         serde_json::from_slice(&output.stdout).unwrap()
     };
     let first = run(&f.env.repo, &f.wt);
@@ -1899,7 +1875,7 @@ fn offline_removal_asks_no_remote_about_a_tag_and_holds_it() {
     fs::remove_file(&log).unwrap();
     let offline = remove(&["--offline"]);
     assert_eq!(offline.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&offline.stderr);
+    let error = offline.stderr_text();
     assert!(error.contains("kept-tag"), "{error}");
     assert!(!log.exists(), "--offline asked the remote");
 }
@@ -2346,11 +2322,7 @@ fn many_tags_in_a_submodule_cost_a_fixed_number_of_git_processes() {
         .args(["worktree", "remove", &f.wt.to_string_lossy()])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let runs = fs::read_to_string(&count).unwrap().lines().count();
     assert!(runs < 150, "{runs} git processes for 500 tags");
 }
@@ -3021,12 +2993,8 @@ fn a_build_directory_in_an_uninitialized_submodule_directory_blocks_removal() {
         vec!["remove", wt.as_str(), "--yes"],
     ] {
         let out = f.agt(&f.env.repo, &args);
-        assert!(
-            !out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stdout)
-        );
-        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{}", out.stdout_text());
+        let err = out.stderr_text();
         assert!(
             err.contains("not initialized") && err.contains("build"),
             "{err}"

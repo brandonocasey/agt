@@ -21,6 +21,22 @@ pub const FAKE_FORGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures
 pub const FAKE_TEA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-tea.sh");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures");
 
+/// The captured stdout and stderr of a finished process as text.
+pub trait OutputText {
+    fn stdout_text(&self) -> String;
+    fn stderr_text(&self) -> String;
+}
+
+impl OutputText for Output {
+    fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+}
+
 /// Variables that can change a test, besides the `GIT_` and `AGT_` ones removed by prefix. Tests
 /// that need one set it after `Env::command`.
 const SCRUBBED_ENV: &[&str] = &[
@@ -348,7 +364,7 @@ impl Env {
         assert!(
             output.status.success(),
             "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
@@ -400,6 +416,28 @@ impl Env {
         fs::write(file, content).unwrap();
     }
 
+    /// Adds remote `name` at `url`, and a bare repository `<name>.git`.
+    /// Git's `insteadOf` maps `url` to that bare path, so `name` reads as hosted.
+    /// Returns the bare path.
+    pub fn add_bare_remote(&self, name: &str, url: &str) -> PathBuf {
+        let bare = self.path(&format!("{name}.git"));
+        self.git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+        self.git(&["remote", "add", name, url]);
+        self.git(&["config", &format!("url.{}.insteadOf", bare.display()), url]);
+        bare
+    }
+
+    /// Commits `base.txt` on `main` and pushes it to a bare `origin` that reads as `url`.
+    /// Sets `origin/HEAD` to `main`. Returns the bare path.
+    pub fn bare_origin(&self, url: &str) -> PathBuf {
+        self.write("base.txt", "base\n");
+        self.commit_all("base");
+        let bare = self.add_bare_remote("origin", url);
+        self.git(&["push", "-q", "origin", "main"]);
+        self.git(&["remote", "set-head", "origin", "main"]);
+        bare
+    }
+
     pub fn commit_all(&self, message: &str) -> String {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", message]);
@@ -426,7 +464,7 @@ impl Env {
         assert!(
             output.status.success(),
             "agt review {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -465,7 +503,7 @@ impl Env {
         assert!(
             output.status.success(),
             "agt review {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -476,11 +514,7 @@ impl Env {
 
     pub fn text(&self, args: &[&str]) -> String {
         let output = self.exec(args, None, &[]);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
         String::from_utf8(output.stdout).unwrap()
     }
 

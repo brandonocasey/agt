@@ -1,17 +1,8 @@
 //! One argument that holds several flags, as an unquoted `$VAR` passes it under zsh.
 
 use std::fs;
-use std::process::Output;
 
-use crate::support::{Env, numbered};
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
+use crate::support::{Env, OutputText, numbered};
 
 #[test]
 fn a_joined_flag_is_split_and_the_command_runs() {
@@ -33,10 +24,10 @@ fn a_joined_flag_is_split_and_the_command_runs() {
         .output()
         .unwrap();
 
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), stdout(&expected));
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), expected.stdout_text());
     assert_eq!(
-        stderr(&output),
+        output.stderr_text(),
         format!("agt: note: split {joined:?} into separate arguments (zsh does not split $VAR)\n")
     );
 }
@@ -51,7 +42,7 @@ fn a_joined_flag_that_still_fails_shows_the_hint() {
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    let text = stderr(&output);
+    let text = output.stderr_text();
     assert!(text.contains("unexpected argument"), "{text}");
     assert!(
         text.contains("hint: \"--bogus value\" looks like several arguments passed as one"),
@@ -70,7 +61,11 @@ fn an_unknown_flag_without_whitespace_has_no_hint() {
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(!stderr(&output).contains("hint:"), "{}", stderr(&output));
+    assert!(
+        !output.stderr_text().contains("hint:"),
+        "{}",
+        output.stderr_text()
+    );
 }
 
 #[test]
@@ -89,8 +84,8 @@ fn a_quoted_value_with_spaces_is_untouched() {
         .arg(&env.repo)
         .output()
         .unwrap();
-    assert!(separate.status.success(), "{}", stderr(&separate));
-    assert_eq!(stderr(&separate), "");
+    assert!(separate.status.success(), "{}", separate.stderr_text());
+    assert_eq!(separate.stderr_text(), "");
 
     // A value with spaces after `=` is one valid argument; it is never split.
     let output = env
@@ -98,8 +93,8 @@ fn a_quoted_value_with_spaces_is_untouched() {
         .args(["worktree", "list", &attached])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stderr(&output), "");
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stderr_text(), "");
 }
 
 #[test]
@@ -111,12 +106,16 @@ fn a_joined_help_flag_prints_help() {
         .output()
         .unwrap();
 
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("Usage:"), "{}", stdout(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert!(
-        stderr(&output).contains("agt: note: split"),
+        output.stdout_text().contains("Usage:"),
         "{}",
-        stderr(&output)
+        output.stdout_text()
+    );
+    assert!(
+        output.stderr_text().contains("agt: note: split"),
+        "{}",
+        output.stderr_text()
     );
 }
 
@@ -130,7 +129,11 @@ fn a_value_that_starts_with_a_dash_gets_no_hint() {
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(!stderr(&output).contains("hint:"), "{}", stderr(&output));
+    assert!(
+        !output.stderr_text().contains("hint:"),
+        "{}",
+        output.stderr_text()
+    );
 }
 
 #[test]
@@ -144,7 +147,7 @@ fn a_valid_quoted_equals_flag_gets_no_hint() {
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    let text = stderr(&output);
+    let text = output.stderr_text();
     assert!(text.contains("unexpected argument"), "{text}");
     assert!(!text.contains("hint:"), "{text}");
 }
@@ -167,7 +170,7 @@ fn an_equals_value_with_spaces_stays_whole_beside_a_joined_flag() {
     let joined = "--fixed HEAD";
     let output = env.exec(&["resolve", "h1", "--reply=Fixed now", joined], None, &[]);
 
-    let text = stderr(&output);
+    let text = output.stderr_text();
     assert!(output.status.success(), "{text}");
     assert_eq!(
         text,
@@ -195,7 +198,7 @@ fn a_joined_looking_argument_after_the_separator_reaches_the_command_intact() {
         .output()
         .unwrap();
 
-    let text = stderr(&output);
+    let text = output.stderr_text();
     assert!(output.status.success(), "{text}");
     assert_eq!(fs::read_to_string(&record).unwrap(), "--flag a b");
     assert!(text.contains("note: split \"--name test\""), "{text}");

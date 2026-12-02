@@ -15,7 +15,7 @@ use crate::support::forge::{assert_read_only, forgejo, github};
 use crate::support::issue::NOW;
 use crate::support::process::{assert_gone, slow_tool};
 use crate::support::scenario::Setup;
-use crate::support::{Env, executable, strs};
+use crate::support::{Env, OutputText, executable, strs};
 
 const ORIGIN: &str = "git@github.com:me/repo.git";
 
@@ -33,11 +33,7 @@ fn review_now(env: &Env, now: i64, args: &[&str], more: &[(&str, &str)]) -> Outp
 }
 
 fn review_json(output: &Output) -> Value {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
@@ -59,7 +55,7 @@ fn unsynced_pr() -> Setup {
 fn a_review_read_finds_the_pr_and_syncs_it() {
     let setup = unsynced_pr();
     let local = review_now(&setup.env, NOW, &["list"], &[("AGT_OFFLINE", "1")]);
-    assert!(!String::from_utf8_lossy(&local.stdout).contains("gh-c2002"));
+    assert!(!local.stdout_text().contains("gh-c2002"));
     assert!(setup.env.forge_calls().is_empty());
     for (args, wanted) in [
         (vec!["list"], "gh-c2002"),
@@ -68,7 +64,7 @@ fn a_review_read_finds_the_pr_and_syncs_it() {
     ] {
         let setup = unsynced_pr();
         let output = review_now(&setup.env, NOW, &args, &[]);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{args:?}");
+        assert_eq!(output.stderr_text(), "", "{args:?}");
         let text = review_json(&output).to_string();
         assert!(text.contains(wanted), "{args:?}: {text}");
         assert_read_only(&github::Github::new(), &setup.env);
@@ -84,11 +80,11 @@ fn a_synced_review_is_read_again_only_when_stale() {
     let synced = env.forge_calls().len();
     // Fresh: nothing is called.
     let fresh = review_now(env, NOW + 299, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&fresh.stderr), "");
+    assert_eq!(fresh.stderr_text(), "");
     assert_eq!(env.forge_calls().len(), synced);
     // Stale: the PR is fetched again, with no lookup of the branch.
     let stale = review_now(env, NOW + 301, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&stale.stderr), "");
+    assert_eq!(stale.stderr_text(), "");
     assert!(env.forge_calls().len() > synced);
     assert_eq!(lookups(env), 0);
     let target = env.run_with(&["status", "--full"], None, &[("AGT_OFFLINE", "1")]);
@@ -104,7 +100,7 @@ fn offline_keeps_review_reads_local() {
         review_now(env, at, &["--offline", "status"], &[]),
         review_now(env, at, &["status"], &[("AGT_OFFLINE", "1")]),
     ] {
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.stderr_text(), "");
         assert!(output.status.success());
     }
     fs::create_dir_all(env.path("config").join("agt")).unwrap();
@@ -114,7 +110,7 @@ fn offline_keeps_review_reads_local() {
     )
     .unwrap();
     let output = review_now(env, at, &["list"], &[]);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     assert!(env.forge_calls().is_empty());
 }
 
@@ -130,12 +126,12 @@ fn a_branch_without_a_pr_is_looked_up_once_per_window() {
     let local = review_now(env, start, &["status"], &[("AGT_OFFLINE", "1")]);
     for at in [start, NOW + 60, NOW + 299] {
         let output = review_now(env, at, &["status"], &[]);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.stderr_text(), "");
         assert_eq!(output.stdout, local.stdout);
     }
     assert_eq!(lookups(env), 1, "{:?}", env.forge_calls());
     let output = review_now(env, NOW + 301, &["list"], &[]);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     assert_eq!(lookups(env), 2);
     // An agt that does not know the lookup file reads the store as before.
     assert!(env.run_with(&["status"], None, &[("AGT_OFFLINE", "1")])["target"].is_string());
@@ -160,7 +156,7 @@ fn a_failing_forge_leaves_the_local_review_read_and_one_line() {
     // A failure pauses the lookup for the max age: no call and no line, then it is tried again.
     let calls = env.forge_calls().len();
     let paused = review_now(env, at, &["list"], &[]);
-    assert_eq!(String::from_utf8_lossy(&paused.stderr), "");
+    assert_eq!(paused.stderr_text(), "");
     assert_eq!(env.forge_calls().len(), calls);
     skipped_reason(&review_now(env, at + 301, &["list"], &[]));
     assert!(env.forge_calls().len() > calls);
@@ -199,7 +195,7 @@ fn forgejo_lookups(env: &Env) -> usize {
 fn a_forgejo_review_read_finds_the_pr_and_syncs_it() {
     let setup = unsynced_forgejo_pr();
     let local = review_now(&setup.env, NOW, &["list"], &[("AGT_OFFLINE", "1")]);
-    assert!(!String::from_utf8_lossy(&local.stdout).contains("fg-t6001"));
+    assert!(!local.stdout_text().contains("fg-t6001"));
     assert!(setup.env.forge_calls().is_empty());
     for (args, wanted) in [
         (vec!["list"], "fg-t6001"),
@@ -208,7 +204,7 @@ fn a_forgejo_review_read_finds_the_pr_and_syncs_it() {
     ] {
         let setup = unsynced_forgejo_pr();
         let output = review_now(&setup.env, NOW, &args, &[]);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{args:?}");
+        assert_eq!(output.stderr_text(), "", "{args:?}");
         let text = review_json(&output).to_string();
         assert!(text.contains(wanted), "{args:?}: {text}");
         assert_read_only(&forgejo::Forgejo::new(), &setup.env);
@@ -222,10 +218,10 @@ fn a_synced_forgejo_review_is_read_again_only_when_stale() {
     env.pull_with(&["sync", "--pr", "5"], &[("AGT_NOW", &NOW.to_string())]);
     let synced = env.forge_calls().len();
     let fresh = review_now(env, NOW + 299, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&fresh.stderr), "");
+    assert_eq!(fresh.stderr_text(), "");
     assert_eq!(env.forge_calls().len(), synced);
     let stale = review_now(env, NOW + 301, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&stale.stderr), "");
+    assert_eq!(stale.stderr_text(), "");
     assert!(env.forge_calls().len() > synced);
     assert_eq!(forgejo_lookups(env), 0);
     let target = env.run_with(&["status", "--full"], None, &[("AGT_OFFLINE", "1")]);
@@ -240,7 +236,7 @@ fn offline_keeps_forgejo_review_reads_local() {
         review_now(env, NOW, &["--offline", "status"], &[]),
         review_now(env, NOW, &["status"], &[("AGT_OFFLINE", "1")]),
     ] {
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.stderr_text(), "");
         assert!(output.status.success());
     }
     assert!(env.forge_calls().is_empty());
@@ -257,12 +253,12 @@ fn a_forgejo_branch_without_a_pr_is_looked_up_once_per_window() {
     let local = review_now(env, NOW, &["status"], &[("AGT_OFFLINE", "1")]);
     for at in [NOW, NOW + 60, NOW + 299] {
         let output = review_now(env, at, &["status"], &[]);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.stderr_text(), "");
         assert_eq!(output.stdout, local.stdout);
     }
     assert_eq!(forgejo_lookups(env), 1, "{:?}", env.forge_calls());
     let output = review_now(env, NOW + 301, &["list"], &[]);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     assert_eq!(forgejo_lookups(env), 2);
 }
 
@@ -283,7 +279,7 @@ fn a_failing_forgejo_leaves_the_local_review_read_and_one_line() {
     );
     let calls = env.forge_calls().len();
     let paused = review_now(env, NOW, &["list"], &[]);
-    assert_eq!(String::from_utf8_lossy(&paused.stderr), "");
+    assert_eq!(paused.stderr_text(), "");
     assert_eq!(env.forge_calls().len(), calls);
     skipped_reason(&review_now(env, NOW + 301, &["list"], &[]));
     assert!(env.forge_calls().len() > calls);
@@ -374,7 +370,7 @@ fn a_held_lock_skips_the_review_sync() {
 fn no_origin_or_an_unknown_host_skips_quietly() {
     let env = Env::with_branch();
     let output = review_now(&env, NOW, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     assert!(output.status.success());
     assert!(env.forge_calls().is_empty());
     env.git(&[
@@ -384,7 +380,7 @@ fn no_origin_or_an_unknown_host_skips_quietly() {
         "git@git.example.invalid:me/repo.git",
     ]);
     let output = review_now(&env, NOW, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     assert!(output.status.success());
     // A skip that tried nothing leaves no lock or memory behind.
     assert!(!mentions(&env.state(), "auto-sync"));
@@ -415,7 +411,7 @@ fn a_failed_lookup_pauses_the_next_reads_for_the_max_age() {
     assert!(tried > 0);
     for at in [NOW + 1, NOW + 299] {
         let paused = review_now(env, at, &["list"], &[]);
-        assert_eq!(String::from_utf8_lossy(&paused.stderr), "");
+        assert_eq!(paused.stderr_text(), "");
         assert_eq!(paused.stdout, first.stdout);
     }
     assert_eq!(env.forge_calls().len(), tried);
@@ -436,11 +432,11 @@ fn a_failed_sync_of_a_known_pr_pauses_and_a_success_clears_it() {
     skipped_reason(&review_now(env, NOW + 301, &["status"], &[]));
     let tried = env.forge_calls().len();
     let paused = review_now(env, NOW + 400, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&paused.stderr), "");
+    assert_eq!(paused.stderr_text(), "");
     assert_eq!(env.forge_calls().len(), tried);
     env.pass_call(&pull);
     let recovered = review_now(env, NOW + 301 + 301, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&recovered.stderr), "");
+    assert_eq!(recovered.stderr_text(), "");
     assert!(env.forge_calls().len() > tried);
 }
 
@@ -502,7 +498,7 @@ fn a_newer_pr_of_the_branch_is_found_when_the_stored_one_is_closed() {
     );
     let before = lookups(env);
     let output = review_now(env, NOW + 301, &["status"], &[]);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     assert_eq!(lookups(env), before + 1);
     let status = env.run_with(&["status"], None, &[("AGT_OFFLINE", "1")]);
     assert_eq!(status["target"], "gh-43");
@@ -531,7 +527,7 @@ fn a_closed_pr_with_nothing_newer_is_looked_up_once_per_window() {
     let before = lookups(env);
     for at in [NOW + 1, NOW + 60, NOW + 299] {
         let output = review_now(env, at, &["status"], &[]);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(output.stderr_text(), "");
     }
     assert_eq!(lookups(env), before + 1);
     review_now(env, NOW + 301, &["status"], &[]);
@@ -584,7 +580,7 @@ fn a_slow_forge_costs_one_cap_and_one_line_for_a_closed_pr_that_is_also_stale() 
         &[("AGT_GH_BIN", &tool), ("AGT_SYNC_CAP_MS", "1500")],
     );
     assert_eq!(output.status.code(), Some(0));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert_eq!(stderr.matches("sync skipped").count(), 1, "{stderr}");
     assert!(stderr.contains("timed out after 1.5s"), "{stderr}");
     assert_eq!(fs::read_to_string(calls).unwrap().lines().count(), 1);
@@ -630,7 +626,7 @@ fn offline_blocks_explicit_review_network_commands() {
     ] {
         let output = setup.env.exec(&args, None, &[("AGT_OFFLINE", "1")]);
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("offline"));
+        assert!(output.stderr_text().contains("offline"));
     }
     assert!(setup.env.forge_calls().is_empty());
 }
@@ -714,11 +710,7 @@ fn automatic_publish_attaches_and_sends_only_the_completed_run() {
         &[],
     );
     let ended = review_json(&output);
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.stderr.is_empty(), "{}", output.stderr_text());
     assert!(ended["ended_at"].is_string());
     let inputs = env.forge_inputs();
     let sent = inputs
@@ -829,11 +821,7 @@ fn auto_publish_remote_reply(published_finding: bool) {
     env.run(&["pass", "end", "--run", &current, "--pass", "c1p0"]);
     let output = env.exec(&["run", "end", "--run", &current], None, &[]);
     review_json(&output);
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.stderr.is_empty(), "{}", output.stderr_text());
     let sent = env
         .forge_inputs()
         .iter()
@@ -875,7 +863,7 @@ fn automatic_publish_failure_preserves_the_saved_run_and_pending_delivery() {
     let output = env.exec(&["run", "end", "--run", &setup.run], None, &[]);
     let ended = review_json(&output);
     assert!(ended["ended_at"].is_string());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("skipped"));
+    assert!(output.stderr_text().contains("skipped"));
     let list = env.run(&["list"]);
     let finding = crate::support::scenario::thread(&list, &setup.finding(1));
     assert_eq!(finding["comments"][0]["post"], "posting");
@@ -981,7 +969,7 @@ fn automatic_publication_skips_a_held_publish_lock() {
     holder.join().unwrap();
     let ended = review_json(&output);
     assert!(ended["ended_at"].is_string());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("publish is busy"));
+    assert!(output.stderr_text().contains("publish is busy"));
     assert_eq!(env.forge_calls().len(), 2);
     assert!(env.run(&["status", "--full"])["runs"][0]["ended_at"].is_string());
 }
@@ -1000,11 +988,6 @@ fn automatic_publication_failure_obeys_one_deadline() {
     let ended = review_json(&output);
     assert!(ended["ended_at"].is_string());
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr)
-            .matches("sync skipped")
-            .count(),
-        1
-    );
+    assert_eq!(output.stderr_text().matches("sync skipped").count(), 1);
     assert_gone(&pid);
 }

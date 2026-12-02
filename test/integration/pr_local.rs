@@ -8,7 +8,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 /// A repository with `main` at one commit and `main` checked out.
 fn setup() -> Env {
@@ -35,7 +35,7 @@ fn ok(env: &Env, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt pr --local {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -47,9 +47,9 @@ fn err(env: &Env, args: &[&str]) -> String {
         output.status.code(),
         Some(1),
         "agt pr --local {args:?} should fail: {}",
-        String::from_utf8_lossy(&output.stdout)
+        output.stdout_text()
     );
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    output.stderr_text()
 }
 
 fn git_in(env: &Env, dir: &Path, args: &[&str]) -> Output {
@@ -62,7 +62,7 @@ fn git_ok(env: &Env, dir: &Path, args: &[&str]) -> String {
         output.status.success(),
         "git {args:?} in {}: {}",
         dir.display(),
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
@@ -373,7 +373,7 @@ fn list_runs_a_few_git_calls_however_many_branches_there_are() {
             .args(["pr", "--local", "list", "--state", state])
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.status.success(), "{}", output.stderr_text());
         let spawned = fs::read_to_string(&calls).unwrap().lines().count();
         assert!(
             spawned <= 12,
@@ -895,7 +895,7 @@ fn a_rebase_merge_does_not_use_the_flag_an_older_git_lacks() {
         .args(merge_args(&second, "feat", &["--method", "rebase"]))
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(tip(&env, "main"), tip(&env, "feat"));
     assert_eq!(tip(&env, "mid"), first, "update-refs stays off");
 }
@@ -1367,7 +1367,7 @@ fn local_is_never_chosen_for_remote_and_needs_no_tracker_network_or_push() {
 
     let both = local(&env, &["--remote", "origin", "view", "feat"]);
     assert_eq!(both.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&both.stderr).contains("cannot be used with"));
+    assert!(both.stderr_text().contains("cannot be used with"));
 
     // Without --local the same repository has no tracker to talk to.
     let plain = env
@@ -1455,7 +1455,7 @@ fn record_gates(env: &Env, branch: &str, skip: &[&str]) {
             .args(["publish", "--dry-run", "--approve"])
             .output()
             .unwrap();
-        assert!(String::from_utf8_lossy(&output.stderr).contains("no tracker"));
+        assert!(output.stderr_text().contains("no tracker"));
     }
     git_ok(env, &env.repo, &["switch", "-q", "main"]);
 }
@@ -1473,10 +1473,6 @@ fn stdout_json(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 #[test]
 fn auto_merge_merges_at_once_when_all_four_gates_pass() {
     let env = setup();
@@ -1484,7 +1480,7 @@ fn auto_merge_merges_at_once_when_all_four_gates_pass() {
     record_gates(&env, "feat", &[]);
 
     let output = waiting(&env, &merge_args(&sha, "feat", &["--auto"]));
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(stdout_json(&output)["state"], "merged");
     assert_eq!(tip(&env, "main"), sha);
     assert_eq!(intents(&env), serde_json::json!({}));
@@ -1503,11 +1499,11 @@ fn an_auto_merge_stops_for_a_branch_held_by_two_work_trees() {
     let before = state(&env);
 
     let output = waiting(&env, &merge_args(&sha, "feat", &["--auto"]));
-    assert!(!output.status.success(), "{}", stderr(&output));
+    assert!(!output.status.success(), "{}", output.stderr_text());
     assert!(
-        stderr(&output).contains("2 work trees"),
+        output.stderr_text().contains("2 work trees"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert_eq!(state(&env), before);
 }
@@ -1527,11 +1523,11 @@ fn an_auto_merge_stops_for_a_rebase_the_user_started_and_leaves_it() {
     let before = state(&env);
 
     let output = waiting(&env, &merge_args(&sha, "feat", &["--auto"]));
-    assert!(!output.status.success(), "{}", stderr(&output));
+    assert!(!output.status.success(), "{}", output.stderr_text());
     assert!(
-        stderr(&output).contains("rebase-merge in progress"),
+        output.stderr_text().contains("rebase-merge in progress"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert_eq!(state(&env), before);
     assert!(git_ok(&env, &work, &["status"]).contains("rebase in progress"));
@@ -1546,8 +1542,13 @@ fn assert_gate_times_out(gate: &str) {
     let main = tip(&env, "main");
 
     let output = waiting(&env, &merge_args(&sha, "feat", &["--auto"]));
-    assert_eq!(output.status.code(), Some(3), "{gate}: {}", stderr(&output));
-    let message = stderr(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{gate}: {}",
+        output.stderr_text()
+    );
+    let message = output.stderr_text();
     assert!(message.contains(&format!("{gate}:")), "{message}");
     for other in ["checks", "review", "approval"]
         .iter()
@@ -1587,9 +1588,9 @@ fn an_open_blocking_finding_fails_the_review_gate() {
     let output = waiting(&env, &merge_args(&sha, "feat", &["--auto"]));
     assert_eq!(output.status.code(), Some(3));
     assert!(
-        stderr(&output).contains("open findings"),
+        output.stderr_text().contains("open findings"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -1602,7 +1603,7 @@ fn a_rerun_and_auto_merge_on_continue_a_wait_that_gave_up() {
 
     record_gates(&env, "feat", &[]);
     let again = waiting(&env, &args);
-    assert!(again.status.success(), "{}", stderr(&again));
+    assert!(again.status.success(), "{}", again.stderr_text());
     assert_eq!(tip(&env, "main"), sha);
 
     let sha = add_branch(&env, "second", "c.txt", "c\n");
@@ -1614,7 +1615,7 @@ fn a_rerun_and_auto_merge_on_continue_a_wait_that_gave_up() {
     );
     record_gates(&env, "second", &[]);
     let on = waiting(&env, &["auto-merge", "on", "second"]);
-    assert!(on.status.success(), "{}", stderr(&on));
+    assert!(on.status.success(), "{}", on.stderr_text());
     assert_eq!(stdout_json(&on)["merged"], true);
     assert_eq!(tip(&env, "main"), sha);
 }
@@ -1645,7 +1646,11 @@ fn the_branch_lands_gate_waits_on_a_branch_behind_the_target_unless_it_can_rebas
 
     let output = waiting(&env, &merge_args(&sha, "feat", &["--auto"]));
     assert_eq!(output.status.code(), Some(3));
-    assert!(stderr(&output).contains("lands:"), "{}", stderr(&output));
+    assert!(
+        output.stderr_text().contains("lands:"),
+        "{}",
+        output.stderr_text()
+    );
     assert_eq!(tip(&env, "main"), main);
 
     // Rebasing needs the branch checked out in one work tree.
@@ -1653,14 +1658,14 @@ fn the_branch_lands_gate_waits_on_a_branch_behind_the_target_unless_it_can_rebas
     let output = waiting(&env, &rebase);
     assert_eq!(output.status.code(), Some(3));
     assert!(
-        stderr(&output).contains("not checked out"),
+        output.stderr_text().contains("not checked out"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 
     add_worktree(&env, "work", &["feat"]);
     let output = waiting(&env, &rebase);
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_ne!(tip(&env, "main"), sha);
     assert_eq!(tip(&env, "main"), tip(&env, "feat"));
 }
@@ -1676,8 +1681,8 @@ fn the_branch_lands_gate_waits_while_the_target_work_tree_would_refuse_a_rebase_
 
     let rebase = merge_args(&sha, "feat", &["--auto", "--method", "rebase"]);
     let output = waiting(&env, &rebase);
-    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
-    let message = stderr(&output);
+    assert_eq!(output.status.code(), Some(3), "{}", output.stderr_text());
+    let message = output.stderr_text();
     assert!(message.contains("lands:"), "{message}");
     assert!(message.contains("an untracked file at b.txt"), "{message}");
     assert_eq!(tip(&env, "feat"), sha);
@@ -1698,9 +1703,9 @@ fn a_rebase_that_conflicts_is_a_final_failure_that_clears_the_intent() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("conflicts in a.txt"),
+        output.stderr_text().contains("conflicts in a.txt"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert_eq!(intents(&env), serde_json::json!({}));
     assert_eq!(tip(&env, "feat"), sha);
@@ -1716,7 +1721,7 @@ fn a_gate_is_judged_for_the_named_branch_when_the_command_runs_from_another_work
     let elsewhere = add_worktree(&env, "elsewhere", &["other"]);
 
     let output = waiting_in(&env, &elsewhere, &merge_args(&sha, "feat", &["--auto"]));
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(tip(&env, "main"), sha);
 }
 
@@ -1737,14 +1742,14 @@ fn auto_merge_off_stops_a_waiter_and_on_restores_the_method_it_recorded() {
     let output = waiter.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("turned off"),
+        output.stderr_text().contains("turned off"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert_eq!(intents(&env), serde_json::json!({}));
 
     let on = waiting(&env, &["auto-merge", "on", "feat"]);
-    assert_eq!(on.status.code(), Some(3), "{}", stderr(&on));
+    assert_eq!(on.status.code(), Some(3), "{}", on.stderr_text());
     assert_eq!(stdout_json(&on)["pr"]["auto_merge_method"], "rebase");
 }
 
@@ -1757,7 +1762,7 @@ fn a_waiter_reports_the_merge_when_a_plain_merge_landed_its_branch() {
 
     ok(&env, &merge_args(&sha, "feat", &[]));
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(0), "{}", output.stderr_text());
     assert_eq!(stdout_json(&output)["state"], "merged");
     assert_eq!(tip(&env, "main"), sha);
 }
@@ -1795,7 +1800,11 @@ fn a_second_waiter_replaces_the_first() {
     assert_eq!(second.status.code(), Some(3));
     let output = first.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("took over"), "{}", stderr(&output));
+    assert!(
+        output.stderr_text().contains("took over"),
+        "{}",
+        output.stderr_text()
+    );
     assert_eq!(ok(&env, &["view", "feat"])["auto_merge"], "on");
 }
 
@@ -1811,9 +1820,9 @@ fn a_waiter_whose_branch_moved_fails_and_clears_the_intent() {
     let output = waiter.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("was cleared"),
+        output.stderr_text().contains("was cleared"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert_eq!(intents(&env), serde_json::json!({}));
     assert_eq!(ok(&env, &["view", "feat"])["auto_merge"], "off");
@@ -1833,7 +1842,7 @@ fn a_waiter_whose_intent_was_cleared_by_a_moved_branch_says_it_moved() {
     assert_eq!(ok(&env, &["view", "feat"])["auto_merge"], "off");
     let output = waiter.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let message = stderr(&output);
+    let message = output.stderr_text();
     assert!(
         message.contains(&format!("feat moved to {moved}")),
         "{message}"

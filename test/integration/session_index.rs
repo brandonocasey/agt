@@ -5,6 +5,7 @@ use std::os::unix::fs::symlink;
 
 use serde_json::{Value, json};
 
+use crate::support::OutputText;
 use crate::task::{Task, assert_snake_case_keys, lines, mode, sources, texts, user};
 
 #[test]
@@ -85,7 +86,7 @@ fn the_query_is_an_argument_or_a_flag_but_not_both() {
     assert_eq!(texts(&positional), ["PUBS-3410 is the ticket"]);
     assert_eq!(positional, flag);
     let both = task.raw(&["search", "pubs-3410", "--query", "ticket", "--file", file]);
-    let error = String::from_utf8_lossy(&both.stderr);
+    let error = both.stderr_text();
     assert_eq!(both.status.code(), Some(2), "{error}");
     assert!(error.contains("cannot be used with"), "{error}");
 }
@@ -723,7 +724,7 @@ fn input_errors_fail_with_a_reason() {
     let task = Task::sessions();
     let usage = |args: &[&str], reason: &str| {
         let output = task.raw(args);
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
         assert!(error.contains(reason), "{args:?}: {error}");
     };

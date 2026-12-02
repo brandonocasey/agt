@@ -5,7 +5,7 @@
 use std::fs;
 use std::process::Output;
 
-use crate::support::{Env, executable, path_with};
+use crate::support::{Env, OutputText, executable, path_with};
 
 struct Site {
     env: Env,
@@ -22,14 +22,7 @@ impl Site {
     /// Like [`Site::new`], with origin at `url`.
     fn at(url: &str) -> Self {
         let env = Env::new();
-        let bare = env.path("origin.git");
-        env.git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
-        env.write("base.txt", "base\n");
-        env.commit_all("base");
-        env.git(&["remote", "add", "origin", url]);
-        env.git(&["config", &format!("url.{}.insteadOf", bare.display()), url]);
-        env.git(&["push", "-q", "origin", "main"]);
-        env.git(&["remote", "set-head", "origin", "main"]);
+        env.bare_origin(url);
         let log = env.path("network.log");
         let path = env.git_wrapper(
             "wrapper",
@@ -77,16 +70,16 @@ impl Site {
         assert!(
             output.status.success(),
             "agt --offline {args:?}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            output.stdout_text(),
+            output.stderr_text()
         );
         assert_eq!(self.network(), Vec::<String>::new(), "{args:?}");
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        output.stdout_text()
     }
 
     fn refused(&self, args: &[&str], reason: &str) {
         let output = self.agt(args);
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         assert_eq!(output.status.code(), Some(1), "{args:?}: {error}");
         assert!(error.contains(reason), "{args:?}: {error}");
         assert_eq!(self.network(), Vec::<String>::new(), "{args:?}");
@@ -174,7 +167,7 @@ fn worktree_prepare_installs_are_refused() {
         )
         .output()
         .unwrap();
-    let report = String::from_utf8_lossy(&output.stdout);
+    let report = output.stdout_text();
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(
         report.contains("offline mode forbids agt worktree prepare installs"),

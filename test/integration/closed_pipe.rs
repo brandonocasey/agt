@@ -6,7 +6,7 @@ use std::process::Stdio;
 
 use serde_json::json;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 /// One worktree backup whose record lists many skipped paths. They fill any pipe many times over.
 fn large_backup(env: &Env) {
@@ -48,7 +48,7 @@ fn stdout_closed_early_exits_0_and_prints_nothing_on_stderr() {
     drop(stdout);
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
 }
 
 #[test]

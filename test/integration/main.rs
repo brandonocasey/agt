@@ -48,6 +48,8 @@ mod worktree;
 mod worktree_create;
 mod worktree_hooks;
 
+use support::OutputText;
+
 #[test]
 fn prints_version() {
     let output = std::process::Command::new(support::BIN)
@@ -56,7 +58,7 @@ fn prints_version() {
         .expect("binary runs");
     assert!(output.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        output.stdout_text(),
         concat!("agt ", env!("CARGO_PKG_VERSION"), "\n")
     );
 }

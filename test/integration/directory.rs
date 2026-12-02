@@ -3,7 +3,7 @@
 use std::fs;
 use std::process::Output;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 /// A directory outside any repository, where only `-C` can find the repository.
 fn elsewhere(env: &Env) -> std::path::PathBuf {
@@ -13,12 +13,8 @@ fn elsewhere(env: &Env) -> std::path::PathBuf {
 }
 
 fn text(output: &Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    assert!(output.status.success(), "{}", output.stderr_text());
+    output.stdout_text()
 }
 
 fn repo_with_commit() -> Env {
@@ -75,7 +71,7 @@ fn a_missing_directory_is_an_error() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(error.contains("cannot change to"), "{error}");
     assert!(error.contains("nope"), "{error}");
     assert_eq!(output.stdout, b"");

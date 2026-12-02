@@ -1,6 +1,7 @@
 //! `agt review sync` and `agt issue sync`: always pull, then push only where `push` allows it;
 //! review sync without `--pr` refreshes the reviews already stored and imports nothing new.
 
+use crate::support::OutputText;
 use crate::support::forge::assert_read_only;
 use crate::support::forge::github::{self, Github};
 use crate::support::forge::{Call, FakeService};
@@ -33,7 +34,7 @@ fn review_sync_refreshes_a_stored_review_and_keeps_the_push_local_by_default() {
     let before = env.forge_calls().len();
     let output = env.exec(&["sync"], None, &[]);
     assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("push kept local"), "{stderr}");
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["synced"][0]["target"], "gh-42", "{report}");
@@ -79,7 +80,7 @@ fn review_sync_sends_nothing_with_push_off() {
 fn sync_help_says_plain_sync_refreshes_every_review_and_remote_limits_it() {
     let env = crate::support::Env::new();
     let output = env.exec(&["sync", "--help"], None, &[]);
-    let help = String::from_utf8_lossy(&output.stdout);
+    let help = output.stdout_text();
     let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         flat.contains("Plain `sync` refreshes every stored review; `--remote` limits it"),

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::support::{Env, Sealed, proc_start, unix_now};
+use crate::support::{Env, OutputText, Sealed, proc_start, unix_now};
 
 const DAY: i64 = 86_400;
 /// 2027-01-01T00:00:00Z.
@@ -148,7 +148,7 @@ impl Prune {
         assert!(
             output.status.success(),
             "agt cleanup {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -1065,11 +1065,7 @@ fn orphan_processes_are_signalled_only_when_named() {
             .env("AGT_CLEANUP_PID", &pid)
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     // The environment is readable a moment after the spawn, once the child has exec'd.
@@ -1828,11 +1824,7 @@ fn repository_storage_is_shared_with_linked_worktrees() {
         .args(["--target", key, "list"])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let list: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(list.to_string().contains(key), "{list}");
     assert!(!linked.join(".agt").exists());
@@ -1873,11 +1865,7 @@ fn cleanup_configured_and_current_linked_roots_are_deduplicated() {
         .env("AGT_NOW", NOW.to_string())
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let matching = report["plan"]["reviews"]
         .as_array()
@@ -2090,11 +2078,7 @@ fn stale_browser_profiles_in_tmp_are_removed() {
             command.arg("--yes");
         }
         let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     // A fresh profile may belong to a browser that just started.

@@ -13,7 +13,7 @@ use super::forge::argv::{
     tea_get, tea_is_read, tea_write,
 };
 use super::forge::forgejo;
-use super::{Env, args, strs};
+use super::{Env, OutputText, args, strs};
 
 /// `AGT_NOW` of every issue command: 2026-10-17T12:00:00Z.
 pub const NOW: i64 = 1_792_238_400;
@@ -45,7 +45,7 @@ impl Env {
         assert!(
             output.status.success(),
             "agt issue {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -59,7 +59,7 @@ impl Env {
         assert!(
             output.status.success(),
             "agt issue {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -90,7 +90,7 @@ impl Env {
         assert!(
             output.status.success(),
             "offline agt issue {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }

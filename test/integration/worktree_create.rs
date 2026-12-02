@@ -7,7 +7,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::{Env, executable, path_with};
+use crate::support::{Env, OutputText, executable, path_with};
 
 const FAKE_TOOL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-tool.sh");
 
@@ -27,8 +27,8 @@ fn agt_json(env: &Env, dir: &Path, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt worktree {args:?}: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        output.stdout_text(),
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).expect("JSON output")
 }
@@ -571,7 +571,7 @@ fn a_remote_that_cannot_be_reached_is_an_error_naming_it() {
     );
     let output = agt(&env, &env.repo, &["create", "work"]);
     assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(error.contains("remote gone"), "{error}");
     assert!(!env.repo.join(".worktrees/work").exists());
 }
@@ -662,7 +662,7 @@ fn a_detached_worktree_is_reused_only_at_the_same_commit() {
         &["create", "review-1", "--detach", &second],
     );
     assert!(!moved.status.success());
-    let message = String::from_utf8_lossy(&moved.stderr);
+    let message = moved.stderr_text();
     assert!(
         message.contains(&format!("switch --detach {second}")),
         "{message}"
@@ -677,7 +677,7 @@ fn detach_refuses_a_branch_worktree_an_unknown_commit_and_base() {
     agt_json(&env, &env.repo, &["create", "feat/a"]);
     let taken = agt(&env, &env.repo, &["create", "feat/a", "--detach", "HEAD"]);
     assert!(!taken.status.success());
-    assert!(String::from_utf8_lossy(&taken.stderr).contains("has feat/a checked out"));
+    assert!(taken.stderr_text().contains("has feat/a checked out"));
     let roundabout = env.repo.join(".worktrees/feat/../feat/a/");
     let taken = agt(
         &env,
@@ -692,14 +692,18 @@ fn detach_refuses_a_branch_worktree_an_unknown_commit_and_base() {
         ],
     );
     assert!(!taken.status.success());
-    assert!(String::from_utf8_lossy(&taken.stderr).contains("has feat/a checked out"));
+    assert!(taken.stderr_text().contains("has feat/a checked out"));
     let unknown = agt(
         &env,
         &env.repo,
         &["create", "review-2", "--detach", "no-such-rev"],
     );
     assert!(!unknown.status.success());
-    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown commit: no-such-rev"));
+    assert!(
+        unknown
+            .stderr_text()
+            .contains("unknown commit: no-such-rev")
+    );
     assert!(!env.repo.join(".worktrees/review-2").exists());
     let both = agt(
         &env,
@@ -727,7 +731,7 @@ fn a_bare_main_checkout_needs_a_path() {
     );
     let output = agt(&env, &bare, &["create", "work"]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--path"));
+    assert!(output.stderr_text().contains("--path"));
     let target = env.path("elsewhere");
     let value = agt_json(
         &env,
@@ -828,7 +832,7 @@ fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport()
     for (label, extra) in &refused {
         let agt = file_submodule_create(&env, &format!("agt-{label}"), extra);
         let git = git_submodule_update(&env, &format!("git-{label}"), extra, None);
-        let stderr = String::from_utf8_lossy(&agt.stderr);
+        let stderr = agt.stderr_text();
         assert_eq!(agt.status.code(), Some(1), "{label}: {stderr}");
         assert!(!git.status.success(), "{label}: git cloned it");
         assert!(
@@ -836,9 +840,9 @@ fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport()
             "{label}: {stderr}"
         );
         assert!(
-            String::from_utf8_lossy(&git.stderr).contains("transport 'file' not allowed"),
+            git.stderr_text().contains("transport 'file' not allowed"),
             "{label}: {}",
-            String::from_utf8_lossy(&git.stderr)
+            git.stderr_text()
         );
     }
 
@@ -856,11 +860,7 @@ fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport()
     for (label, extra) in &allowed {
         let agt = file_submodule_create(&env, &format!("agt-{label}"), extra);
         let git = git_submodule_update(&env, &format!("git-{label}"), extra, None);
-        assert!(
-            agt.status.success(),
-            "{label}: {}",
-            String::from_utf8_lossy(&agt.stderr)
-        );
+        assert!(agt.status.success(), "{label}: {}", agt.stderr_text());
         assert!(git.status.success(), "{label}: git refused it");
         assert!(
             env.repo
@@ -977,7 +977,7 @@ fn check_submodule_policy(case: Policy) {
         }
         let agt = file_submodule_create(&env, "agt", &extra);
         let git = git_submodule_update(&env, "git", &allow, by_path.then_some("vendor"));
-        let stderr = String::from_utf8_lossy(&agt.stderr);
+        let stderr = agt.stderr_text();
         assert!(git.status.success(), "{label}: git failed");
         assert!(
             agt.status.success(),
@@ -1129,7 +1129,7 @@ fn an_online_create_takes_a_relative_submodule_url_for_a_network_url_when_the_or
         .args(["worktree", "create", "on", "--base", "main"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(!stderr.contains("transport 'file' not allowed"), "{stderr}");
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(host.accepted.try_recv().is_ok(), "never connected");
@@ -1187,8 +1187,8 @@ fn prepared(env: &Env, tools: &Path, dir: &Path, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        output.stdout_text(),
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -1428,7 +1428,7 @@ fn clone_deps_fails_in_the_main_checkout() {
     let tools = fake_tools(&env);
     let output = prepare_output(&env, &tools, &env.repo, &["prepare", "--clone-deps"], "");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("main checkout"));
+    assert!(output.stderr_text().contains("main checkout"));
 }
 
 fn ports_file(env: &Env) -> PathBuf {
@@ -1473,10 +1473,7 @@ fn env_prints_the_port_as_an_assignment() {
     let (env, _) = repo_with_commit();
     let port = port_of(&env, &env.repo);
     let output = agt(&env, &env.repo, &["port", "--env"]);
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        format!("PORT={port}\n")
-    );
+    assert_eq!(output.stdout_text(), format!("PORT={port}\n"));
 }
 
 #[test]
@@ -1636,7 +1633,7 @@ fn a_branch_origin_does_not_have_still_starts_new_and_an_unreachable_origin_is_a
     );
     let output = agt(&env, &env.repo, &["create", "unknowable"]);
     assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(
         error.contains("unknowable") && error.contains("--base"),
         "{error}"

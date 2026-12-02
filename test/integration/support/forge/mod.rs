@@ -15,6 +15,7 @@ pub mod argv;
 pub mod forgejo;
 pub mod github;
 pub mod gitlab;
+pub mod pull;
 
 pub const TIME: &str = "2026-10-16T10:00:00Z";
 

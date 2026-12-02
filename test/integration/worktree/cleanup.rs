@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::tea_get;
 use crate::support::forge::forgejo;
+use crate::support::forge::pull::{forgejo_pull as forgejo_pull_json, github_pull};
 use crate::support::process::{self, output_within};
-use crate::support::{Env, Sealed, backup_path, proc_start, read_backup, strs, unix_now};
+use crate::support::{
+    Env, OutputText, Sealed, backup_path, proc_start, read_backup, strs, unix_now,
+};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -31,14 +34,7 @@ impl Site {
     /// A repository with one commit on `main`, pushed to a bare origin that `url` names.
     fn at(url: &str) -> Self {
         let env = Env::new();
-        let bare = env.path("origin.git");
-        env.git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
-        env.write("base.txt", "base\n");
-        env.commit_all("base");
-        env.git(&["remote", "add", "origin", url]);
-        env.git(&["config", &format!("url.{}.insteadOf", bare.display()), url]);
-        env.git(&["push", "-q", "origin", "main"]);
-        env.git(&["remote", "set-head", "origin", "main"]);
+        let bare = env.bare_origin(url);
         Self {
             env,
             bare,
@@ -109,7 +105,7 @@ impl Site {
         assert!(
             output.status.success(),
             "agt cleanup --only worktrees {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         report["worktrees"]["repositories"][0].clone()
@@ -173,18 +169,19 @@ impl Site {
 }
 
 fn pull(number: u64, state: &str, base: &str, branch: &str, head: &str, cross: bool) -> Value {
-    json!({
-        "number": number,
-        "url": format!("https://github.com/acme/app/pull/{number}"),
-        "title": format!("Title of {number}"),
-        "state": state,
-        "mergedAt": (state == "MERGED").then_some("2026-01-01T00:00:00Z"),
-        "closedAt": (state == "CLOSED").then_some("2026-02-03T04:05:06Z"),
-        "baseRefName": base,
-        "headRefName": branch,
-        "headRefOid": head,
-        "isCrossRepository": cross,
-    })
+    github_pull(
+        number,
+        json!({
+            "title": format!("Title of {number}"),
+            "state": state,
+            "mergedAt": (state == "MERGED").then_some("2026-01-01T00:00:00Z"),
+            "closedAt": (state == "CLOSED").then_some("2026-02-03T04:05:06Z"),
+            "baseRefName": base,
+            "headRefName": branch,
+            "headRefOid": head,
+            "isCrossRepository": cross,
+        }),
+    )
 }
 
 fn merged(number: u64, branch: &str, head: &str) -> Value {
@@ -216,7 +213,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("--dirty needs --only worktrees"),
         "{stderr}"
@@ -641,17 +638,16 @@ struct Head<'a> {
 /// A Forgejo pull request of `acme/app` as the list route shows it.
 fn forgejo_pull(number: u64, state: &str, head: Head) -> Value {
     let Head { branch, sha, repo } = head;
-    json!({
-        "number": number,
-        "html_url": format!("https://codeberg.org/acme/app/pulls/{number}"),
-        "title": format!("Title of {number}"),
-        "state": if state == "open" { "open" } else { "closed" },
-        "merged": state == "merged",
-        "merged_at": (state == "merged").then_some("2026-01-01T00:00:00Z"),
-        "closed_at": (state == "closed").then_some("2026-03-04T05:06:07Z"),
-        "base": {"ref": "main", "repo": {"full_name": "acme/app"}},
-        "head": {"ref": branch, "sha": sha, "repo": {"full_name": repo}},
-    })
+    forgejo_pull_json(
+        number,
+        json!({
+            "state": if state == "open" { "open" } else { "closed" },
+            "merged": state == "merged",
+            "merged_at": (state == "merged").then_some("2026-01-01T00:00:00Z"),
+            "closed_at": (state == "closed").then_some("2026-03-04T05:06:07Z"),
+            "head": {"ref": branch, "sha": sha, "repo": {"full_name": repo}},
+        }),
+    )
 }
 
 #[test]
@@ -1166,7 +1162,9 @@ fn stop_daemons_needs_the_worktrees_kind() {
         .unwrap();
     assert!(!output.status.success());
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("--stop-daemons needs --only worktrees")
+        output
+            .stderr_text()
+            .contains("--stop-daemons needs --only worktrees")
     );
 }
 
@@ -1450,11 +1448,7 @@ fn all_warns_about_an_unreadable_repository_and_sweeps_the_rest() {
     .unwrap();
 
     let output = site.agt_in(&site.env.path("home"), &["--all-repos", "--yes"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let rows = report["worktrees"]["repositories"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{report}");
@@ -1596,7 +1590,7 @@ fn full(site: &Site, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt cleanup --only worktrees {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     report["worktrees"].clone()

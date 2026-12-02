@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::{tea_bodyless, tea_get, tea_get_as, tea_write};
 use crate::support::forge::forgejo;
-use crate::support::{Env, strs};
+use crate::support::forge::pull::overlay;
+use crate::support::{Env, OutputText, strs};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -37,7 +38,7 @@ fn ok(env: &Env, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt pr {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -45,20 +46,20 @@ fn ok(env: &Env, args: &[&str]) -> Value {
 fn err(env: &Env, args: &[&str]) -> String {
     let output = pr(env, args);
     assert_eq!(output.status.code(), Some(1), "agt pr {args:?} should fail");
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    output.stderr_text()
 }
 
 fn node(number: u64, extra: &Value) -> String {
-    let mut node = json!({
+    let node = overlay(
+        json!({
         "id": "PR_node", "number": number, "url": format!("https://github.com/o/r/pull/{number}"),
         "title": "Add a", "state": "OPEN", "isDraft": false, "headRefName": "feat",
         "headRefOid": SHA, "baseRefName": "main", "author": {"login": "me"},
         "labels": {"nodes": [{"name": "bug"}]}, "autoMergeRequest": null,
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeQueueEntry": null,
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        node[key] = value.clone();
-    }
+        }),
+        extra,
+    );
     node.to_string()
 }
 
@@ -291,7 +292,7 @@ fn create_refuses_when_the_branch_has_a_pr() {
     assert_eq!(output.status.code(), Some(1));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["number"], 7);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("already has 7"));
+    assert!(output.stderr_text().contains("already has 7"));
 }
 
 #[test]
@@ -521,7 +522,7 @@ fn merge_still_succeeds_when_a_named_issue_is_missing() {
     );
     let output = pr(&env, &["merge", "7", "--sha", SHA, "--method", "squash"]);
     assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("could not close local-nosuch"), "{stderr}");
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(shown.get("closed_issues").is_none());
@@ -713,16 +714,16 @@ fn auto_merge_leaves_a_queued_pr_alone() {
 }
 
 fn gl_mr(extra: &Value) -> String {
-    let mut mr = json!({
+    let mr = overlay(
+        json!({
         "iid": 3, "web_url": "https://gitlab.com/g/p/-/merge_requests/3", "title": "Draft: Add a",
         "state": "opened", "draft": true, "source_branch": "feat", "target_branch": "main",
         "sha": SHA, "author": {"username": "me"}, "labels": [], "has_conflicts": false,
         "detailed_merge_status": "draft_status", "merge_when_pipeline_succeeds": true,
         "squash_on_merge": true,
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        mr[key] = value.clone();
-    }
+        }),
+        extra,
+    );
     mr.to_string()
 }
 
@@ -1062,18 +1063,17 @@ fn forgejo() -> Env {
 }
 
 fn fj_pr(number: u64, extra: &Value) -> Value {
-    let mut node = json!({
+    overlay(
+        json!({
         "id": number * 10, "number": number,
         "html_url": format!("https://codeberg.org/o/r/pulls/{number}"),
         "title": "Add a", "body": "", "state": "open", "merged": false, "mergeable": true,
         "draft": false, "user": {"login": "me"}, "labels": [{"name": "bug"}],
         "base": {"ref": "main", "repo": {"full_name": "o/r"}},
         "head": {"ref": "feat", "sha": SHA, "repo": {"full_name": "o/r"}},
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        node[key] = value.clone();
-    }
-    node
+        }),
+        extra,
+    )
 }
 
 fn fj_get(env: &Env, path: &str, body: &Value) {
@@ -1311,7 +1311,7 @@ fn forgejo_create_refuses_when_the_branch_has_a_pr() {
     assert_eq!(output.status.code(), Some(1));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["number"], 7);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("already has 7"));
+    assert!(output.stderr_text().contains("already has 7"));
     assert!(env.forge_inputs().is_empty());
 }
 
@@ -1632,7 +1632,7 @@ fn offline_refuses_every_forgejo_pr_command_without_running_tea() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("offline mode forbids agt pr"), "{stderr}");
     assert!(env.forge_calls().is_empty());
 }
@@ -1650,9 +1650,9 @@ fn offline_refuses_every_pr_command() {
         let output = command.args(["pr", "list"]).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("offline mode forbids agt pr"),
+            output.stderr_text().contains("offline mode forbids agt pr"),
             "{}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
     }
     assert!(env.forge_calls().is_empty());
@@ -1956,7 +1956,7 @@ fn upload_prints_the_finished_images_when_a_later_one_fails() {
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(printed.as_array().unwrap().len(), 1);
     assert_eq!(printed[0]["markdown"], "![a](/uploads/x/a.png)");
-    let message = String::from_utf8_lossy(&output.stderr);
+    let message = output.stderr_text();
     assert!(message.contains("upload of b.png failed"), "{message}");
 }
 

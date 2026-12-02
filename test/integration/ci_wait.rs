@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::support::Env;
+use crate::support::forge::pull::{forgejo_pull, overlay};
+use crate::support::{Env, OutputText};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-steps.sh");
 const GITHUB_TARGET: &str = "owner/repo#42";
@@ -129,7 +130,7 @@ fn run_args(steps: &[Step], targets: &[&str], extra: &[&str], env: &[(&str, &str
     let output = scenario.command(&args, env).output().unwrap();
     Outcome {
         status: output.status.code().unwrap(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stderr: output.stderr_text(),
         events: events(&output.stdout),
     }
 }
@@ -144,7 +145,8 @@ fn run(steps: &[Step]) -> Outcome {
 
 /// The reply to the one GraphQL read of a PR: its fields and its status check rollup.
 fn pull(fields: Value, contexts: &[Value]) -> String {
-    let mut pull = json!({
+    let pull = overlay(
+        json!({
         "number": 42,
         "url": "https://github.com/owner/repo/pull/42",
         "state": "OPEN",
@@ -155,10 +157,9 @@ fn pull(fields: Value, contexts: &[Value]) -> String {
             "pageInfo": {"hasNextPage": false, "endCursor": null},
             "nodes": contexts,
         }}}}]},
-    });
-    for (key, value) in fields.as_object().unwrap() {
-        pull[key] = value.clone();
-    }
+        }),
+        &fields,
+    );
     json!({"data": {"repository": {"pullRequest": pull}}}).to_string()
 }
 
@@ -374,10 +375,7 @@ fn events_keep_their_field_order() {
         .command(&[GITHUB_TARGET, "--timeout", "2"], &[])
         .output()
         .unwrap();
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect();
+    let lines: Vec<String> = output.stdout_text().lines().map(str::to_owned).collect();
     assert_eq!(output.status.code(), Some(0));
     let keys = |line: &str| -> Vec<String> {
         serde_json::from_str::<serde_json::Map<String, Value>>(line)
@@ -1094,7 +1092,7 @@ fn a_closed_stdout_stops_the_wait_at_the_next_event_without_polling_again() {
     drop(stdout);
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     let calls = fs::read_to_string(scenario.dir.join("calls.log")).unwrap();
     assert_eq!(
         calls.lines().count(),
@@ -1168,7 +1166,7 @@ fn a_local_reference_for_the_other_forge_than_origin_is_a_usage_error() {
         let output = scenario.command(&[target], &[]).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{target}");
         assert!(output.stdout.is_empty(), "{target}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = output.stderr_text();
         assert!(stderr.contains(&format!("is {forge}, but")), "{stderr}");
     }
 }
@@ -1188,7 +1186,7 @@ fn local_target(remotes: &[(&str, &str)], name: &str, extra: &[&str]) -> Outcome
     let output = scenario.command(&args, &[]).output().unwrap();
     Outcome {
         status: output.status.code().unwrap(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stderr: output.stderr_text(),
         events: events(&output.stdout),
     }
 }
@@ -2144,15 +2142,10 @@ fn tea_login() -> Step {
     )
 }
 
-fn forgejo_pull(fields: Value) -> String {
-    let mut pull = json!({
-        "number": 5, "html_url": FORGEJO_TARGET, "state": "open", "merged": false,
-        "merged_at": null, "head": {"ref": "feat", "sha": "abc123"},
-    });
-    for (key, value) in fields.as_object().unwrap() {
-        pull[key] = value.clone();
-    }
-    pull.to_string()
+/// The reply of the pull request route for `FORGEJO_TARGET`, with `fields` set over its own.
+fn forgejo_reply(fields: Value) -> String {
+    let own = json!({"html_url": FORGEJO_TARGET, "head": {"ref": "feat", "sha": "abc123"}});
+    forgejo_pull(5, overlay(own, &fields)).to_string()
 }
 
 fn commit_status(context: &str, state: &str) -> Value {
@@ -2169,7 +2162,7 @@ fn forgejo_poll(fields: Value, statuses: &[Value]) -> Vec<Step> {
         .unwrap_or("abc123")
         .to_owned();
     vec![
-        step("repos/o/r/pulls/5", &forgejo_pull(fields)),
+        step("repos/o/r/pulls/5", &forgejo_reply(fields)),
         step(
             &format!("repos/o/r/commits/{head}/status"),
             &json!({"statuses": statuses}).to_string(),
@@ -2255,7 +2248,7 @@ fn forgejo_reads_every_page_of_the_combined_status() {
     };
     let steps = vec![
         tea_login(),
-        step("repos/o/r/pulls/5", &forgejo_pull(json!({}))),
+        step("repos/o/r/pulls/5", &forgejo_reply(json!({}))),
         page(0, 50),
         page(50, 100),
         page(100, 120),
@@ -2515,7 +2508,7 @@ fn a_bare_number_on_a_forgejo_origin_says_to_write_the_pull_request_as_hash_numb
         .git(&["remote", "add", "origin", "https://codeberg.org/o/r.git"]);
     let output = scenario.command(&["7"], &TEA).output().unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("codeberg.org/o/r is Forgejo, but"),
         "{stderr}"
@@ -2537,11 +2530,7 @@ fn a_bare_hash_reference_names_the_pull_request_of_a_forgejo_origin() {
     let mut args = vec!["#5"];
     args.extend(FAST);
     let output = scenario.command(&args, &TEA).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(events(&output.stdout)[0]["target"], "o/r#5");
 
     let scenario = Scenario::new(&[]);
@@ -2550,7 +2539,7 @@ fn a_bare_hash_reference_names_the_pull_request_of_a_forgejo_origin() {
         .git(&["remote", "add", "origin", "https://codeberg.org/o/r.git"]);
     let output = scenario.command(&["!5"], &TEA).output().unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("is Forgejo, but"), "{stderr}");
 }
 
@@ -2566,7 +2555,7 @@ fn run_in_repo(steps: &[Step], target: &str, origin: &str, env: &[(&str, &str)])
     let output = scenario.command(&args, env).output().unwrap();
     Outcome {
         status: output.status.code().unwrap(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stderr: output.stderr_text(),
         events: events(&output.stdout),
     }
 }

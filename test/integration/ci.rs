@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/ci");
 
@@ -53,14 +53,14 @@ fn run_case(path: &Path) {
     let name = path.file_stem().unwrap().to_string_lossy();
     let (_env, mut command) = prepare(&case);
     let output = command.output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert_eq!(
         output.status.code(),
         Some(i32::try_from(case["code"].as_i64().unwrap()).unwrap()),
         "{name}: {stderr}"
     );
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        output.stdout_text(),
         case["stdout"].as_str().unwrap(),
         "{name}: stdout"
     );
@@ -148,7 +148,7 @@ fn failures_refuses_a_forgejo_actions_run_without_running_tea() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("failures takes a PR, not an Actions run"),
         "{stderr}"
@@ -174,7 +174,7 @@ fn offline_refuses_ci_commands() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("offline mode forbids agt ci"),
+            output.stderr_text().contains("offline mode forbids agt ci"),
             "{args:?}"
         );
     }
@@ -191,7 +191,7 @@ fn offline_refuses_ci_wait_on_a_forgejo_pull_request_without_running_tea() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("offline mode forbids agt ci"));
+    assert!(output.stderr_text().contains("offline mode forbids agt ci"));
     assert!(env.forge_calls().is_empty());
 }
 
@@ -206,7 +206,7 @@ fn a_closed_stdout_stops_failures_before_it_reads_the_jobs() {
     drop(child.stdout.take());
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     // Only the project and the MR were read; the jobs and the history were not.
     assert_eq!(env.forge_calls().len(), 2, "{:?}", env.forge_calls());
 }
@@ -237,7 +237,7 @@ fn a_stdout_closed_after_the_header_stops_failures_before_it_reads_the_job_logs(
     drop(stdout);
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     let calls = env.forge_calls();
     assert!(
         calls.iter().all(|call| !call.contains("/trace")),

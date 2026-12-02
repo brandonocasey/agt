@@ -12,7 +12,7 @@ use crate::support::scenario::{
     Review, Setup, count_calls, ids, input_of, kinds, local_changes, marked, open_ids,
     skipped_items, thread, write_starting, write_text, writes_for,
 };
-use crate::support::{Env, numbered, snapshot, strs, unix_now};
+use crate::support::{Env, OutputText, numbered, snapshot, strs, unix_now};
 
 type Svc<'a> = &'a dyn FakeService;
 
@@ -1259,7 +1259,7 @@ fn qa(env: &Env, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt qa {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -1645,7 +1645,7 @@ fn pending_changes_are_not_sent_offline_or_while_push_is_off(svc: Svc) {
         &[("AGT_OFFLINE", "1")],
     );
     assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(
         error.contains("offline mode forbids review sync and publish"),
         "{error}"

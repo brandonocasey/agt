@@ -7,7 +7,7 @@ use std::process::Output;
 
 use serde_json::{Value, json};
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 pub(crate) struct Task {
     env: Env,
@@ -57,7 +57,7 @@ impl Task {
         assert!(
             output.status.success(),
             "agt task {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
@@ -292,7 +292,7 @@ fn help_lists_the_task_commands_and_a_bare_run_is_a_usage_error() {
     for flag in ["--help", "help"] {
         let output = task.raw(&[flag]);
         assert!(output.status.success());
-        let help = String::from_utf8_lossy(&output.stdout);
+        let help = output.stdout_text();
         assert!(help.contains("create") && help.contains("update"), "{help}");
         assert!(
             !help.contains("resolve") && !help.contains("index"),
@@ -393,7 +393,7 @@ fn input_errors_fail_with_a_reason() {
     // Usage errors are clap's and exit with 2; the rest exit with 1.
     let usage = |args: &[&str], reason: &str| {
         let output = task.raw(args);
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         assert_eq!(output.status.code(), Some(2), "{args:?}: {error}");
         assert!(error.contains(reason), "{args:?}: {error}");
     };

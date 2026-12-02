@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::issue_read::synced;
-use crate::support::Env;
 use crate::support::issue::{Github, Gitlab, IssueFake, NOW, Spec};
 use crate::support::process::{assert_gone, assert_signal_kills_the_tool, slow_tool};
+use crate::support::{Env, OutputText};
 
 type Fake<'a> = &'a dyn IssueFake;
 
@@ -73,12 +73,8 @@ fn stdout(output: &Output) -> Value {
 }
 
 fn assert_quiet_success(output: &Output) {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stderr_text(), "");
 }
 
 /// One line on stderr that says the sync was skipped, and why.
@@ -408,7 +404,7 @@ fn explicit_sync_has_no_cap_and_keeps_its_errors() {
     let env = changed_on_the_host(fake);
     let output = read(&env, STALE, &["sync"], &[("AGT_GH_BIN", "/nonexistent/gh")]);
     assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.starts_with("agt: error: "), "{stderr}");
     assert!(!stderr.contains("sync skipped"), "{stderr}");
 }
