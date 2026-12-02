@@ -2765,8 +2765,8 @@ fn the_remote_check_keeps_the_ssh_command_of_a_clone_whose_worktree_is_gone() {
     assert!(seen.lines().any(|l| l == line), "{line}\n{seen}");
 }
 
-/// A `PATH` whose git, asked to ls-remote, records its environment and advertises nothing, and
-/// the file the environment lands in.
+/// A `PATH` whose git, asked to ls-remote, records its environment and advertises nothing.
+/// Also returns the file it records to.
 fn recording_ls_remote(f: &Fixture) -> (String, PathBuf) {
     let record = f.env.path("ls-remote-env");
     let path = f.env.git_wrapper(
