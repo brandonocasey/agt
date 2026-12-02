@@ -12,6 +12,7 @@ mod closed_pipe;
 mod commands;
 mod comment_edit;
 mod directory;
+mod docs_flags;
 mod doctor;
 mod graphql_queries;
 mod issue_discard;

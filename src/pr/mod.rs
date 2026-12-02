@@ -37,6 +37,12 @@ pub use self::gates::{Gates, Review};
 /// View, list, create, update and merge the PRs/MRs of this repository, on GitHub, GitLab or
 /// Forgejo. With `--local`, merge local branches into the local default branch.
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt pr view                         # the PR/MR of the current branch, as JSON
+  agt pr list --mine --state all      # your PRs/MRs, newest first
+  agt pr create --title \"Fix login\" --draft
+  agt pr merge 123 --sha 3aa6857 --method squash   # refused when the head is another commit")]
 pub struct Cli {
     /// Tracker to use: a git remote name or `host/repo` [default: the repository of a PR/MR
     /// URL, else the tracker of `origin`].

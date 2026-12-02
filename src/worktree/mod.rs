@@ -35,6 +35,12 @@ use crate::core::error::Result;
 use crate::core::output::Output;
 
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt worktree create feat/login --prepare   # new branch under .worktrees/, dependencies installed
+  agt worktree list                          # dirty counts, ahead/behind, merged state
+  agt worktree remove .worktrees/feat/login  # prints the plan; add --yes to back up and remove
+  agt worktree backups                       # backup ids for `agt worktree restore ID`")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,

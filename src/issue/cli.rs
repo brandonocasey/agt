@@ -1,6 +1,12 @@
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt issue create --title \"Login fails\" --body \"Steps to reproduce\" --add-label bug
+  agt issue list --pending            # issues with queued changes
+  agt issue comment 1 \"Fixed in the next release\"
+  agt issue sync                      # pull, then push queued changes where `push` allows")]
 pub struct Cli {
     /// Only this tracker: its key (`gh-github.com-owner-repo`) or `owner/repo`.
     #[arg(long, global = true, value_name = "KEY")]

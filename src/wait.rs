@@ -16,6 +16,12 @@ use crate::core::process::{self, Polled};
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("condition").multiple(false)))]
+#[command(after_help = "\
+Examples:
+  agt wait --exists out/done          # until the path exists
+  agt wait --match '^exit ' --file run.log --timeout 120
+  agt wait --gone 4242                # until process 4242 ends
+  agt wait -- test -d dist            # until the command succeeds")]
 pub struct Cli {
     /// Give up after this many seconds, stopping any check still running and its children.
     #[arg(long, default_value_t = 270, value_parser = clap::value_parser!(u64).range(1..=process::MAX_WAIT_SECS))]
