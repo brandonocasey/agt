@@ -3,8 +3,10 @@
 
 use std::collections::HashMap;
 
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::forge::github::ci::{Check, PullView};
 use crate::forge::{github_state, gitlab_state};
 use crate::store::model::ReviewState;
 
@@ -71,10 +73,27 @@ pub fn present(value: &Value) -> bool {
     }
 }
 
+/// An item that a `--job` name picks.
+pub trait Named {
+    fn name(&self) -> Option<&str>;
+}
+
+impl Named for Value {
+    fn name(&self) -> Option<&str> {
+        self["name"].as_str()
+    }
+}
+
+impl Named for Check {
+    fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+}
+
 /// The items whose `name` is in `wanted`, and the wanted names no item has.
-pub fn select_named(items: &[Value], wanted: &[String]) -> (Vec<Value>, Vec<String>) {
-    let has = |item: &Value, name: &String| item["name"] == name.as_str();
-    let selected: Vec<Value> = items
+pub fn select_named<T: Named + Clone>(items: &[T], wanted: &[String]) -> (Vec<T>, Vec<String>) {
+    let has = |item: &T, name: &String| item.name() == Some(name.as_str());
+    let selected: Vec<T> = items
         .iter()
         .filter(|item| wanted.iter().any(|name| has(item, name)))
         .cloned()
@@ -92,19 +111,19 @@ fn sorted(mut items: Vec<Value>) -> Vec<Value> {
     items
 }
 
-fn normalize_checks(checks: &[Value]) -> Vec<Value> {
+fn normalize_checks(checks: &[Check]) -> Vec<Value> {
     sorted(
         checks
             .iter()
             .map(|check| {
                 json!({
-                    "name": check["name"],
-                    "state": check["state"],
-                    "bucket": check["bucket"],
-                    "description": check["description"],
-                    "link": check["link"],
-                    "workflow": check["workflow"],
-                    "event": check["event"],
+                    "name": check.name,
+                    "state": check.state,
+                    "bucket": check.bucket,
+                    "description": check.description,
+                    "link": check.link,
+                    "workflow": check.workflow,
+                    "event": check.event,
                 })
             })
             .collect(),
@@ -142,7 +161,7 @@ fn no_checks(young: bool) -> State {
     with("blocked", "no_required_checks", json!({"checks": []}))
 }
 
-fn head_mismatch(head: &Head, observed: &Value, url: &Value) -> State {
+fn head_mismatch(head: &Head, observed: impl Serialize, url: impl Serialize) -> State {
     if head.awaiting {
         return with(
             "pending",
@@ -157,26 +176,30 @@ fn head_mismatch(head: &Head, observed: &Value, url: &Value) -> State {
     )
 }
 
+/// Whether a field is set: not null and not an empty string.
+fn is_set(text: &Option<String>) -> bool {
+    text.as_deref().is_some_and(|text| !text.is_empty())
+}
+
 /// The state of a PR from its `view`, the `rollup` size (every check, required or not) and its
 /// selected `checks`.
-pub fn classify(head: &Head, view: &Value, rollup: usize, checks: &[Value]) -> State {
-    let url = &view["url"];
-    let state_text = &view["state"];
-    if !view["headRefOid"].is_string() || !state_text.is_string() {
+pub fn classify(head: &Head, view: &PullView, rollup: usize, checks: &[Check]) -> State {
+    let url = &view.url;
+    let (Some(observed), Some(state_text)) = (&view.head_ref_oid, &view.state) else {
         return with(
             "blocked",
             "missing_pull_request_data",
             json!({"view": view}),
         );
+    };
+    if observed != head.expected {
+        return head_mismatch(head, observed, url);
     }
-    if view["headRefOid"] != head.expected {
-        return head_mismatch(head, &view["headRefOid"], url);
-    }
-    let state = state_text.as_str().and_then(github_state);
-    if state == Some(ReviewState::Merged) || present(&view["mergedAt"]) {
+    let state = github_state(state_text);
+    if state == Some(ReviewState::Merged) || is_set(&view.merged_at) {
         return with("complete", "merged", json!({"url": url}));
     }
-    if state == Some(ReviewState::Closed) || present(&view["closed"]) {
+    if state == Some(ReviewState::Closed) || view.closed == Some(true) {
         return with("blocked", "closed", json!({"url": url}));
     }
     if state != Some(ReviewState::Open) {
@@ -186,47 +209,54 @@ pub fn classify(head: &Head, view: &Value, rollup: usize, checks: &[Value]) -> S
             json!({"state": state_text}),
         );
     }
-    let normalized = normalize_checks(checks);
-    if normalized.is_empty() {
+    if checks.is_empty() {
         return no_checks(rollup == 0 && head.waited_secs < rollup_grace_secs());
     }
-    let incomplete = normalized.iter().any(|check| {
-        !present(&check["name"]) || !present(&check["state"]) || !present(&check["bucket"])
-    });
+    let incomplete = checks
+        .iter()
+        .any(|check| !is_set(&check.name) || !is_set(&check.state) || check.bucket.is_empty());
     if incomplete {
         return with(
             "blocked",
             "missing_check_data",
-            json!({"checks": normalized}),
+            json!({"checks": normalize_checks(checks)}),
         );
     }
-    let has = |wanted: &str| normalized.iter().any(|check| check["bucket"] == wanted);
+    let has = |wanted: &str| checks.iter().any(|check| check.bucket == wanted);
     if has("fail") || has("cancel") {
         let reason = if has("cancel") {
             "check_cancelled"
         } else {
             "check_failed"
         };
-        return with("blocked", reason, json!({"checks": normalized}));
+        return with(
+            "blocked",
+            reason,
+            json!({"checks": normalize_checks(checks)}),
+        );
     }
     let known = ["pass", "pending", "skipping"];
-    if normalized
+    if checks
         .iter()
-        .any(|check| !check["bucket"].as_str().is_some_and(|b| known.contains(&b)))
+        .any(|check| !known.contains(&check.bucket.as_str()))
     {
         return with(
             "blocked",
             "unknown_check_state",
-            json!({"checks": normalized}),
+            json!({"checks": normalize_checks(checks)}),
         );
     }
     if has("pending") {
-        return with("pending", "checks_pending", json!({"checks": normalized}));
+        return with(
+            "pending",
+            "checks_pending",
+            json!({"checks": normalize_checks(checks)}),
+        );
     }
     with(
         "complete",
         "required_checks_passed",
-        json!({"checks": normalized}),
+        json!({"checks": normalize_checks(checks)}),
     )
 }
 
@@ -517,7 +547,12 @@ mod tests {
             awaiting: false,
             waited_secs,
         };
-        let view = json!({"headRefOid": "abc", "state": "OPEN", "url": "u"});
+        let view = PullView {
+            head_ref_oid: Some("abc".to_owned()),
+            state: Some("OPEN".to_owned()),
+            url: Some("u".to_owned()),
+            ..PullView::default()
+        };
         let state = classify(&head, &view, rollup, &[]);
         (status(&state).to_owned(), reason(&state).to_owned())
     }

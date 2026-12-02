@@ -2,16 +2,15 @@
 //! default-branch pipelines.
 
 use indexmap::IndexMap;
-use serde_json::Value;
 
 use crate::core::error::{Error, Result};
 use crate::core::text::prefix;
-use crate::core::transcripts::json::text;
+use crate::forge::github::ci::Check;
 use crate::forge::transport::TransportError;
 use crate::forge::{forgejo, github};
 use crate::store::model::Forge;
 
-use super::api::{id_text, parallel};
+use super::api::parallel;
 use super::specs::parse_github_specs;
 use super::table::{Out, table};
 use super::target::{Resolved, actions_url, forgejo_job_path};
@@ -33,17 +32,17 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
         }
         Forge::Gitlab => return Err(Error("a GitLab MR is read by its own path".to_owned())),
     };
-    let blocking: Vec<&Value> = checks
+    let blocking: Vec<&Check> = checks
         .iter()
-        .filter(|check| matches!(check["bucket"].as_str(), Some("fail" | "cancel")))
+        .filter(|check| matches!(check.bucket.as_str(), "fail" | "cancel"))
         .collect();
     let cancelled = blocking
         .iter()
-        .filter(|check| check["bucket"] == "cancel")
+        .filter(|check| check.bucket == "cancel")
         .count();
     let pending = checks
         .iter()
-        .filter(|check| check["bucket"] == "pending")
+        .filter(|check| check.bucket == "pending")
         .count();
     let cancelled_note = if cancelled > 0 {
         format!(", {cancelled} cancelled")
@@ -53,8 +52,8 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
     out.line(&format!(
         "{} {}\nhead {}: {} failed{cancelled_note} of {} checks, {pending} still running\n",
         target.key,
-        text(&view, "url"),
-        prefix(text(&view, "headRefOid"), 8),
+        view.url.as_deref().unwrap_or_default(),
+        prefix(view.head_ref_oid.as_deref().unwrap_or_default(), 8),
         blocking.len() - cancelled,
         checks.len(),
     ));
@@ -66,10 +65,10 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
         .iter()
         .map(|check| {
             vec![
-                id_or_dash(&check["id"]),
-                text(check, "name").to_owned(),
-                text(check, "state").to_owned(),
-                text(check, "link").to_owned(),
+                check.id.map_or_else(|| "-".to_owned(), |id| id.to_string()),
+                check.name.clone().unwrap_or_default(),
+                check.state.clone().unwrap_or_default(),
+                check.link.clone().unwrap_or_default(),
             ]
         })
         .collect();
@@ -85,21 +84,13 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
     Ok(())
 }
 
-fn id_or_dash(id: &Value) -> String {
-    if id.is_null() {
-        "-".to_owned()
-    } else {
-        id_text(id)
-    }
-}
-
 /// Prints the failing specs of the failed Actions jobs. A cancelled job's log is not read.
-fn specs(target: &Resolved, blocking: &[&Value], out: &Out) {
+fn specs(target: &Resolved, blocking: &[&Check], out: &Out) {
     let jobs: Vec<(&str, u64)> = blocking
         .iter()
-        .filter(|check| check["bucket"] == "fail")
-        .filter(|check| text(check, "link").contains("/actions/runs/"))
-        .filter_map(|check| Some((text(check, "name"), check["id"].as_u64()?)))
+        .filter(|check| check.bucket == "fail")
+        .filter(|check| link(check).contains("/actions/runs/"))
+        .filter_map(|check| Some((name(check), check.id?)))
         .collect();
     let logs = parallel(&jobs, LOG_THREADS, |(_, id)| {
         github::connect(&target.host).job_log(&target.repo, *id)
@@ -126,6 +117,14 @@ fn specs(target: &Resolved, blocking: &[&Value], out: &Out) {
     table(out, &["spec", "jobs"], &rows);
 }
 
+fn name(check: &Check) -> &str {
+    check.name.as_deref().unwrap_or_default()
+}
+
+fn link(check: &Check) -> &str {
+    check.link.as_deref().unwrap_or_default()
+}
+
 fn failing_specs(log: &str, repo: &str) -> Vec<String> {
     parse_github_specs(log, repo)
         .into_iter()
@@ -146,13 +145,13 @@ fn forgejo_run_job(link: &str) -> Option<(u64, u64)> {
 
 /// Lists the failing steps of failed Forgejo Actions jobs. Prints a note only when the server
 /// does not expose the Actions jobs route (404) or refuses access (401/403).
-fn forgejo_steps(target: &Resolved, blocking: &[&Value], out: &Out) {
+fn forgejo_steps(target: &Resolved, blocking: &[&Check], out: &Out) {
     let jobs: Vec<(&str, u64, u64)> = blocking
         .iter()
-        .filter(|check| check["bucket"] == "fail")
+        .filter(|check| check.bucket == "fail")
         .filter_map(|check| {
-            let (run, index) = forgejo_run_job(text(check, "link"))?;
-            Some((text(check, "name"), run, index))
+            let (run, index) = forgejo_run_job(link(check))?;
+            Some((name(check), run, index))
         })
         .collect();
     if jobs.is_empty() {
