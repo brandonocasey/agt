@@ -5,9 +5,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{Forgejo, PAGE_SIZE, state_of};
-use crate::forge::github::ci::{Check, PullView, parse};
+use crate::forge::checks::{Check, PullView};
 use crate::forge::service::Request;
-use crate::forge::transport::{TransportError, with_page};
+use crate::forge::transport::{TransportError, parse, with_page};
 use crate::store::model::ReviewState;
 
 /// A PR and the statuses of its head commit.
@@ -73,21 +73,22 @@ impl From<Status> for Check {
     }
 }
 
-/// The view of `pull`, which `parsed` is the fields of.
-fn view(pull: &Value, parsed: PullRequest) -> PullView {
+/// The view of the PR reply `pull`, or an error when a field has the wrong type.
+fn view(pull: &Value) -> Result<PullView, TransportError> {
+    let parsed: PullRequest = parse(pull, "pull request")?;
     let state = match state_of(pull) {
         Some(ReviewState::Merged) => "MERGED",
         Some(ReviewState::Closed) => "CLOSED",
         _ => "OPEN",
     };
-    PullView {
+    Ok(PullView {
         number: parsed.number,
         url: parsed.html_url,
         state: Some(state.to_owned()),
         merged_at: parsed.merged_at,
         closed: Some(parsed.state.as_deref() == Some("closed")),
         head_ref_oid: parsed.head.and_then(|head| head.sha),
-    }
+    })
 }
 
 impl Forgejo {
@@ -96,7 +97,7 @@ impl Forgejo {
         let pull = self
             .transport
             .json(&Request::get(format!("repos/{repo}/pulls/{number}")))?;
-        let view = view(&pull, parse(&pull, "pull request")?);
+        let view = view(&pull)?;
         let head = view
             .head_ref_oid
             .as_deref()
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_view_names_the_head_and_the_state_as_github_does() {
-        let view_of = |pull: Value| view(&pull, parse(&pull, "pull request").unwrap());
+        let view_of = |pull: Value| view(&pull).unwrap();
         let merged = view_of(json!({"number": 3, "html_url": "u", "state": "closed",
             "merged": true, "merged_at": "t", "head": {"sha": "abc"}}));
         assert_eq!(merged.state.as_deref(), Some("MERGED"));

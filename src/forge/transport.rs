@@ -11,6 +11,7 @@ mod tea;
 
 use std::fmt;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::core::error::Error;
@@ -63,6 +64,12 @@ impl From<TransportError> for Error {
     fn from(error: TransportError) -> Self {
         Self(error.message)
     }
+}
+
+/// `value` read as a `T`, or a transport error that names what could not be read.
+pub fn parse<'a, T: Deserialize<'a>>(value: &'a Value, what: &str) -> Result<T, TransportError> {
+    T::deserialize(value)
+        .map_err(|error| TransportError::new(format!("unexpected {what} reply: {error}")))
 }
 
 pub trait Transport {

@@ -1,12 +1,13 @@
 //! The state of a PR and its checks, for `agt ci wait`.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::Github;
+use crate::forge::checks::{Check, PullView};
 use crate::forge::service::{Method, Pagination, Request, Var};
 use crate::forge::split_repo_strict;
-use crate::forge::transport::{GraphqlPager, TransportError};
+use crate::forge::transport::{GraphqlPager, TransportError, parse};
 use crate::store::model::Forge;
 
 const QUERY: &str = "query PullChecks($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){number url baseRefName state mergedAt closed headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{databaseId name status conclusion title detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state description targetUrl isRequired(pullRequestNumber:$number)}}}}}}}}}}";
@@ -15,33 +16,6 @@ const COMMIT_QUERY: &str = "query CommitChecks($owner:String!,$name:String!,$sha
 
 /// Jobs a REST list returns per page.
 const JOBS_PER_PAGE: usize = 100;
-
-/// A check or status of a PR, commit or Actions run. `id` is null for a status. `bucket` is
-/// `pass`, `fail`, `pending`, `skipping` or `cancel`.
-#[derive(Clone)]
-pub struct Check {
-    pub id: Option<u64>,
-    pub name: Option<String>,
-    pub state: Option<String>,
-    pub bucket: String,
-    pub description: Option<String>,
-    pub link: Option<String>,
-    pub workflow: Option<String>,
-    pub event: Option<String>,
-}
-
-/// The PR a poll read, as the GitHub view names its fields: `state` is `OPEN`, `CLOSED` or
-/// `MERGED`.
-#[derive(Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PullView {
-    pub number: Option<u64>,
-    pub url: Option<String>,
-    pub state: Option<String>,
-    pub merged_at: Option<String>,
-    pub closed: Option<bool>,
-    pub head_ref_oid: Option<String>,
-}
 
 /// A PR, commit or Actions run and its checks.
 pub struct Pull {
@@ -55,12 +29,6 @@ pub struct Pull {
     pub running: bool,
     /// The branch the PR merges into.
     pub base: String,
-}
-
-/// `value` read as a `T`, or a transport error that names what could not be read.
-pub fn parse<'a, T: Deserialize<'a>>(value: &'a Value, what: &str) -> Result<T, TransportError> {
-    T::deserialize(value)
-        .map_err(|error| TransportError::new(format!("unexpected {what} reply: {error}")))
 }
 
 fn bucket(status: &str, conclusion: &str) -> String {
@@ -217,7 +185,7 @@ struct Root {
     view: PullView,
 }
 
-/// An Actions run or one of its jobs; a job has no `event` or `head_sha`.
+/// An Actions run or one of its jobs. A job has no `event`; it takes the run's.
 #[derive(Deserialize)]
 struct ActionsItem {
     id: Option<u64>,
@@ -235,8 +203,8 @@ struct JobsPage {
 }
 
 impl ActionsItem {
-    /// The check this job is, named after `run`'s workflow and event. A run is the check of
-    /// itself when it has no job.
+    /// The check this job is, named after `run`'s workflow and event. A run with no jobs is its
+    /// own check.
     fn check(&self, run: &Self) -> Check {
         let upper = |field: &Option<String>| field.as_deref().unwrap_or("").to_uppercase();
         Check {
@@ -259,6 +227,8 @@ impl ActionsItem {
 
 /// One read of a rollup: where its object and contexts are in the GraphQL reply.
 struct RollupRead<'a> {
+    /// What the root is, for an unreadable reply: `pull request` or `commit`.
+    what: &'a str,
     query: &'a str,
     /// The variables that name the subject, after owner and name.
     subject: Vec<Var>,
@@ -322,7 +292,7 @@ impl Github {
                 Some(contexts) => pager.advance(contexts)?,
                 None => false,
             };
-            rollup.root = parse(root, "pull request")?;
+            rollup.root = parse(root, read.what)?;
             if !more {
                 return Ok(rollup);
             }
@@ -334,6 +304,7 @@ impl Github {
         let rollup = self.rollup(
             repo,
             &RollupRead {
+                what: "pull request",
                 query: QUERY,
                 subject: vec![Var::typed("number", number.to_string())],
                 root: "/data/repository/pullRequest",
@@ -357,6 +328,7 @@ impl Github {
         let rollup = self.rollup(
             repo,
             &RollupRead {
+                what: "commit",
                 query: COMMIT_QUERY,
                 subject: vec![Var::text("sha", sha)],
                 root: "/data/repository/object",

@@ -497,6 +497,61 @@ fn a_check_rollup_that_repeats_its_cursor_is_an_error() {
 }
 
 #[test]
+fn a_rollup_entry_this_code_cannot_read_counts_as_not_completed() {
+    let unknown_kind = json!({"__typename": "SomethingNew", "name": "x"});
+    for (what, node) in [("unknown kind", unknown_kind), ("null", Value::Null)] {
+        let outcome = run_jobs(
+            &[
+                step(
+                    "PullChecks",
+                    &open(&[run_node("lint", "COMPLETED", Some("SUCCESS")), node]),
+                ),
+                step(
+                    "PullChecks",
+                    &open(&[run_node("build", "COMPLETED", Some("SUCCESS"))]),
+                ),
+            ],
+            &["build"],
+            &grace("0"),
+        );
+        assert_eq!(outcome.status, 0, "{what}: {}", outcome.stderr);
+        assert_eq!(outcome.events[0]["reason"], "checks_pending", "{what}");
+        assert_eq!(outcome.events[0]["idle"], false, "{what}");
+    }
+}
+
+#[test]
+fn a_reply_field_of_the_wrong_type_fails_the_read_naming_what_was_read() {
+    let commit_reply = commit(Some(&[])).replace(
+        "\"url\":\"https://github.com/owner/repo/commit/abc123\"",
+        "\"url\":7",
+    );
+    let cases = [
+        (
+            GITHUB_TARGET,
+            "PullChecks",
+            pull(json!({"number": "forty-two"}), &[]),
+            "unexpected pull request reply",
+        ),
+        (
+            "owner/repo@abc123",
+            "CommitChecks",
+            commit_reply,
+            "unexpected commit reply",
+        ),
+    ];
+    for (target, query, reply, message) in cases {
+        // No HTTP status here, so the wait retries until the fifth failure in a row.
+        let steps: Vec<Step> = (0..5).map(|_| step(query, &reply)).collect();
+        let outcome = run_with(&steps, target, &SLOW, &[]);
+        assert_eq!(outcome.status, 2, "{target}: {}", outcome.stderr);
+        assert_eq!(outcome.events[0]["reason"], "query_error", "{target}");
+        let detail = outcome.events[0]["detail"].as_str().unwrap();
+        assert!(detail.contains(message), "{target}: {detail}");
+    }
+}
+
+#[test]
 fn reports_a_head_change() {
     let outcome = run(&[
         step("PullChecks", &open(&[run_node("t", "IN_PROGRESS", None)])),

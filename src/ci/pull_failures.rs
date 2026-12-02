@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 
 use crate::core::error::{Error, Result};
 use crate::core::text::prefix;
-use crate::forge::github::ci::Check;
+use crate::forge::checks::Check;
 use crate::forge::transport::TransportError;
 use crate::forge::{forgejo, github};
 use crate::store::model::Forge;
@@ -66,9 +66,9 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
         .map(|check| {
             vec![
                 check.id.map_or_else(|| "-".to_owned(), |id| id.to_string()),
-                check.name.clone().unwrap_or_default(),
+                check.name().to_owned(),
                 check.state.clone().unwrap_or_default(),
-                check.link.clone().unwrap_or_default(),
+                check.link().to_owned(),
             ]
         })
         .collect();
@@ -89,8 +89,8 @@ fn specs(target: &Resolved, blocking: &[&Check], out: &Out) {
     let jobs: Vec<(&str, u64)> = blocking
         .iter()
         .filter(|check| check.bucket == "fail")
-        .filter(|check| link(check).contains("/actions/runs/"))
-        .filter_map(|check| Some((name(check), check.id?)))
+        .filter(|check| check.link().contains("/actions/runs/"))
+        .filter_map(|check| Some((check.name(), check.id?)))
         .collect();
     let logs = parallel(&jobs, LOG_THREADS, |(_, id)| {
         github::connect(&target.host).job_log(&target.repo, *id)
@@ -115,14 +115,6 @@ fn specs(target: &Resolved, blocking: &[&Check], out: &Out) {
         .map(|(spec, jobs)| vec![spec, jobs.join(", ")])
         .collect();
     table(out, &["spec", "jobs"], &rows);
-}
-
-fn name(check: &Check) -> &str {
-    check.name.as_deref().unwrap_or_default()
-}
-
-fn link(check: &Check) -> &str {
-    check.link.as_deref().unwrap_or_default()
 }
 
 fn failing_specs(log: &str, repo: &str) -> Vec<String> {
@@ -150,8 +142,8 @@ fn forgejo_steps(target: &Resolved, blocking: &[&Check], out: &Out) {
         .iter()
         .filter(|check| check.bucket == "fail")
         .filter_map(|check| {
-            let (run, index) = forgejo_run_job(link(check))?;
-            Some((name(check), run, index))
+            let (run, index) = forgejo_run_job(check.link())?;
+            Some((check.name(), run, index))
         })
         .collect();
     if jobs.is_empty() {

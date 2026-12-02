@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::forge::github::ci::{Check, PullView};
+use crate::forge::checks::{Check, PullView};
 use crate::forge::{github_state, gitlab_state};
 use crate::store::model::ReviewState;
 
@@ -212,6 +212,7 @@ pub fn classify(head: &Head, view: &PullView, rollup: usize, checks: &[Check]) -
     if checks.is_empty() {
         return no_checks(rollup == 0 && head.waited_secs < rollup_grace_secs());
     }
+    let normalized = normalize_checks(checks);
     let incomplete = checks
         .iter()
         .any(|check| !is_set(&check.name) || !is_set(&check.state) || check.bucket.is_empty());
@@ -219,7 +220,7 @@ pub fn classify(head: &Head, view: &PullView, rollup: usize, checks: &[Check]) -
         return with(
             "blocked",
             "missing_check_data",
-            json!({"checks": normalize_checks(checks)}),
+            json!({"checks": normalized}),
         );
     }
     let has = |wanted: &str| checks.iter().any(|check| check.bucket == wanted);
@@ -229,11 +230,7 @@ pub fn classify(head: &Head, view: &PullView, rollup: usize, checks: &[Check]) -
         } else {
             "check_failed"
         };
-        return with(
-            "blocked",
-            reason,
-            json!({"checks": normalize_checks(checks)}),
-        );
+        return with("blocked", reason, json!({"checks": normalized}));
     }
     let known = ["pass", "pending", "skipping"];
     if checks
@@ -243,20 +240,16 @@ pub fn classify(head: &Head, view: &PullView, rollup: usize, checks: &[Check]) -
         return with(
             "blocked",
             "unknown_check_state",
-            json!({"checks": normalize_checks(checks)}),
+            json!({"checks": normalized}),
         );
     }
     if has("pending") {
-        return with(
-            "pending",
-            "checks_pending",
-            json!({"checks": normalize_checks(checks)}),
-        );
+        return with("pending", "checks_pending", json!({"checks": normalized}));
     }
     with(
         "complete",
         "required_checks_passed",
-        json!({"checks": normalize_checks(checks)}),
+        json!({"checks": normalized}),
     )
 }
 
