@@ -175,7 +175,7 @@ pub struct Identity {
 
 impl Identity {
     /// This identity with the gaps filled from `other`.
-    pub fn or(self, other: Identity) -> Identity {
+    fn or(self, other: Identity) -> Identity {
         Identity {
             model: self.model.or(other.model),
             effort: self.effort.or(other.effort),
@@ -187,7 +187,7 @@ impl Identity {
 
     /// Fills the gaps from `other`. When both name different harnesses, `other`'s effort,
     /// version and session do not fill.
-    fn or_same_harness(self, mut other: Identity) -> Identity {
+    pub fn or_same_harness(self, mut other: Identity) -> Identity {
         if self.harness.is_some() && other.harness.is_some() && self.harness != other.harness {
             other.effort = None;
             other.harness_version = None;

@@ -380,6 +380,7 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
     Each source fills only what the earlier ones leave.
     The exception is a source that names a harness different from the one already resolved.
     That source gives no effort, version or session.
+    This holds for a stored reviewer too, also when `--reviewers` names the same id again in a later pass.
     `AGT_EFFORT`, `AGT_HARNESS_VERSION` and `AGT_SESSION` fill unless `AGT_HARNESS` is set and names another harness than the flags or stored reviewer gave.
     Claude Code's effort, version and session fill only when the harness is `claude-code` or still unset.
     So `--model gpt-5 --harness codex` keeps `AGT_EFFORT` and `AGT_SESSION` but takes none of Claude Code's.

@@ -232,7 +232,9 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
             harness_version: input.harness_version,
             session: input.session,
         }
-        .or(earlier.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()));
+        .or_same_harness(
+            earlier.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()),
+        );
         if identity.model.is_none() {
             return fail(format!("reviewer {id} needs a model"));
         }
