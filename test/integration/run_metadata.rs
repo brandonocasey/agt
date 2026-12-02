@@ -1193,7 +1193,7 @@ fn the_agent_identity_env_fills_what_flags_leave() {
     assert_eq!(who["model"], "m-env", "{who}");
 }
 
-/// Reviewer r1 as the second pass of a run stores it, after the first pass stored `first`.
+/// Stores reviewer r1 for a run's second pass, after the first pass stored `first`.
 fn second_pass_reviewer(env: &Env, first: &str, second: &str) -> Value {
     let started = env.run_stdin(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
