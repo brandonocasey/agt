@@ -9,8 +9,9 @@ use serde_json::Value;
 use crate::core::error::Result;
 use crate::forge::Fetched;
 use crate::forge::issue::{
-    Changes, IssueCaps, IssueData, IssueFetched, IssueHierarchy, ListQuery, NewIssue,
+    Changes, IssueCaps, IssueData, IssueFetched, IssueHierarchy, ListQuery, NewIssue, merge_listing,
 };
+use crate::forge::rest_issue::is_pull_request;
 use crate::forge::transport::{Response, Transport, TransportError};
 use crate::git::Repo;
 use crate::store::model::{Anchor, Forge, RemoteComment, RemoteKind, RemoteThread, Review};
@@ -349,8 +350,27 @@ pub trait ReviewService: Service {
 
 /// A service as issue sync uses it. Builders are pure unless they return a `Result`.
 pub trait IssueService: Service {
-    /// The issues of `query.repo` updated since `query.since`, pull requests left out.
-    fn list_changed(&self, query: &ListQuery) -> Result<Vec<IssueData>>;
+    /// The path of each read that together lists the issues of `query.repo` updated since
+    /// `query.since`; the issues of different reads may repeat.
+    fn list_paths(&self, query: &ListQuery) -> Vec<String>;
+    /// How a listing is paged.
+    fn list_pagination(&self) -> &Pagination {
+        &self.caps().pagination
+    }
+    /// The issues of `query.repo` updated since `query.since`, once each and pull requests left
+    /// out. A listed item has the shape of the response to [`IssueService::create`].
+    fn list_changed(&self, query: &ListQuery) -> Result<Vec<IssueData>> {
+        let mut found: Vec<IssueData> = Vec::new();
+        for path in self.list_paths(query) {
+            let items = self
+                .transport()
+                .items(&Request::get(path), self.list_pagination())?;
+            for item in items.iter().filter(|item| !is_pull_request(item)) {
+                found.push(self.created(item)?);
+            }
+        }
+        Ok(merge_listing(found))
+    }
     /// The issue, its comments and the PRs/MRs the host links to it.
     fn fetch_issue(&self, subject: IssueSubject) -> Result<IssueFetched>;
     fn hierarchy(&self, subject: IssueSubject) -> Result<Option<IssueHierarchy>>;

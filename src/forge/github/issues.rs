@@ -3,18 +3,18 @@
 use serde_json::{Value, json};
 
 use super::Github;
-use crate::core::clock;
-use crate::core::config::Scope;
-use crate::core::error::{Error, Result};
+use crate::core::error::Result;
+use crate::forge;
 use crate::forge::issue;
 use crate::forge::issue::{
-    Changes, IssueCaps, IssueData, IssueFetched, IssuePointers, ListQuery, NewIssue, field,
-    merge_listing, names,
+    Changes, IssueCaps, IssueData, IssueFetched, IssuePointers, ListQuery, NewIssue, names,
+};
+use crate::forge::rest_issue::{
+    Listing, base, comment, comment_created, create, list_paths, parse_comment, read_issue,
 };
 use crate::forge::service::{
     IssueService, IssueSubject, Method, Pagination, Request, Service, Var,
 };
-use crate::forge::{self, CommentData};
 use crate::store::issues::{Category, LinkSource, PrLink};
 use crate::store::model::Forge;
 
@@ -31,57 +31,32 @@ pub(super) const ISSUE_CAPS: IssueCaps = IssueCaps {
 /// source is an issue yields an empty node).
 const LINKS_QUERY: &str = "query IssueLinks($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:50,includeClosedPrs:true){nodes{PR_FIELDS}} timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{PR_FIELDS}}}}}}}}";
 
-fn base(subject: IssueSubject) -> String {
-    format!("repos/{}/issues/{}", subject.repo, subject.number)
-}
+const LISTING: Listing = Listing {
+    created: "creator",
+    assigned: "assignee",
+    mentioned: "mentioned",
+    params: "state=all&since={since}&sort=updated&direction=asc&per_page=100",
+};
 
 impl IssueService for Github {
-    fn list_changed(&self, query: &ListQuery) -> Result<Vec<IssueData>> {
-        let filters: Vec<String> = match query.scope {
-            Scope::All => vec![String::new()],
-            Scope::Assigned => vec![format!("&assignee={}", forge::encode(query.login))],
-            Scope::Involved => ["creator", "assignee", "mentioned"]
-                .iter()
-                .map(|filter| format!("&{filter}={}", forge::encode(query.login)))
-                .collect(),
-        };
-        let mut found: Vec<IssueData> = Vec::new();
-        for filter in filters {
-            let path = format!(
-                "repos/{}/issues?state=all&since={}&sort=updated&direction=asc&per_page=100{filter}",
-                query.repo,
-                forge::encode(query.since)
-            );
-            for item in self
-                .transport()
-                .items(&Request::get(path), &Pagination::CliPaginate)?
-            {
-                // The issues endpoint lists pull requests too.
-                if item.get("pull_request").is_some() {
-                    continue;
-                }
-                found.push(parse_issue(&item)?);
-            }
-        }
-        Ok(merge_listing(found))
+    fn list_paths(&self, query: &ListQuery) -> Vec<String> {
+        list_paths(query, &LISTING)
+    }
+
+    fn list_pagination(&self) -> &Pagination {
+        &Pagination::CliPaginate
     }
 
     fn fetch_issue(&self, subject: IssueSubject) -> Result<IssueFetched> {
         let transport = self.transport();
-        let issue = transport.json(&Request::get(base(subject)))?;
-        if issue.get("pull_request").is_some() {
-            return Err(Error(format!(
-                "{}#{} is a pull request, not an issue",
-                subject.repo, subject.number
-            )));
-        }
+        let issue = read_issue(transport, subject)?;
         let items = transport.items(
             &Request::get(format!("{}/comments?per_page=100", base(subject))),
             &Pagination::CliPaginate,
         )?;
         let comments = items
             .iter()
-            .map(parse_comment)
+            .map(|item| parse_comment(item, "GitHub issue comment"))
             .collect::<Result<Vec<_>>>()?;
         let (owner, name) = forge::split_repo(subject.repo);
         let links = transport.json(&Request::graphql(vec![
@@ -119,11 +94,7 @@ impl IssueService for Github {
     }
 
     fn comment(&self, subject: IssueSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            format!("{}/comments", base(subject)),
-            Some(json!({ "body": text })),
-        )
+        comment(subject, text)
     }
 
     fn update(&self, subject: IssueSubject, changes: &Changes) -> Result<Request> {
@@ -156,16 +127,7 @@ impl IssueService for Github {
     }
 
     fn create(&self, repo: &str, new: &NewIssue) -> Result<Request> {
-        Ok(Request::rest(
-            Method::Post,
-            format!("repos/{repo}/issues"),
-            Some(json!({
-                "title": new.title,
-                "body": new.body,
-                "labels": new.labels,
-                "assignees": new.assignees,
-            })),
-        ))
+        Ok(create(repo, new, json!(new.labels)))
     }
 
     fn created(&self, response: &Value) -> Result<IssueData> {
@@ -173,10 +135,7 @@ impl IssueService for Github {
     }
 
     fn issue_comment_created(&self, response: &Value) -> Option<(String, Option<String>)> {
-        Some((
-            forge::id(response, "/id")?,
-            forge::text(response, "/html_url"),
-        ))
+        comment_created(response)
     }
 }
 
@@ -196,19 +155,6 @@ fn parse_issue(item: &Value) -> Result<IssueData> {
     issue.labels = names(item, "/labels", "name");
     issue.assignees = names(item, "/assignees", "login");
     Ok(issue)
-}
-
-fn parse_comment(item: &Value) -> Result<CommentData> {
-    let what = "GitHub issue comment";
-    Ok(CommentData {
-        id: field(item, "/id", what)?,
-        url: forge::text(item, "/html_url"),
-        body: forge::text(item, "/body").unwrap_or_default(),
-        created_at: clock::normalize(&field(item, "/created_at", what)?)?,
-        login: forge::text(item, "/user/login"),
-        editor: None,
-        review_id: None,
-    })
 }
 
 /// The PRs of an `IssueLinks` response, once each.
@@ -250,28 +196,11 @@ fn parse_links(response: &Value) -> Vec<PrLink> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::transport::{Response, Transport, TransportError};
-    use std::cell::RefCell;
-
-    struct Fake {
-        calls: RefCell<Vec<Request>>,
-        body: Value,
-    }
-
-    impl Transport for Fake {
-        fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
-            self.calls.borrow_mut().push(request.clone());
-            Ok(Response {
-                body: self.body.clone(),
-            })
-        }
-    }
+    use crate::core::config::Scope;
+    use crate::forge::transport::scripted::Scripted;
 
     fn github(body: Value) -> Github {
-        Github::new(Box::new(Fake {
-            calls: RefCell::new(Vec::new()),
-            body,
-        }))
+        Github::new(Box::new(Scripted::new(move |_| Ok(body.clone()))))
     }
 
     fn subject() -> IssueSubject<'static> {
