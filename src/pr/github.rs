@@ -6,6 +6,7 @@ use super::provider::{At, Filter, NewPr, Outcome, Provider};
 use super::remote::{self, Remote};
 use super::upload::{Image, Uploaded, Uploader};
 use super::{Changes, How, Native, Pr, State};
+use crate::core::clock;
 use crate::core::error::{Error, Result, fail};
 use crate::forge::service::{Method, Request, Var};
 use crate::forge::transport::{Transport, TransportError};
@@ -314,6 +315,29 @@ pub fn disable_auto(t: &dyn Transport, current: &Pr) -> Result<()> {
     graphql(t, query, vec![Var::text("id", current.id.clone())]).map(|_| ())
 }
 
+/// GitHub reports `unknown` until it computes the merge state, as right after checks finish.
+const UNKNOWN_STATE: &str = "unknown";
+
+/// Limits for [`await_merge_state`]: at most five reads, two seconds apart, 15 seconds in all.
+const MERGE_STATE_READS: u32 = 5;
+const MERGE_STATE_DELAY_SECS: u64 = 2;
+const MERGE_STATE_MAX_SECS: i64 = 15;
+
+/// Reads `pr` again until its merge state is computed, or the reads or time run out.
+/// Returns the last read.
+fn await_merge_state(t: &dyn Transport, repo: &str, pr: &Pr) -> Result<Pr> {
+    let deadline = clock::now_secs()? + MERGE_STATE_MAX_SECS;
+    let mut current = view(t, repo, pr.forge_number())?;
+    for _ in 1..MERGE_STATE_READS {
+        if current.merge_state != UNKNOWN_STATE || clock::now_secs()? >= deadline {
+            break;
+        }
+        clock::sleep(MERGE_STATE_DELAY_SECS);
+        current = view(t, repo, pr.forge_number())?;
+    }
+    Ok(current)
+}
+
 /// Whether the base branch requires a merge queue, which takes a PR only through auto-merge.
 fn queue_required(pr: &Pr) -> bool {
     matches!(pr.native, Native::Github { merge_queue: true })
@@ -379,6 +403,13 @@ impl Provider for Github {
             .or_else(|| pr.auto_merge.as_deref().and_then(How::named))
             .ok_or_else(|| Error("GitHub auto-merge needs --method".into()))?;
         let (t, repo) = self.0.api();
+        let reread;
+        let pr = if pr.merge_state == UNKNOWN_STATE && !queue_required(pr) {
+            reread = await_merge_state(t, repo, pr)?;
+            &reread
+        } else {
+            pr
+        };
         // GitHub offers auto-merge only while a PR cannot merge yet; like gh, merge a PR that
         // can merge now, unless the base requires a merge queue: auto-merge is what queues it.
         if !queue_required(pr)
@@ -387,7 +418,15 @@ impl Provider for Github {
             merge(t, repo, pr.forge_number(), sha, Some(how))?;
             return Ok(Outcome::Done);
         }
-        enable_auto(t, pr, sha, how)?;
+        enable_auto(t, pr, sha, how).map_err(|error| {
+            if pr.merge_state == UNKNOWN_STATE && !queue_required(pr) {
+                Error(format!(
+                    "{error}\nGitHub had not computed the merge state after waiting for it; it offers auto-merge only to a PR that cannot merge yet, so run the command again once it is computed"
+                ))
+            } else {
+                error
+            }
+        })?;
         Ok(Outcome::Done)
     }
 
