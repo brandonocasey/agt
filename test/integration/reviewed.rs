@@ -980,6 +980,31 @@ fn rebase_before_run_end_records_the_fix_commit_as_repaired() {
 }
 
 #[test]
+fn rebase_after_an_empty_fix_check_pass_records_the_fix_commit_as_repaired() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    env.commit_all("A");
+    let run = pass_without_run_end(&env, &[]);
+    env.reviewed_pass(&run, "fix-check");
+    env.write("y.txt", "F\n");
+    env.commit_all("fix");
+    env.git(&["switch", "-q", "main"]);
+    env.write("m.txt", "M\n");
+    env.commit_all("main commit");
+    env.git(&["switch", "-q", "feat"]);
+    env.git(&["rebase", "-q", "main"]);
+    let rebased_fix = env.git(&["rev-parse", "HEAD"]);
+    let ended = env.exec(&["run", "end", "--run", &run], None, &[]);
+    assert!(ended.status.success(), "{}", ended.stderr_text());
+    assert_eq!(ended.stderr_text(), "");
+    let target = stored_target(&env);
+    assert_eq!(target["runs"][0]["passes"][1]["commits"], json!([]));
+    let repair = target["runs"][0]["repair"].as_array().unwrap();
+    assert_eq!(repair.len(), 1, "{target}");
+    assert_eq!(repair[0]["sha"], rebased_fix.as_str(), "{target}");
+}
+
+#[test]
 fn run_end_warns_and_marks_nothing_when_the_reviewed_patch_has_no_match() {
     let env = Env::with_branch();
     env.write("x.txt", "A\n");
@@ -994,7 +1019,7 @@ fn run_end_warns_and_marks_nothing_when_the_reviewed_patch_has_no_match() {
     let warning = ended.stderr_text();
     assert!(
         warning.contains("no fix commits were recorded as repaired")
-            && warning.contains("patch-id of the pass's last commit"),
+            && warning.contains("patch-id of the run's last reviewed commit"),
         "{warning}"
     );
     let status = env.run(&["status", "--full"]);

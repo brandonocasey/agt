@@ -71,13 +71,8 @@ pub(super) fn run_end(
         return fail(format!("run {run_id} not found in target {}", scope.key));
     };
     let adoption = ctx.adoption(&scope)?;
-    let last_pass = existing
-        .runs
-        .iter()
-        .find(|run| run.id == run_id)
-        .and_then(|run| run.passes.last());
-    let repair = match last_pass {
-        Some(pass) => repaired_commits(ctx, &scope, pass)?,
+    let repair = match existing.runs.iter().find(|run| run.id == run_id) {
+        Some(run) => repaired_commits(ctx, &scope, run)?,
         None => Vec::new(),
     };
     let (ended_at, recorded, spent) = ctx.update(&scope, |target, now| {
@@ -113,27 +108,24 @@ pub(super) fn run_end(
 }
 
 /// The commits after the run's last reviewed head (the fix commits), which `run end` records as
-/// repaired. After a rebase the pass head is gone, so the pass's last commit is found again by
-/// patch-id; when it has no match nothing is recorded and a warning says why.
-fn repaired_commits(ctx: &Ctx, scope: &Scope, pass: &Pass) -> Result<Vec<CommitPatch>> {
-    let patches = |commits: Vec<CommitInfo>| {
-        commits
-            .into_iter()
-            .map(|commit| CommitPatch {
-                sha: commit.sha,
-                patch_id: commit.patch_id,
-            })
-            .collect()
+/// repaired. After a rebase the last pass's head is gone, so the reviewed tip (the last commit any
+/// pass of the run recorded) is found again by patch-id; when it has no match nothing is recorded
+/// and a warning says why.
+fn repaired_commits(ctx: &Ctx, scope: &Scope, run: &Run) -> Result<Vec<CommitPatch>> {
+    let Some(last_pass) = run.passes.last() else {
+        return Ok(Vec::new());
     };
-    if ctx.repo.is_ancestor(&pass.head, &scope.head)? {
-        return Ok(patches(
-            ctx.repo
-                .commits_first_parent(Some(&pass.head), &scope.head)?,
-        ));
+    if ctx.repo.is_ancestor(&last_pass.head, &scope.head)? {
+        let fixes = ctx
+            .repo
+            .commits_first_parent(Some(&last_pass.head), &scope.head)?;
+        return Ok(commit_patches(&fixes));
     }
-    let reviewed_patch_id = pass
-        .commits
-        .last()
+    let reviewed_patch_id = run
+        .passes
+        .iter()
+        .rev()
+        .find_map(|pass| pass.commits.last())
         .and_then(|commit| commit.patch_id.as_deref());
     let current = ctx
         .repo
@@ -145,17 +137,27 @@ fn repaired_commits(ctx: &Ctx, scope: &Scope, pass: &Pass) -> Result<Vec<CommitP
     });
     let Some(matched) = matched else {
         let reason = if reviewed_patch_id.is_some() {
-            "no commit of the branch has the patch-id of the pass's last commit"
+            "no commit of the branch has the patch-id of the run's last reviewed commit"
         } else {
-            "the pass recorded no patch-id for its last commit"
+            "no pass of the run recorded a patch-id for its last commit"
         };
         eprintln!(
             "warning: pass head {} is not in the history of {} (a rebase?) and {reason}, so no fix commits were recorded as repaired",
-            pass.head, scope.head
+            last_pass.head, scope.head
         );
         return Ok(Vec::new());
     };
-    Ok(patches(current.into_iter().skip(matched + 1).collect()))
+    Ok(commit_patches(&current[matched + 1..]))
+}
+
+fn commit_patches(commits: &[CommitInfo]) -> Vec<CommitPatch> {
+    commits
+        .iter()
+        .map(|commit| CommitPatch {
+            sha: commit.sha.clone(),
+            patch_id: commit.patch_id.clone(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Deserialize)]
@@ -628,13 +630,7 @@ pub(super) fn pass_start(
             head: scope.head.clone(),
             tree,
             dirty: commit.is_none(),
-            commits: commits
-                .iter()
-                .map(|commit| CommitPatch {
-                    sha: commit.sha.clone(),
-                    patch_id: commit.patch_id.clone(),
-                })
-                .collect(),
+            commits: commit_patches(&commits),
             covered: meta.covered.clone(),
             range_patch_id,
             head_patch_id,
