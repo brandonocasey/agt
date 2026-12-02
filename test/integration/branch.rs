@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::tea_get;
 use crate::support::forge::forgejo;
-use crate::support::forge::pull::github_pull;
+use crate::support::forge::pull::{forgejo_pull as forgejo_pull_json, github_pull};
 use crate::support::{Env, OutputText, strs};
 
 struct Site {
@@ -308,12 +308,10 @@ fn forgejo_pulls(site: &Site, pulls: &[Value]) {
 }
 
 fn forgejo_pull(head: &str) -> Value {
-    json!({
-        "number": 7, "html_url": "https://codeberg.org/acme/app/pulls/7", "title": "t",
-        "state": "open", "merged": false,
-        "base": {"ref": "main", "repo": {"full_name": "acme/app"}},
-        "head": {"ref": "topic", "sha": head, "repo": {"full_name": "acme/app"}},
-    })
+    forgejo_pull_json(
+        7,
+        json!({"head": {"ref": "topic", "sha": head, "repo": {"full_name": "acme/app"}}}),
+    )
 }
 
 /// Answers the combined status of `head` with `count` statuses.

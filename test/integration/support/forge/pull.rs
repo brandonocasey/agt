@@ -1,17 +1,17 @@
-//! Pull request JSON as the hosts print it, for fixtures that need only a few fields of their own.
+//! Pull request JSON as the hosts print it. Fixtures give only the fields they need.
 
 use serde_json::{Value, json};
 
 /// `defaults` with each field of `fields` set over it.
-fn overlay(mut defaults: Value, fields: Value) -> Value {
+pub fn overlay(mut defaults: Value, fields: &Value) -> Value {
     for (key, value) in fields.as_object().expect("fields is an object") {
         defaults[key] = value.clone();
     }
     defaults
 }
 
-/// An open GitHub pull request of `acme/app` from `topic` into `main`, as `gh pr list --json`
-/// prints it, with `fields` set over those.
+/// An open GitHub pull request of `acme/app` from `topic` into `main`.
+/// It has the shape `gh pr list --json` prints, with `fields` set over the defaults.
 pub fn github_pull(number: u64, fields: Value) -> Value {
     overlay(
         json!({
@@ -26,12 +26,13 @@ pub fn github_pull(number: u64, fields: Value) -> Value {
             "headRefOid": "abc",
             "isCrossRepository": false,
         }),
-        fields,
+        &fields,
     )
 }
 
-/// An open Forgejo pull request of `acme/app` into `main`, as the pull request routes print it,
-/// with `fields` set over those. A `head` in `fields` replaces the whole object.
+/// An open Forgejo pull request of `acme/app` into `main`.
+/// It has the shape the pull request routes print, with `fields` set over the defaults.
+/// A `head` in `fields` replaces the whole `head` object.
 pub fn forgejo_pull(number: u64, fields: Value) -> Value {
     overlay(
         json!({
@@ -45,6 +46,6 @@ pub fn forgejo_pull(number: u64, fields: Value) -> Value {
             "base": {"ref": "main", "repo": {"full_name": "acme/app"}},
             "head": {"ref": "topic", "sha": "abc"},
         }),
-        fields,
+        &fields,
     )
 }

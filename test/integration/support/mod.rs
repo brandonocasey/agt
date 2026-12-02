@@ -416,8 +416,9 @@ impl Env {
         fs::write(file, content).unwrap();
     }
 
-    /// Adds the remote `name` at `url` and a bare repository `<name>.git` that git uses in place
-    /// of `url` (`insteadOf`), so `name` reads as a hosted repository. Returns the bare path.
+    /// Adds remote `name` at `url`, and a bare repository `<name>.git`.
+    /// Git's `insteadOf` maps `url` to that bare path, so `name` reads as hosted.
+    /// Returns the bare path.
     pub fn add_bare_remote(&self, name: &str, url: &str) -> PathBuf {
         let bare = self.path(&format!("{name}.git"));
         self.git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
@@ -426,8 +427,8 @@ impl Env {
         bare
     }
 
-    /// Commits `base.txt` on `main`, pushes it to a bare `origin` that reads as `url`, and sets
-    /// `origin/HEAD`. Returns the bare path.
+    /// Commits `base.txt` on `main` and pushes it to a bare `origin` that reads as `url`.
+    /// Sets `origin/HEAD` to `main`. Returns the bare path.
     pub fn bare_origin(&self, url: &str) -> PathBuf {
         self.write("base.txt", "base\n");
         self.commit_all("base");

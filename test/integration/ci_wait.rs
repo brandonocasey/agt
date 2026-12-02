@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::support::forge::pull::{forgejo_pull, overlay};
 use crate::support::{Env, OutputText};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-steps.sh");
@@ -144,7 +145,8 @@ fn run(steps: &[Step]) -> Outcome {
 
 /// The reply to the one GraphQL read of a PR: its fields and its status check rollup.
 fn pull(fields: Value, contexts: &[Value]) -> String {
-    let mut pull = json!({
+    let pull = overlay(
+        json!({
         "number": 42,
         "url": "https://github.com/owner/repo/pull/42",
         "state": "OPEN",
@@ -155,10 +157,9 @@ fn pull(fields: Value, contexts: &[Value]) -> String {
             "pageInfo": {"hasNextPage": false, "endCursor": null},
             "nodes": contexts,
         }}}}]},
-    });
-    for (key, value) in fields.as_object().unwrap() {
-        pull[key] = value.clone();
-    }
+        }),
+        &fields,
+    );
     json!({"data": {"repository": {"pullRequest": pull}}}).to_string()
 }
 
@@ -2141,15 +2142,10 @@ fn tea_login() -> Step {
     )
 }
 
-fn forgejo_pull(fields: Value) -> String {
-    let mut pull = json!({
-        "number": 5, "html_url": FORGEJO_TARGET, "state": "open", "merged": false,
-        "merged_at": null, "head": {"ref": "feat", "sha": "abc123"},
-    });
-    for (key, value) in fields.as_object().unwrap() {
-        pull[key] = value.clone();
-    }
-    pull.to_string()
+/// The reply of the pull request route for `FORGEJO_TARGET`, with `fields` set over its own.
+fn forgejo_reply(fields: Value) -> String {
+    let own = json!({"html_url": FORGEJO_TARGET, "head": {"ref": "feat", "sha": "abc123"}});
+    forgejo_pull(5, overlay(own, &fields)).to_string()
 }
 
 fn commit_status(context: &str, state: &str) -> Value {
@@ -2166,7 +2162,7 @@ fn forgejo_poll(fields: Value, statuses: &[Value]) -> Vec<Step> {
         .unwrap_or("abc123")
         .to_owned();
     vec![
-        step("repos/o/r/pulls/5", &forgejo_pull(fields)),
+        step("repos/o/r/pulls/5", &forgejo_reply(fields)),
         step(
             &format!("repos/o/r/commits/{head}/status"),
             &json!({"statuses": statuses}).to_string(),
@@ -2252,7 +2248,7 @@ fn forgejo_reads_every_page_of_the_combined_status() {
     };
     let steps = vec![
         tea_login(),
-        step("repos/o/r/pulls/5", &forgejo_pull(json!({}))),
+        step("repos/o/r/pulls/5", &forgejo_reply(json!({}))),
         page(0, 50),
         page(50, 100),
         page(100, 120),

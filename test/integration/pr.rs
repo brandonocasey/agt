@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::{tea_bodyless, tea_get, tea_get_as, tea_write};
 use crate::support::forge::forgejo;
+use crate::support::forge::pull::overlay;
 use crate::support::{Env, OutputText, strs};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -49,16 +50,16 @@ fn err(env: &Env, args: &[&str]) -> String {
 }
 
 fn node(number: u64, extra: &Value) -> String {
-    let mut node = json!({
+    let node = overlay(
+        json!({
         "id": "PR_node", "number": number, "url": format!("https://github.com/o/r/pull/{number}"),
         "title": "Add a", "state": "OPEN", "isDraft": false, "headRefName": "feat",
         "headRefOid": SHA, "baseRefName": "main", "author": {"login": "me"},
         "labels": {"nodes": [{"name": "bug"}]}, "autoMergeRequest": null,
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "mergeQueueEntry": null,
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        node[key] = value.clone();
-    }
+        }),
+        extra,
+    );
     node.to_string()
 }
 
@@ -713,16 +714,16 @@ fn auto_merge_leaves_a_queued_pr_alone() {
 }
 
 fn gl_mr(extra: &Value) -> String {
-    let mut mr = json!({
+    let mr = overlay(
+        json!({
         "iid": 3, "web_url": "https://gitlab.com/g/p/-/merge_requests/3", "title": "Draft: Add a",
         "state": "opened", "draft": true, "source_branch": "feat", "target_branch": "main",
         "sha": SHA, "author": {"username": "me"}, "labels": [], "has_conflicts": false,
         "detailed_merge_status": "draft_status", "merge_when_pipeline_succeeds": true,
         "squash_on_merge": true,
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        mr[key] = value.clone();
-    }
+        }),
+        extra,
+    );
     mr.to_string()
 }
 
@@ -1062,18 +1063,17 @@ fn forgejo() -> Env {
 }
 
 fn fj_pr(number: u64, extra: &Value) -> Value {
-    let mut node = json!({
+    overlay(
+        json!({
         "id": number * 10, "number": number,
         "html_url": format!("https://codeberg.org/o/r/pulls/{number}"),
         "title": "Add a", "body": "", "state": "open", "merged": false, "mergeable": true,
         "draft": false, "user": {"login": "me"}, "labels": [{"name": "bug"}],
         "base": {"ref": "main", "repo": {"full_name": "o/r"}},
         "head": {"ref": "feat", "sha": SHA, "repo": {"full_name": "o/r"}},
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        node[key] = value.clone();
-    }
-    node
+        }),
+        extra,
+    )
 }
 
 fn fj_get(env: &Env, path: &str, body: &Value) {
