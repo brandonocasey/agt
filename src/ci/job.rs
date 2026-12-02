@@ -1,5 +1,5 @@
-//! `agt ci log` prints one job's log. `agt ci retry` retries a job, or the failed or all jobs of a
-//! GitHub run or GitLab pipeline.
+//! `agt ci log` prints one job's log. `agt ci retry` retries a job, the failed jobs of a GitHub run
+//! or GitLab pipeline, or every job of a GitHub run.
 
 use std::sync::LazyLock;
 

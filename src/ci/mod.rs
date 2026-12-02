@@ -159,13 +159,13 @@ enum Command {
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
     },
-    /// Retry a job, or rerun the failed or all jobs of a GitHub run or GitLab pipeline.
+    /// Retry a job, the failed jobs of a GitHub run or GitLab pipeline, or every job of a GitHub run.
     ///
     /// <TARGET> is one of:
     ///   a GitLab job URL or a job id (GitLab retries it)
     ///   a GitHub Actions job URL or a job id (GitHub reruns it)
     ///   a GitHub Actions run URL (GitHub reruns its failed jobs; --all reruns every job)
-    ///   a GitLab pipeline URL (GitLab retries its failed jobs; --all is refused)
+    ///   a GitLab pipeline URL (GitLab retries its failed or canceled jobs; --all is refused)
     ///
     /// A bare id is a job in the current repository's tracker (see --remote). Prints JSON that
     /// names what was retried. It writes to the host. It is refused offline, and when the

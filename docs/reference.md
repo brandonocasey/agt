@@ -1592,17 +1592,17 @@ The target is one of:
 - a GitLab job URL, which starts that job again
 - a GitHub Actions job URL (`/job/M` or `/jobs/M`), which reruns that job
 - a GitHub Actions run URL, which reruns the failed jobs of that run (`--all` reruns every job)
-- a GitLab pipeline URL, which retries the failed jobs of that pipeline
+- a GitLab pipeline URL, which retries the failed or canceled jobs of that pipeline
 - a job id, as for `log`
 
 `--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
-GitLab can only retry failed jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.
+GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.
 
 `retry` writes to the host.
 Before any call it is refused offline.
 It is also refused when `push = "off"` was set explicitly for the tracker.
 The writes of `agt pr` follow the same rule.
-agt does not rerun jobs on Forgejo (its REST API has no rerun route), so a Forgejo target is refused.
+agt does not rerun jobs on Forgejo, so a Forgejo target is refused.
 An Actions URL with a longer path is no target. It exits 2 and sends nothing.
 
 ## Forgejo and Gitea

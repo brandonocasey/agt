@@ -623,6 +623,13 @@ fn retry_all_reruns_every_job_of_a_github_run_and_failed_names_the_default() {
         assert!(output.status.success(), "{flag}: {}", output.stderr_text());
         let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
         assert_eq!(done["retried"], retried, "{flag}");
+        let last = posts(&env).pop().unwrap();
+        assert_eq!(
+            last.contains("rerun-failed-jobs"),
+            flag == "--failed",
+            "{flag}: {last}"
+        );
+        assert!(last.contains("runs/55/rerun"), "{flag}: {last}");
     }
     assert_eq!(posts(&env).len(), 2);
 }
