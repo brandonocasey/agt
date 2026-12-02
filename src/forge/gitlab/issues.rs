@@ -8,8 +8,7 @@ use crate::core::config::Scope;
 use crate::core::error::{Error, Result};
 use crate::forge::issue;
 use crate::forge::issue::{
-    Changes, IssueCaps, IssueData, IssueFetched, IssuePointers, ListQuery, NewIssue, merge_listing,
-    names, strings,
+    Changes, IssueCaps, IssueData, IssueFetched, IssuePointers, ListQuery, NewIssue, names, strings,
 };
 use crate::forge::service::{IssueService, IssueSubject, Method, Request, Service};
 use crate::forge::{self, CommentData};
@@ -30,28 +29,23 @@ fn base(subject: IssueSubject) -> String {
 }
 
 impl IssueService for Gitlab {
-    fn list_changed(&self, query: &ListQuery) -> Result<Vec<IssueData>> {
+    fn list_paths(&self, query: &ListQuery) -> Vec<String> {
         // GitLab has no "mentioned" filter, so involved is what the user wrote or holds.
         let scopes: &[&str] = match query.scope {
             Scope::All => &["all"],
             Scope::Assigned => &["assigned_to_me"],
             Scope::Involved => &["created_by_me", "assigned_to_me"],
         };
-        let mut found: Vec<IssueData> = Vec::new();
-        for scope in scopes {
-            let path = format!(
-                "{}/issues?scope={scope}&state=all&updated_after={}&order_by=updated_at&sort=asc&per_page=100",
-                project_path(query.repo),
-                forge::encode(query.since)
-            );
-            for item in self
-                .transport()
-                .items(&Request::get(path), &CAPS.pagination)?
-            {
-                found.push(parse_issue(&item)?);
-            }
-        }
-        Ok(merge_listing(found))
+        scopes
+            .iter()
+            .map(|scope| {
+                format!(
+                    "{}/issues?scope={scope}&state=all&updated_after={}&order_by=updated_at&sort=asc&per_page=100",
+                    project_path(query.repo),
+                    forge::encode(query.since)
+                )
+            })
+            .collect()
     }
 
     fn fetch_issue(&self, subject: IssueSubject) -> Result<IssueFetched> {
@@ -241,20 +235,17 @@ fn parse_mr(item: &Value, fallback: &str) -> Option<PrLink> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::transport::{Response, Transport, TransportError};
+    use crate::forge::transport::TransportError;
+    use crate::forge::transport::scripted::{Scripted, rest_path};
 
-    struct Users;
-
-    impl Transport for Users {
-        fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
-            let body = match &request.endpoint {
-                crate::forge::service::Endpoint::Rest(path) if path.ends_with("username=ann") => {
-                    json!([{"id": 11}])
-                }
-                _ => json!([]),
-            };
-            Ok(Response { body })
-        }
+    fn users() -> Scripted {
+        Scripted::new(|request| {
+            Ok(if rest_path(request).ends_with("username=ann") {
+                json!([{"id": 11}])
+            } else {
+                json!([])
+            })
+        })
     }
 
     fn subject() -> IssueSubject<'static> {
@@ -264,29 +255,21 @@ mod tests {
         }
     }
 
-    struct MissingRoutes {
-        status: Option<u16>,
-        message: &'static str,
-    }
-
-    impl Transport for MissingRoutes {
-        fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
-            let crate::forge::service::Endpoint::Rest(path) = &request.endpoint else {
-                unreachable!()
-            };
+    fn missing_routes(status: Option<u16>, message: &'static str) -> Scripted {
+        Scripted::new(move |request| {
+            let path = rest_path(request);
             if path.contains("closed_by") || path.contains("related_merge_requests") {
                 return Err(TransportError {
-                    status: self.status,
-                    message: self.message.into(),
+                    status,
+                    message: message.into(),
                 });
             }
-            let body = if path.contains("discussions") {
+            Ok(if path.contains("discussions") {
                 json!([])
             } else {
                 json!({"iid":3,"id":30,"web_url":"https://gitlab.test/g/p/-/issues/3", "created_at":"2026-01-01T00:00:00Z", "updated_at":"2026-01-01T00:00:00Z"})
-            };
-            Ok(Response { body })
-        }
+            })
+        })
     }
 
     #[test]
@@ -297,7 +280,7 @@ mod tests {
             (None, "tool mentioned (HTTP 404)", false),
             (Some(429), "rate limited", false),
         ] {
-            let service = Gitlab::new(Box::new(MissingRoutes { status, message }));
+            let service = Gitlab::new(Box::new(missing_routes(status, message)));
             assert_eq!(
                 service.fetch_issue(subject()).is_ok(),
                 succeeds,
@@ -308,7 +291,7 @@ mod tests {
 
     #[test]
     fn update_maps_fields_to_gitlab_names_and_looks_up_assignees() {
-        let service = Gitlab::new(Box::new(Users));
+        let service = Gitlab::new(Box::new(users()));
         let changes = Changes {
             body: Some("B".into()),
             state: Some((Category::Closed, None)),

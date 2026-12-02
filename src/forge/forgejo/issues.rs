@@ -4,16 +4,16 @@
 use serde_json::{Value, json};
 
 use super::{CAPS, Forgejo, unpaged};
-use crate::core::clock;
-use crate::core::config::Scope;
 use crate::core::error::{Error, Result};
 use crate::forge::issue;
 use crate::forge::issue::{
     Changes, IssueCaps, IssueData, IssueFetched, IssueHierarchy, IssuePointers, ListQuery,
-    NewIssue, field, merge_listing, names,
+    NewIssue, names,
+};
+use crate::forge::rest_issue::{
+    Listing, base, comment, comment_created, create, list_paths, parse_comment, read_issue,
 };
 use crate::forge::service::{IssueService, IssueSubject, Method, Request, Service};
-use crate::forge::{self, CommentData};
 use crate::store::issues::Category;
 
 pub(super) const ISSUE_CAPS: IssueCaps = IssueCaps {
@@ -23,56 +23,24 @@ pub(super) const ISSUE_CAPS: IssueCaps = IssueCaps {
     labels_apart: true,
 };
 
-fn base(subject: IssueSubject) -> String {
-    format!("repos/{}/issues/{}", subject.repo, subject.number)
-}
+const LISTING: Listing = Listing {
+    created: "created_by",
+    assigned: "assigned_by",
+    mentioned: "mentioned_by",
+    params: "state=all&type=issues&since={since}",
+};
 
 impl IssueService for Forgejo {
-    fn list_changed(&self, query: &ListQuery) -> Result<Vec<IssueData>> {
-        let filters: Vec<String> = match query.scope {
-            Scope::All => vec![String::new()],
-            Scope::Assigned => vec![format!("&assigned_by={}", forge::encode(query.login))],
-            Scope::Involved => ["created_by", "assigned_by", "mentioned_by"]
-                .iter()
-                .map(|filter| format!("&{filter}={}", forge::encode(query.login)))
-                .collect(),
-        };
-        let mut found: Vec<IssueData> = Vec::new();
-        for filter in filters {
-            let path = format!(
-                "repos/{}/issues?state=all&type=issues&since={}{filter}",
-                query.repo,
-                forge::encode(query.since)
-            );
-            for item in self
-                .transport()
-                .items(&Request::get(path), &CAPS.pagination)?
-            {
-                // A host that ignores `type` lists pull requests too.
-                if item.get("pull_request").is_some_and(|pull| !pull.is_null()) {
-                    continue;
-                }
-                found.push(parse_issue(&item)?);
-            }
-        }
-        Ok(merge_listing(found))
+    fn list_paths(&self, query: &ListQuery) -> Vec<String> {
+        list_paths(query, &LISTING)
     }
 
     fn fetch_issue(&self, subject: IssueSubject) -> Result<IssueFetched> {
         let transport = self.transport();
-        let issue = transport.json(&Request::get(base(subject)))?;
-        if issue
-            .get("pull_request")
-            .is_some_and(|pull| !pull.is_null())
-        {
-            return Err(Error(format!(
-                "{}#{} is a pull request, not an issue",
-                subject.repo, subject.number
-            )));
-        }
+        let issue = read_issue(transport, subject)?;
         let comments = unpaged(transport, format!("{}/comments", base(subject)))?
             .iter()
-            .map(parse_comment)
+            .map(|item| parse_comment(item, "Forgejo issue comment"))
             .collect::<Result<Vec<_>>>()?;
         Ok(IssueFetched {
             issue: parse_issue(&issue)?,
@@ -106,11 +74,7 @@ impl IssueService for Forgejo {
     }
 
     fn comment(&self, subject: IssueSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            format!("{}/comments", base(subject)),
-            Some(json!({ "body": text })),
-        )
+        comment(subject, text)
     }
 
     // Labels are not a field of an issue edit: they are set with a request of their own, so a
@@ -155,16 +119,7 @@ impl IssueService for Forgejo {
     // Labels of a new issue are ids, so the names are looked up.
     fn create(&self, repo: &str, new: &NewIssue) -> Result<Request> {
         let ids = self.label_ids(repo, new.labels)?;
-        Ok(Request::rest(
-            Method::Post,
-            format!("repos/{repo}/issues"),
-            Some(json!({
-                "title": new.title,
-                "body": new.body,
-                "labels": ids,
-                "assignees": new.assignees,
-            })),
-        ))
+        Ok(create(repo, new, json!(ids)))
     }
 
     fn created(&self, response: &Value) -> Result<IssueData> {
@@ -172,10 +127,7 @@ impl IssueService for Forgejo {
     }
 
     fn issue_comment_created(&self, response: &Value) -> Option<(String, Option<String>)> {
-        Some((
-            forge::id(response, "/id")?,
-            forge::text(response, "/html_url"),
-        ))
+        comment_created(response)
     }
 }
 
@@ -219,37 +171,16 @@ fn parse_issue(item: &Value) -> Result<IssueData> {
     Ok(issue)
 }
 
-fn parse_comment(item: &Value) -> Result<CommentData> {
-    let what = "Forgejo issue comment";
-    Ok(CommentData {
-        id: field(item, "/id", what)?,
-        url: forge::text(item, "/html_url"),
-        body: forge::text(item, "/body").unwrap_or_default(),
-        created_at: clock::normalize(&field(item, "/created_at", what)?)?,
-        login: forge::text(item, "/user/login"),
-        editor: None,
-        review_id: None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::transport::{Response, Transport, TransportError};
-
-    struct Labels;
-
-    impl Transport for Labels {
-        fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
-            assert_eq!(request.method, Method::Get);
-            Ok(Response {
-                body: json!([{"id": 4, "name": "bug"}, {"id": 9, "name": "docs"}]),
-            })
-        }
-    }
+    use crate::forge::transport::scripted::Scripted;
 
     fn forgejo() -> Forgejo {
-        Forgejo::new(Box::new(Labels))
+        Forgejo::new(Box::new(Scripted::new(|request| {
+            assert_eq!(request.method, Method::Get);
+            Ok(json!([{"id": 4, "name": "bug"}, {"id": 9, "name": "docs"}]))
+        })))
     }
 
     fn subject() -> IssueSubject<'static> {
