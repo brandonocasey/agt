@@ -139,6 +139,47 @@ pub fn run(cli: Cli) -> Result<Output> {
     } else {
         None
     };
+    let (mut plan, candidates) = build_plan(&kinds, now)?;
+    let signal = kinds.contains(&Only::Processes);
+    let outcome = cli
+        .yes
+        .then(|| apply::run(&plan, now, signal, saved.as_ref()));
+    let plan_id = match &saved {
+        Some(saved) => Some(saved.id().to_owned()),
+        None if cli.yes => None,
+        None => save_preview(&kinds, worktrees.scope(), &mut plan, listed),
+    };
+    let mut report = json!({
+        "dry_run": !cli.yes,
+        "now": clock::format(now),
+        "retention_days": PRUNE_AFTER_SECS / clock::SECS_PER_DAY,
+        "plan": plan.json(),
+        "totals": plan.totals(),
+        "warnings": plan.warnings,
+    });
+    if let Some(map) = report.as_object_mut() {
+        if let Some(outcome) = outcome {
+            map.extend(outcome.json());
+        }
+        if let Some(id) = &plan_id {
+            add_plan_id(map, worktrees_report.as_mut(), id, cli.yes);
+        }
+        if let Some(worktrees) = worktrees_report {
+            map.insert("worktrees".into(), worktrees);
+        }
+        if let Some(backups) = backups {
+            map.insert("worktree_backups".into(), backups);
+        }
+        if let Some(candidates) = &candidates {
+            add_manual(map, candidates, now, cli.yes);
+        }
+    }
+    Ok(Output::Json(report))
+}
+
+/// Scans what `kinds` selects (everything but worktrees and their backups when empty) into a
+/// plan, with the manual candidates when that kind is selected.
+fn build_plan(kinds: &[Only], now: i64) -> Result<(plan::Plan, Option<Vec<manual::Candidate>>)> {
     // Removing worktrees, or deleting branches or backups, is never in the default pass.
     let only = |kind: Only| {
         kinds.contains(&kind)
@@ -173,48 +214,26 @@ pub fn run(cli: Cli) -> Result<Output> {
     } else {
         None
     };
-    let signal = kinds.contains(&Only::Processes);
-    let outcome = cli
-        .yes
-        .then(|| apply::run(&plan, now, signal, saved.as_ref()));
-    let plan_id = match &saved {
-        Some(saved) => Some(saved.id().to_owned()),
-        None if cli.yes => None,
-        None => save_preview(&kinds, worktrees.scope(), &mut plan, listed),
-    };
-    let mut report = json!({
-        "dry_run": !cli.yes,
-        "now": clock::format(now),
-        "retention_days": PRUNE_AFTER_SECS / clock::SECS_PER_DAY,
-        "plan": plan.json(),
-        "totals": plan.totals(),
-        "warnings": plan.warnings,
-    });
-    if let Some(map) = report.as_object_mut() {
-        if let Some(outcome) = outcome {
-            map.extend(outcome.json());
-        }
-        if let Some(id) = &plan_id {
-            map.insert("plan_id".into(), json!(id));
-            if !cli.yes {
-                let next = format!("agt cleanup --yes --plan {id}");
-                if let Some(worktrees) = worktrees_report.as_mut().and_then(Value::as_object_mut) {
-                    worktrees.insert("next".into(), json!(next));
-                }
-                map.insert("next".into(), json!(next));
-            }
-        }
-        if let Some(worktrees) = worktrees_report {
-            map.insert("worktrees".into(), worktrees);
-        }
-        if let Some(backups) = backups {
-            map.insert("worktree_backups".into(), backups);
-        }
-        if let Some(candidates) = &candidates {
-            add_manual(map, candidates, now, cli.yes);
-        }
+    Ok((plan, candidates))
+}
+
+/// Adds the plan id to the report; a preview also adds the command that confirms it, to the
+/// report and to the worktree sweep's section.
+fn add_plan_id(
+    map: &mut serde_json::Map<String, Value>,
+    worktrees: Option<&mut Value>,
+    id: &str,
+    yes: bool,
+) {
+    map.insert("plan_id".into(), json!(id));
+    if yes {
+        return;
     }
-    Ok(Output::Json(report))
+    let next = format!("agt cleanup --yes --plan {id}");
+    if let Some(worktrees) = worktrees.and_then(Value::as_object_mut) {
+        worktrees.insert("next".into(), json!(next));
+    }
+    map.insert("next".into(), json!(next));
 }
 
 /// Saves what the preview listed and returns its plan id. A failed save only warns: the
