@@ -226,9 +226,7 @@ impl Repo {
     }
 
     /// Like [`Repo::discover`], but `None` outside any work tree or when git cannot run.
-    /// A git that is not installed is for `agt doctor`'s git row to report.
-    /// Git runs but rejects some repositories (an unparsable config, an unsafe directory).
-    /// Those return an error with git's own text.
+    /// A repository git rejects, such as an unparsable config, returns git's own error.
     pub fn try_discover() -> Result<Option<Self>> {
         let Ok(output) = Self::at(".").show_toplevel() else {
             return Ok(None);
