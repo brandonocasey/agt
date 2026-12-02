@@ -1557,6 +1557,25 @@ fn outside_any_repository_cleanup_says_nothing_about_a_current_repository() {
 }
 
 #[test]
+fn with_git_missing_cleanup_says_nothing_about_a_current_repository() {
+    let prune = Prune::new();
+    let no_tools = prune.env.path("no-tools");
+    fs::create_dir_all(&no_tools).unwrap();
+    let output = prune
+        .env
+        .bin(&prune.env.repo)
+        .args(["cleanup", "--only", "manual"])
+        .env("AGT_NOW", NOW.to_string())
+        .env("PATH", &no_tools)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let warnings = report["warnings"].to_string();
+    assert!(!warnings.contains("current repository skipped"), "{report}");
+}
+
+#[test]
 fn the_sweep_plan_skips_a_worktree_changed_in_the_last_3_days() {
     let prune = Prune::new();
     let repo = prune.env.path("home/projects/owner/app");

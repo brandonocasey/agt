@@ -51,7 +51,7 @@ pub fn all() -> Vec<Row> {
         rows.push(Row::warn(
             "repository",
             format!("git cannot read this repository: {error}"),
-            "fix the file git names, then run agt doctor again",
+            "fix what git's message names, then run agt doctor again",
         ));
     }
     if let Some(repo) = &repo {

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::{Mutex, OnceLock};
 
 pub mod base;
@@ -210,7 +211,7 @@ impl Repo {
     }
 
     pub fn discover() -> Result<Self> {
-        Self::try_discover()?.ok_or_else(|| {
+        let top = Self::at(".").find_toplevel()?.ok_or_else(|| {
             // The first held directory is the one searched: where `-C` moved to, else the start.
             let dir = cwd::held()
                 .into_iter()
@@ -220,24 +221,37 @@ impl Repo {
                 "{} is not inside a git work tree; run agt in a repository or pass -C <repository>",
                 dir.display()
             ))
-        })
+        })?;
+        Ok(Self::at(top))
     }
 
-    /// Like [`Repo::discover`], but `None` outside any work tree. A repository git cannot read
-    /// (a config it cannot parse) is an error with git's own text.
+    /// Like [`Repo::discover`], but `None` outside any work tree and when git cannot run at all
+    /// (a git that is not installed is for `agt doctor`'s git row to report). A repository that
+    /// git runs on but rejects (an unparsable config, an unsafe directory) is an error with git's
+    /// own text.
     pub fn try_discover() -> Result<Option<Self>> {
-        Ok(Self::at(".").find_toplevel()?.map(Self::at))
+        let Ok(output) = Self::at(".").show_toplevel() else {
+            return Ok(None);
+        };
+        Ok(Self::toplevel_from(output)?.map(Self::at))
     }
 
     /// The work tree root that contains this directory, or `None` outside any work tree.
     /// Other failures return an error with git's own text.
     pub fn find_toplevel(&self) -> Result<Option<PathBuf>> {
+        Self::toplevel_from(self.show_toplevel()?)
+    }
+
+    fn show_toplevel(&self) -> Result<Output> {
         // Git exits 128 for both messages, so the text decides; LC_ALL=C keeps it English.
-        let output = self.exec(
+        self.exec(
             &["rev-parse", "--show-toplevel"],
             None,
             &[("LC_ALL", Path::new("C"))],
-        )?;
+        )
+    }
+
+    fn toplevel_from(output: Output) -> Result<Option<PathBuf>> {
         if output.status.success() {
             return Ok(Some(PathBuf::from(text(output.stdout)?)));
         }
