@@ -1,10 +1,11 @@
-//! Every long flag `agt` accepts appears in `docs/reference.md`. The command tree is read from the
-//! short `--help` output of the binary, one subcommand at a time.
+//! Each long flag in each command's `-h` output appears somewhere in `docs/reference.md`.
+//! `--help`, `--version` and hidden flags are skipped.
 
 use std::collections::BTreeMap;
 use std::fs;
 
 use crate::support::Env;
+use crate::support::help::subcommand_names;
 
 /// Flags clap adds to every command.
 const BUILT_IN_FLAGS: [&str; 2] = ["--help", "--version"];
@@ -20,34 +21,27 @@ fn short_help(env: &Env, path: &[String]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// The lines of the section that starts at `heading`, up to the next blank line.
-fn section<'a>(help: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
-    help.lines()
-        .skip_while(move |line| *line != heading)
-        .skip(1)
-        .take_while(|line| !line.is_empty())
-}
-
-/// The first word of each `Commands:` line, without `help`.
-fn subcommand_names(help: &str) -> Vec<&str> {
-    section(help, "Commands:")
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| *name != "help")
-        .collect()
-}
-
-/// The long flag of each `Options:` line: `--limit` from `      --limit <N>  ...` and `--directory`
-/// from `  -C, --directory <DIR>  ...`. An optional value, `--draft[=<BOOL>]`, is cut at the `[`.
+/// The long flag of each flag line in every heading block except `Commands:`: `--limit` from
+/// `      --limit <N>  ...` and `--directory` from `  -C, --directory <DIR>  ...`. An optional value,
+/// `--draft[=<BOOL>]`, is cut at the `[`.
 fn long_flags(help: &str) -> Vec<&str> {
-    section(help, "Options:")
-        .filter_map(|line| {
-            line.split_whitespace()
+    let mut in_flag_block = false;
+    let mut flags = Vec::new();
+    for line in help.lines() {
+        if line.is_empty() {
+            in_flag_block = false;
+        } else if !line.starts_with(' ') && line.ends_with(':') {
+            in_flag_block = !matches!(line, "Commands:" | "Usage:");
+        } else if in_flag_block {
+            let flag = line
+                .split_whitespace()
                 .take(2)
                 .find(|word| word.starts_with("--"))
-                .and_then(|word| word.split('[').next())
-        })
-        .filter(|flag| !BUILT_IN_FLAGS.contains(flag))
-        .collect()
+                .and_then(|word| word.split('[').next());
+            flags.extend(flag.filter(|flag| !BUILT_IN_FLAGS.contains(flag)));
+        }
+    }
+    flags
 }
 
 /// Maps each long flag to the first command that takes it.

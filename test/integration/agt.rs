@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::support::Env;
+use crate::support::help::subcommand_names;
 
 const COMMANDS: [&str; 13] = [
     "run", "pass", "finding", "comment", "reply", "edit", "delete", "resolve", "list", "show",
@@ -20,14 +21,7 @@ fn review_help_lists_the_v0_4_0_commands() {
     let output = agt(&["review", "--help"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    let listed: Vec<&str> = text
-        .lines()
-        .skip_while(|line| *line != "Commands:")
-        .skip(1)
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| *name != "help")
-        .collect();
+    let listed = subcommand_names(&text);
     assert_eq!(listed, COMMANDS, "{text}");
 }
 
