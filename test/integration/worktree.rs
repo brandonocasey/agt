@@ -1189,6 +1189,68 @@ fn a_directory_name_that_is_not_utf8_cannot_hide_an_unignored_nested_repository(
     );
 }
 
+#[test]
+fn a_repository_in_agent_scratch_goes_with_the_worktree() {
+    let f = Fixture::new();
+    ignore_in(&f, &f.env.repo, ".cache/agents/scratch/");
+    nest(&f.env, &f.wt.join(".cache/agents/scratch/task/repo"));
+    let path = f.wt.to_string_lossy().into_owned();
+    let plan = f.json(&["remove", &path]);
+    assert_eq!(plan["plan"], true);
+    nest(&f.env, &f.wt.join("vendor/lib"));
+    let output = f.agt(&f.env.repo, &["remove", &path, "--yes"]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("vendor/lib"), "{error}");
+    assert!(!error.contains(".cache/agents/scratch"), "{error}");
+}
+
+#[test]
+fn removing_a_worktree_deletes_the_repository_in_its_agent_scratch() {
+    let f = Fixture::new();
+    ignore_in(&f, &f.env.repo, ".cache/agents/scratch/");
+    nest(&f.env, &f.wt.join(".cache/agents/scratch/task/repo"));
+    f.remove();
+    assert!(!f.wt.exists());
+}
+
+#[test]
+fn a_repository_in_agent_scratch_that_git_does_not_ignore_goes_with_a_forced_removal() {
+    let f = Fixture::new();
+    nest(&f.env, &f.wt.join(".cache/agents/scratch/task/repo"));
+    f.agt(
+        &f.env.repo,
+        &["remove", &f.wt.to_string_lossy(), "--force", "--yes"],
+    );
+    assert!(!f.wt.exists());
+}
+
+#[test]
+fn a_linked_worktree_in_agent_scratch_that_git_does_not_ignore_still_blocks_a_forced_removal() {
+    let f = Fixture::new();
+    let inner = f.wt.join(".cache/agents/scratch/task/base");
+    wgit(
+        &f.env,
+        &f.env.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "inner",
+            &inner.to_string_lossy(),
+        ],
+    );
+    let output = f.agt(
+        &f.env.repo,
+        &["remove", &f.wt.to_string_lossy(), "--force", "--yes"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(".cache/agents/scratch/task/base"), "{error}");
+    assert!(f.wt.exists());
+}
+
 /// Registers a submodule `name` at `path` in the worktree and commits it.
 fn add_submodule(f: &Fixture, name: &str, path: &str) {
     let sub = f.env.path("sub-origin");
