@@ -289,9 +289,11 @@ for every pass whose reviewed tree now equals `HEAD`'s tree (see below), records
 `HEAD` (on a range or commit target, its end or `--head <rev>`, which MUST
 descend from the end) as the run's `repaired_head` (commits after the last pass
 up to it are the run's `repair`), stores the reveal counts for the summary, and prunes
-old targets of this repository. Its output ends with `status`: the brief
-`status` of that head, so no separate call is needed. `run end --usage <file|->`
-stores what the main session spent, as an array of `{"role": "fix", "tokens",
+old targets of this repository. After a rebase, `repair` starts after the commit matching the last
+recorded one by patch-id. With no match, a warning says so and nothing is recorded. Its output ends
+with `status`: the brief `status` of that head, so no separate call is needed.
+
+`run end --usage <file|->` stores what the main session spent, as an array of `{"role": "fix", "tokens",
 "duration_ms", "tool_uses"}` (roles such as `fix`, `manual`, `main`); `reviewer` is the same field under
 its `pass end` name, and either name works in both places. Its output's
 `spent` gives the run's wall time, the time inside passes (`reviewing_secs`) and
