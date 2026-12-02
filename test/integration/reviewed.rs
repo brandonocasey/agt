@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::support::{Env, numbered};
+use crate::support::{Env, OutputText, numbered};
 
 fn matches(status: &Value) -> Vec<String> {
     status["covered_by"]
@@ -951,6 +951,59 @@ fn rebase_before_run_end_is_not_a_last_reviewed_head() {
     env.run(&["run", "end", "--run", &run]);
     let status = env.run(&["status"]);
     assert_eq!(status["last_reviewed_head"], Value::Null, "{status}");
+}
+
+#[test]
+fn rebase_before_run_end_records_the_fix_commit_as_repaired() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    env.commit_all("A");
+    let run = pass_without_run_end(&env, &[]);
+    env.write("y.txt", "F\n");
+    env.commit_all("fix");
+    env.git(&["switch", "-q", "main"]);
+    env.write("m.txt", "M\n");
+    env.commit_all("main commit");
+    env.git(&["switch", "-q", "feat"]);
+    env.git(&["rebase", "-q", "main"]);
+    let rebased_fix = env.git(&["rev-parse", "HEAD"]);
+    let ended = env.exec(&["run", "end", "--run", &run], None, &[]);
+    assert!(ended.status.success(), "{}", ended.stderr_text());
+    assert_eq!(ended.stderr_text(), "");
+    let status = env.run(&["status", "--full"]);
+    assert_eq!(unreviewed(&status), Vec::<String>::new(), "{status}");
+    assert_eq!(status["reviewed"], true, "{status}");
+    let target = stored_target(&env);
+    let repair = target["runs"][0]["repair"].as_array().unwrap();
+    assert_eq!(repair.len(), 1, "{target}");
+    assert_eq!(repair[0]["sha"], rebased_fix.as_str(), "{target}");
+}
+
+#[test]
+fn run_end_warns_and_marks_nothing_when_the_reviewed_patch_has_no_match() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    env.commit_all("A");
+    let run = pass_without_run_end(&env, &[]);
+    env.write("x.txt", "A changed\n");
+    env.git(&["commit", "-q", "--amend", "-a", "-m", "A"]);
+    env.write("y.txt", "F\n");
+    env.commit_all("fix");
+    let ended = env.exec(&["run", "end", "--run", &run], None, &[]);
+    assert!(ended.status.success(), "{}", ended.stderr_text());
+    let warning = ended.stderr_text();
+    assert!(
+        warning.contains("no fix commits were recorded as repaired")
+            && warning.contains("patch-id of the pass's last commit"),
+        "{warning}"
+    );
+    let status = env.run(&["status", "--full"]);
+    assert_eq!(unreviewed(&status).len(), 2, "{status}");
+    assert_eq!(status["reviewed"], false, "{status}");
+    assert_eq!(
+        stored_target(&env)["runs"][0]["repair"],
+        serde_json::json!([])
+    );
 }
 
 #[test]

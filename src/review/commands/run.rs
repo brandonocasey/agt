@@ -71,24 +71,14 @@ pub(super) fn run_end(
         return fail(format!("run {run_id} not found in target {}", scope.key));
     };
     let adoption = ctx.adoption(&scope)?;
-    // Commits after the run's last reviewed head (the fix commits) are recorded as repaired.
-    let last_head = existing
+    let last_pass = existing
         .runs
         .iter()
         .find(|run| run.id == run_id)
-        .and_then(|run| run.passes.last())
-        .map(|pass| pass.head.clone());
-    let repair = match &last_head {
-        Some(last) if ctx.repo.is_ancestor(last, &scope.head)? => ctx
-            .repo
-            .commits_first_parent(Some(last), &scope.head)?
-            .into_iter()
-            .map(|commit| CommitPatch {
-                sha: commit.sha,
-                patch_id: commit.patch_id,
-            })
-            .collect(),
-        _ => Vec::new(),
+        .and_then(|run| run.passes.last());
+    let repair = match last_pass {
+        Some(pass) => repaired_commits(ctx, &scope, pass)?,
+        None => Vec::new(),
     };
     let (ended_at, recorded, spent) = ctx.update(&scope, |target, now| {
         let run = find_run_mut(target, run_id)?;
@@ -120,6 +110,52 @@ pub(super) fn run_end(
         "pruned": pruned,
         "spent": spent,
     }))
+}
+
+/// The commits after the run's last reviewed head (the fix commits), which `run end` records as
+/// repaired. After a rebase the pass head is gone, so the pass's last commit is found again by
+/// patch-id; when it has no match nothing is recorded and a warning says why.
+fn repaired_commits(ctx: &Ctx, scope: &Scope, pass: &Pass) -> Result<Vec<CommitPatch>> {
+    let patches = |commits: Vec<CommitInfo>| {
+        commits
+            .into_iter()
+            .map(|commit| CommitPatch {
+                sha: commit.sha,
+                patch_id: commit.patch_id,
+            })
+            .collect()
+    };
+    if ctx.repo.is_ancestor(&pass.head, &scope.head)? {
+        return Ok(patches(
+            ctx.repo
+                .commits_first_parent(Some(&pass.head), &scope.head)?,
+        ));
+    }
+    let reviewed_patch_id = pass
+        .commits
+        .last()
+        .and_then(|commit| commit.patch_id.as_deref());
+    let current = ctx
+        .repo
+        .commits_first_parent(scope.base.as_deref(), &scope.head)?;
+    let matched = reviewed_patch_id.and_then(|id| {
+        current
+            .iter()
+            .rposition(|commit| commit.patch_id.as_deref() == Some(id))
+    });
+    let Some(matched) = matched else {
+        let reason = if reviewed_patch_id.is_some() {
+            "no commit of the branch has the patch-id of the pass's last commit"
+        } else {
+            "the pass recorded no patch-id for its last commit"
+        };
+        eprintln!(
+            "warning: pass head {} is not in the history of {} (a rebase?) and {reason}, so no fix commits were recorded as repaired",
+            pass.head, scope.head
+        );
+        return Ok(Vec::new());
+    };
+    Ok(patches(current.into_iter().skip(matched + 1).collect()))
 }
 
 #[derive(Clone, Deserialize)]
