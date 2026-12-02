@@ -315,16 +315,16 @@ pub fn disable_auto(t: &dyn Transport, current: &Pr) -> Result<()> {
     graphql(t, query, vec![Var::text("id", current.id.clone())]).map(|_| ())
 }
 
-/// The merge state GitHub reports until it has computed it, as it does right after checks finish.
+/// GitHub reports `unknown` until it computes the merge state, as right after checks finish.
 const UNKNOWN_STATE: &str = "unknown";
 
-/// How often, how long apart and at most how long in total [`await_merge_state`] reads a PR.
+/// Limits for [`await_merge_state`]: at most five reads, two seconds apart, 15 seconds in all.
 const MERGE_STATE_READS: u32 = 5;
 const MERGE_STATE_DELAY_SECS: u64 = 2;
 const MERGE_STATE_MAX_SECS: i64 = 15;
 
-/// Reads `pr` again until its merge state is computed, or the reads or the time run out; returns
-/// the last read.
+/// Reads `pr` again until its merge state is computed, or the reads or time run out.
+/// Returns the last read.
 fn await_merge_state(t: &dyn Transport, repo: &str, pr: &Pr) -> Result<Pr> {
     let deadline = clock::now_secs()? + MERGE_STATE_MAX_SECS;
     let mut current = view(t, repo, pr.forge_number())?;

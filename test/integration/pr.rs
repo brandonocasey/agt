@@ -573,7 +573,7 @@ fn view_reply(extra: &Value) -> String {
     )
 }
 
-/// Runs `agt pr merge 7 --auto` under a fixed clock, so the waits for a merge state finish at once.
+/// Runs `agt pr merge 7 --auto` under a fixed clock, so waits finish at once.
 fn merge_auto_now(env: &Env) -> Output {
     env.bin(&env.repo)
         .env("AGT_NOW", "1700000000")
