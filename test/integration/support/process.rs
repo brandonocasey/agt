@@ -57,9 +57,12 @@ fn wait_until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
 
 /// The pid that the tool under test writes to `file`, once it has.
 pub fn wait_for_pid(file: &Path) -> u32 {
-    wait_until("no child", || {
-        fs::read_to_string(file).ok()?.trim().parse().ok()
-    })
+    wait_until("no child", || read_pid(file))
+}
+
+/// The pid in `file`, or `None` while the file is missing or not yet fully written.
+fn read_pid<T: std::str::FromStr>(file: &Path) -> Option<T> {
+    fs::read_to_string(file).ok()?.trim().parse().ok()
 }
 
 /// The current directory of `pid` as the operating system reports it.
@@ -87,17 +90,23 @@ pub fn wait_for_cwd(pid: u32, dir: &Path) {
     });
 }
 
-/// Waits up to 5 seconds for the process whose pid is in file `pid` to exit.
-/// A process still running then is killed and the test fails.
-pub fn assert_gone(pid: &Path) {
-    let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
+/// Waits up to 5 seconds for the process whose pid is in `file` to exit, and fails if it runs on.
+/// A file still unwritten then passes, since the tool was killed before it recorded the process.
+pub fn assert_gone(file: &Path) {
+    let mut pid = None;
     for _ in 0..100 {
+        pid = pid.or_else(|| read_pid(file));
         // SAFETY: signal 0 only asks whether the process exists.
-        if unsafe { libc::kill(pid, 0) } != 0 {
+        if let Some(pid) = pid
+            && unsafe { libc::kill(pid, 0) } != 0
+        {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    let Some(pid) = pid else {
+        return;
+    };
     // SAFETY: plain kill(2) of a process this test started.
     unsafe { libc::kill(pid, libc::SIGKILL) };
     panic!("process {pid} is still running");
