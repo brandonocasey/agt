@@ -628,8 +628,9 @@ fn footer(text: &mut String, covered: &[Covered], qa: &QaSummary) {
             if !reviewers.contains(&(run.id.as_str(), reviewer.id.as_str())) {
                 reviewers.push((run.id.as_str(), reviewer.id.as_str()));
             }
-            if !models.contains(&reviewer.model.as_str()) {
-                models.push(reviewer.model.as_str());
+            let model = reviewer.identity.model.as_deref().unwrap_or_default();
+            if !models.contains(&model) {
+                models.push(model);
             }
         }
         if let Some(secs) = run_spend(run)["total_secs"].as_i64() {

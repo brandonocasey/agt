@@ -1,6 +1,8 @@
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+use crate::core::harness::Identity;
+
 pub const VERSION: u32 = 2;
 
 /// The variant named `text`, matched exactly.
@@ -541,14 +543,11 @@ pub struct CommitPatch {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Reviewer {
     pub id: String,
-    pub model: String,
-    pub effort: String,
-    pub harness: String,
-    pub harness_version: Option<String>,
+    /// Always names a model, effort and harness; `session` is the reviewer's subagent or
+    /// session id and signs its findings.
+    #[serde(flatten)]
+    pub identity: Identity,
     pub starting_context: String,
-    /// The harness's id for this reviewer: a subagent id or a session id. Signs its findings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
     /// What the reviewer spent on this pass, from `pass end --findings`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
@@ -1091,6 +1090,18 @@ mod tests {
         assert_eq!(value["attempt"], "at-1");
         assert_eq!(value["sent"], serde_json::Value::Null);
         assert!(value.get("delivery").is_none());
+    }
+
+    #[test]
+    fn reviewers_keep_their_stored_shape() {
+        let stored = r#"{"id":"r1","model":"m","effort":"high","harness":"codex","harness_version":null,"starting_context":"fresh"}"#;
+        let reviewer: Reviewer = serde_json::from_str(stored).unwrap();
+        assert_eq!(reviewer.identity.model.as_deref(), Some("m"));
+        assert_eq!(reviewer.identity.session, None);
+        assert_eq!(
+            serde_json::to_string(&reviewer).unwrap(),
+            r#"{"id":"r1","model":"m","effort":"high","harness":"codex","harness_version":null,"starting_context":"fresh"}"#
+        );
     }
 
     #[test]

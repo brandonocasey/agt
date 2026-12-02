@@ -8,8 +8,8 @@ use crate::forge;
 use crate::review::cli::{AuthorArgs, CommentArgs, ReplyArgs, ResolveArgs};
 use crate::store::issues::{Issue, parse_ref};
 use crate::store::model::{
-    Anchor, Author, Comment, FindingInfo, KilledFinding, PostState, Resolution, Review, Reviewer,
-    Severity, Side, Target, Thread, ThreadType, Triage, last_number,
+    Anchor, Author, Comment, FindingInfo, KilledFinding, PostState, Resolution, Review, Severity,
+    Side, Target, Thread, ThreadType, Triage, last_number,
 };
 use crate::store::{Namespace, Store};
 
@@ -191,26 +191,6 @@ fn detected_author(target: &Target, workflow: Workflow) -> Result<Author> {
     }
 }
 
-fn flag_identity(args: &AuthorArgs) -> Identity {
-    Identity {
-        model: args.model.clone(),
-        effort: args.effort.clone(),
-        harness: args.harness.clone(),
-        harness_version: args.harness_version.clone(),
-        session: args.session.clone(),
-    }
-}
-
-fn stored_identity(stored: Option<&Reviewer>) -> Identity {
-    stored.map_or_else(Identity::default, |reviewer| Identity {
-        model: Some(reviewer.model.clone()),
-        effort: Some(reviewer.effort.clone()),
-        harness: Some(reviewer.harness.clone()),
-        harness_version: reviewer.harness_version.clone(),
-        session: reviewer.session.clone(),
-    })
-}
-
 /// The author the flags name for a command of `workflow`.
 pub(super) fn author(
     args: &AuthorArgs,
@@ -218,12 +198,7 @@ pub(super) fn author(
     default: Option<Author>,
     workflow: Workflow,
 ) -> Result<Author> {
-    let agent = args.model.is_some()
-        || args.effort.is_some()
-        || args.harness.is_some()
-        || args.harness_version.is_some()
-        || args.reviewer.is_some()
-        || args.session.is_some();
+    let agent = args.names_agent();
     if let Some(login) = &args.author {
         let login = limited(login.clone(), "--author")?;
         if agent {
@@ -270,8 +245,10 @@ pub(super) fn author(
         _ => needs_agent_flag(target, flag, workflow),
     };
     // Flags, then the stored reviewer, then the environment and Claude Code; each fills only a gap.
-    let identity = flag_identity(args)
-        .or(stored_identity(stored))
+    let identity = args
+        .identity
+        .clone()
+        .or(stored.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()))
         .or_current_environment();
     Ok(Author::Agent {
         model: identity.model.ok_or_else(|| needs("--model"))?,
@@ -457,15 +434,16 @@ pub(super) fn add_findings(
             })?;
         let commit = (!pass.dirty).then(|| pass.head.clone());
         let tree = pass.tree.clone();
+        let who = reviewer.identity.clone();
         let agent = Author::Agent {
-            model: reviewer.model.clone(),
-            effort: reviewer.effort.clone(),
-            harness: reviewer.harness.clone(),
-            harness_version: reviewer.harness_version.clone(),
+            model: who.model.unwrap_or_default(),
+            effort: who.effort.unwrap_or_default(),
+            harness: who.harness.unwrap_or_default(),
+            harness_version: who.harness_version,
             run: Some(run_id.to_owned()),
             pass: Some(pass_id.to_owned()),
             reviewer: Some(reviewer_id.to_owned()),
-            session: reviewer.session.clone(),
+            session: who.session,
         };
         let prefix = format!("{run_id}.{pass_id}.{reviewer_id}.f");
         let ids = target

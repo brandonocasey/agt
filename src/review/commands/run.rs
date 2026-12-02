@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::core::clock;
 use crate::core::error::{Error, Result, ctx, fail};
+use crate::core::harness::Identity;
 use crate::core::local::read_source;
 use crate::git::CommitInfo;
 use crate::store::model::{
@@ -188,28 +189,26 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
             return fail(format!("reviewer {id} is listed twice"));
         }
         let earlier = known.iter().rev().find(|reviewer| reviewer.id == id);
-        let model = input
-            .model
-            .or_else(|| earlier.map(|reviewer| reviewer.model.clone()))
-            .ok_or_else(|| Error(format!("reviewer {id} needs a model")))?;
-        let harness = input
-            .harness
-            .or_else(|| earlier.map(|reviewer| reviewer.harness.clone()))
-            .ok_or_else(|| Error(format!("reviewer {id} needs a harness")))?;
+        let identity = Identity {
+            model: input.model,
+            effort: input.effort,
+            harness: input.harness,
+            harness_version: input.harness_version,
+            session: input.session,
+        }
+        .or(earlier.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()));
+        if identity.model.is_none() {
+            return fail(format!("reviewer {id} needs a model"));
+        }
+        if identity.harness.is_none() {
+            return fail(format!("reviewer {id} needs a harness"));
+        }
         reviewers.push(Reviewer {
-            model,
-            harness,
-            effort: input
-                .effort
-                .or_else(|| earlier.map(|reviewer| reviewer.effort.clone()))
-                .unwrap_or_else(|| "default".to_owned()),
-            harness_version: input
-                .harness_version
-                .or_else(|| earlier.and_then(|reviewer| reviewer.harness_version.clone())),
+            identity: Identity {
+                effort: Some(identity.effort.unwrap_or_else(|| "default".to_owned())),
+                ..identity
+            },
             starting_context: input.starting_context.unwrap_or_else(|| "fresh".to_owned()),
-            session: input
-                .session
-                .or_else(|| earlier.and_then(|reviewer| reviewer.session.clone())),
             usage: None,
             id,
         });

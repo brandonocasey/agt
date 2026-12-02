@@ -6,11 +6,13 @@ use crate::core::output::Output;
 use crate::core::text::cut;
 use crate::git::Repo;
 use crate::review::cli::{
-    AuthorArgs, Cli, Command, FindingAction, PassAction, RunAction, StatusCli, SyncFirst,
+    AuthorArgs, Cli, Command, FindingAction, PassAction, ReportArgs, RunAction, Selection,
+    StatusArgs, StatusCli, SyncFirst,
 };
 use crate::store::Store;
 use crate::store::model::{
-    KilledFinding, Pass, PassKind, Reveal, Run, Severity, Target, TargetKind, Thread, ThreadType,
+    KilledFinding, Pass, PassKind, QaRun, Reveal, Run, Severity, Target, TargetKind, Thread,
+    ThreadType,
 };
 
 mod approve;
@@ -43,13 +45,6 @@ use self::run::{PassMeta, pass_abort, pass_dry_run, pass_end, pass_start, run_en
 use self::status::{brief_status, status};
 use self::view::{list, show};
 
-#[derive(Clone)]
-struct Selection {
-    target: Option<String>,
-    range: Option<String>,
-    default_branch: Option<String>,
-}
-
 struct Ctx {
     repo: Repo,
     read_only: bool,
@@ -79,15 +74,8 @@ struct Scope {
 pub fn run_status(cli: StatusCli) -> Result<Output> {
     run_with(
         Cli {
-            target: cli.target,
-            range: cli.range,
-            default_branch: cli.default_branch,
-            command: Command::Status {
-                head: cli.head,
-                full: cli.full,
-                sync: cli.sync,
-                report: cli.report,
-            },
+            selection: cli.selection,
+            command: Command::Status(cli.status),
         },
         Section::All,
     )
@@ -98,7 +86,7 @@ pub fn run_status(cli: StatusCli) -> Result<Output> {
 fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -> Result<()> {
     let mut writer = Ctx::new(selection.clone(), false, false, false)?;
     let mut pr = first.pr.clone();
-    if let Command::Status { report: args, .. } = command {
+    if let Command::Status(StatusArgs { report: args, .. }) = command {
         report::check_flags(
             selection.target.is_some() || selection.range.is_some(),
             args,
@@ -134,11 +122,6 @@ fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -
 }
 
 fn run_with(cli: Cli, section: Section) -> Result<Output> {
-    let selection = Selection {
-        target: cli.target,
-        range: cli.range,
-        default_branch: cli.default_branch,
-    };
     let approving = matches!(
         &cli.command,
         Command::Publish { approval, .. } if approval.approve
@@ -149,11 +132,12 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
             action: PassAction::Start { dry_run: true, .. }
         }
     );
+    let reading = matches!(
+        cli.command,
+        Command::Status(_) | Command::List(_) | Command::Show { .. }
+    );
     let read_only = dry_pass
-        || matches!(
-            cli.command,
-            Command::Status { .. } | Command::List(_) | Command::Show { .. }
-        )
+        || reading
         || matches!(cli.command, Command::Publish { dry_run: true, .. }) && !approving;
     // Publish writes no git objects and needs `merge-tree` for its records' coverage.
     let scratch_git = read_only || matches!(cli.command, Command::Publish { .. });
@@ -161,7 +145,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         crate::forge::auto::Offline::current().forbid("review sync and publish")?;
     }
     let sync_first = match &cli.command {
-        Command::Status { sync, .. } => Some(sync),
+        Command::Status(StatusArgs { sync, .. }) => Some(sync),
         Command::List(args) => Some(&args.sync),
         _ => None,
     }
@@ -172,29 +156,22 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
     let preview = matches!(cli.command, Command::Publish { dry_run: true, .. }) && !approving;
     // `--sync` writes through its own repository so the read itself stays read-only.
     if let Some(first) = sync_first {
-        sync_first_for(&selection, &cli.command, first)?;
+        sync_first_for(&cli.selection, &cli.command, first)?;
     }
     let mut ctx = open_ctx(
-        selection,
-        (read_only, scratch_git, preview),
-        run_hint(&cli.command),
+        cli.selection,
+        Opening {
+            read_only,
+            scratch_git,
+            preview,
+            reading,
+            run: run_hint(&cli.command),
+            report: match &cli.command {
+                Command::Status(args) => Some(&args.report),
+                _ => None,
+            },
+        },
     )?;
-    let listing = matches!(&cli.command, Command::Status { report, .. } if report.all);
-    if let Command::Status { report, .. } = &cli.command {
-        report::select(&mut ctx, report)?;
-    }
-    // Pure reads pull the PR/MR first when the local copy is stale.
-    if !listing
-        && matches!(
-            cli.command,
-            Command::Status { .. } | Command::List(_) | Command::Show { .. }
-        )
-    {
-        auto::sync_stale(&ctx, crate::forge::auto::Offline::current())?;
-        if let Command::Status { report, .. } = &cli.command {
-            report::reselect(&mut ctx, report)?;
-        }
-    }
     let status_selection = ctx.selection.clone();
     let value = match cli.command {
         Command::Run {
@@ -332,9 +309,9 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         Command::Resolve(args) => resolve(&ctx, &args)?,
         Command::List(args) => return list(&ctx, &args),
         Command::Show { id } => show(&ctx, &id)?,
-        Command::Status {
+        Command::Status(StatusArgs {
             head, full, report, ..
-        } => return report::run(&mut ctx, &report, section, head.as_deref(), full),
+        }) => return report::run(&mut ctx, &report, section, head.as_deref(), full),
         Command::Sync { pr, remote } => sync::sync_command(&ctx, pr.as_deref(), remote.as_deref())?,
         Command::Publish {
             dry_run,
@@ -370,16 +347,38 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
     Ok(Output::Json(value))
 }
 
-/// A [`Ctx`] on `selection` as `(read_only, scratch_git, preview)` say, on the target of `run`
-/// when one is given.
-fn open_ctx(
-    selection: Selection,
-    (read_only, scratch_git, preview): (bool, bool, bool),
+/// How a command opens its [`Ctx`].
+struct Opening<'a> {
+    read_only: bool,
+    scratch_git: bool,
+    preview: bool,
+    /// A pure read: it pulls the PR/MR first when the local copy is stale.
+    reading: bool,
+    /// The run whose target the command works on, when it names one.
     run: Option<String>,
-) -> Result<Ctx> {
-    let mut ctx = Ctx::new(selection, read_only, scratch_git, preview)?;
-    if let Some(run) = run {
+    /// The status report whose target is selected, for a status command.
+    report: Option<&'a ReportArgs>,
+}
+
+/// The [`Ctx`] a command runs on, with the status target selected and a stale PR/MR pulled first.
+fn open_ctx(selection: Selection, opening: Opening) -> Result<Ctx> {
+    let mut ctx = Ctx::new(
+        selection,
+        opening.read_only,
+        opening.scratch_git,
+        opening.preview,
+    )?;
+    if let Some(run) = opening.run {
         ctx.select_run_target(&run)?;
+    }
+    if let Some(report) = opening.report {
+        report::select(&mut ctx, report)?;
+    }
+    if opening.reading && !opening.report.is_some_and(|report| report.all) {
+        auto::sync_stale(&ctx, crate::forge::auto::Offline::current())?;
+        if let Some(report) = opening.report {
+            report::reselect(&mut ctx, report)?;
+        }
     }
     Ok(ctx)
 }
@@ -472,26 +471,11 @@ fn only_open_run(ctx: &Ctx, given: Option<String>, qa: bool) -> Result<String> {
         return Ok(run);
     }
     let scope = ctx.scope()?;
-    let (kind, open): (&str, Vec<&str>) = match &scope.existing {
-        Some(target) if qa => (
-            "QA run",
-            target
-                .qa_runs
-                .iter()
-                .filter(|run| run.ended_at.is_none())
-                .map(|run| run.id.as_str())
-                .collect(),
-        ),
-        Some(target) => (
-            "run",
-            target
-                .runs
-                .iter()
-                .filter(|run| run.ended_at.is_none())
-                .map(|run| run.id.as_str())
-                .collect(),
-        ),
-        None => (if qa { "QA run" } else { "run" }, Vec::new()),
+    let kind = if qa { QaRun::KIND } else { Run::KIND };
+    let open = match (&scope.existing, qa) {
+        (Some(target), true) => open_ids(&target.qa_runs),
+        (Some(target), false) => open_ids(&target.runs),
+        (None, _) => Vec::new(),
     };
     match open.as_slice() {
         [only] => Ok((*only).to_owned()),
@@ -504,29 +488,66 @@ fn only_open_run(ctx: &Ctx, given: Option<String>, qa: bool) -> Result<String> {
     }
 }
 
-/// Names the open runs of kind `kind` (`run`, `QA run`), so a wrong id costs no second lookup.
-fn run_not_found<'a>(
-    kind: &str,
-    id: &str,
-    target: &Target,
-    open: impl Iterator<Item = &'a str>,
-) -> Error {
-    let id = cut(id, 40, 37);
-    Error(format!(
-        "{kind} {id} not found in target {}; open {kind}s: {}",
-        target.key,
-        list_or_none(open)
-    ))
+/// What the run lookups need of a review run or a QA run.
+trait RunRecord {
+    /// What a message calls the run.
+    const KIND: &'static str;
+    fn id(&self) -> &str;
+    fn is_open(&self) -> bool;
+}
+
+impl RunRecord for Run {
+    const KIND: &'static str = "run";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn is_open(&self) -> bool {
+        self.ended_at.is_none()
+    }
+}
+
+impl RunRecord for QaRun {
+    const KIND: &'static str = "QA run";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn is_open(&self) -> bool {
+        self.ended_at.is_none()
+    }
+}
+
+fn open_ids<T: RunRecord>(runs: &[T]) -> Vec<&str> {
+    runs.iter()
+        .filter(|run| run.is_open())
+        .map(RunRecord::id)
+        .collect()
 }
 
 /// Names the open runs, so a wrong id costs no second lookup.
-fn run_missing(target: &Target, id: &str) -> Error {
-    let open = target
-        .runs
-        .iter()
-        .filter(|run| run.ended_at.is_none())
-        .map(|run| run.id.as_str());
-    run_not_found("run", id, target, open)
+fn run_missing<T: RunRecord>(target_key: &str, runs: &[T], id: &str) -> Error {
+    let kind = T::KIND;
+    Error(format!(
+        "{kind} {} not found in target {target_key}; open {kind}s: {}",
+        cut(id, 40, 37),
+        list_or_none(open_ids(runs).into_iter())
+    ))
+}
+
+fn find_in<'a, T: RunRecord>(target_key: &str, runs: &'a [T], id: &str) -> Result<&'a T> {
+    runs.iter()
+        .find(|run| run.id() == id)
+        .ok_or_else(|| run_missing(target_key, runs, id))
+}
+
+fn find_in_mut<'a, T: RunRecord>(
+    target_key: &str,
+    runs: &'a mut [T],
+    id: &str,
+) -> Result<&'a mut T> {
+    match runs.iter().position(|run| run.id() == id) {
+        Some(index) => Ok(&mut runs[index]),
+        None => Err(run_missing(target_key, runs, id)),
+    }
 }
 
 /// Names the run's passes, so a wrong id costs no second lookup.
@@ -539,18 +560,11 @@ fn pass_missing(run: &Run, pass: &str) -> Error {
 }
 
 fn find_run<'a>(target: &'a Target, id: &str) -> Result<&'a Run> {
-    target
-        .runs
-        .iter()
-        .find(|run| run.id == id)
-        .ok_or_else(|| run_missing(target, id))
+    find_in(&target.key, &target.runs, id)
 }
 
 fn find_run_mut<'a>(target: &'a mut Target, id: &str) -> Result<&'a mut Run> {
-    match target.runs.iter().position(|run| run.id == id) {
-        Some(index) => Ok(&mut target.runs[index]),
-        None => Err(run_missing(target, id)),
-    }
+    find_in_mut(&target.key, &mut target.runs, id)
 }
 
 fn find_pass<'a>(target: &'a Target, run: &str, pass: &str) -> Result<&'a Pass> {
