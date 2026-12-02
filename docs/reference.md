@@ -288,9 +288,10 @@ PR/MR, so resolve it with `--stale` instead. `run end` closes the run, records c
 for every pass whose reviewed tree now equals `HEAD`'s tree (see below), records
 `HEAD` (on a range or commit target, its end or `--head <rev>`, which MUST
 descend from the end) as the run's `repaired_head` (commits after the last pass
-up to it are the run's `repair`; after a rebase moved the last pass's head, they follow the commit with
-that pass's last patch-id, and when none matches a warning says so and no repair is recorded), stores the reveal counts for the summary, and prunes
-old targets of this repository. Its output ends with `status`: the brief
+up to it are the run's `repair`), stores the reveal counts for the summary, and prunes
+old targets of this repository. After a rebase, `repair` is the commits after the one whose
+patch-id matches the run's last recorded commit. With no match, a warning says so and nothing is
+recorded. Its output ends with `status`: the brief
 `status` of that head, so no separate call is needed. `run end --usage <file|->`
 stores what the main session spent, as an array of `{"role": "fix", "tokens",
 "duration_ms", "tool_uses"}` (roles such as `fix`, `manual`, `main`); `reviewer` is the same field under
