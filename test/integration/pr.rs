@@ -890,7 +890,7 @@ fn gitlab_merge_auto_squash_sends_the_sha() {
     );
     assert_eq!(
         inputs(&env)[0].1,
-        json!({"sha": SHA, "should_remove_source_branch": false, "squash": true, "merge_when_pipeline_succeeds": true})
+        json!({"sha": SHA, "should_remove_source_branch": false, "squash": true, "merge_when_pipeline_succeeds": true, "auto_merge": true})
     );
     assert!(
         err(&env, &["merge", "3", "--sha", SHA, "--method", "rebase"]).contains("cannot rebase")
@@ -1134,7 +1134,7 @@ fn gitlab_auto_merge_on_that_merges_at_once_succeeds_and_forgets_the_memo() {
         "api",
         "-X",
         "POST",
-        "projects/g%2Fp/merge_requests/3/cancel_merge_when_pipeline_succeeds",
+        "projects/g%2Fp/merge_requests/3/cancel_auto_merge",
     ];
     env.respond(&cancel, "{}");
     ok(&env, &["auto-merge", "off", "3"]);
@@ -1158,6 +1158,65 @@ fn gitlab_auto_merge_on_that_merges_at_once_succeeds_and_forgets_the_memo() {
     assert_eq!(issue_state(&env, &key), "closed");
     assert_eq!(on["pr"]["state"], "merged");
     assert!(!std::fs::read_to_string(&record).unwrap().contains("squash"));
+}
+
+const GL_CANCEL: &str = "projects/g%2Fp/merge_requests/3/cancel_auto_merge";
+const GL_CANCEL_OLD: &str = "projects/g%2Fp/merge_requests/3/cancel_merge_when_pipeline_succeeds";
+
+/// A GitLab MR with auto-merge on, and the merge train lookup an open one makes answered 404.
+fn gl_auto_merge_on(env: &Env) {
+    gl_get(
+        env,
+        &format!("{GL_MRS}/3"),
+        &gl_mr(&json!({"draft": false, "merge_when_pipeline_succeeds": true})),
+    );
+    env.fail_call_with(
+        &[
+            "api",
+            "-X",
+            "GET",
+            "projects/g%2Fp/merge_trains/merge_requests/3",
+        ],
+        "glab: 404 Not Found (HTTP 404)",
+    );
+}
+
+fn posted(env: &Env, route: &str) -> bool {
+    env.forge_calls().iter().any(|args| args.ends_with(route))
+}
+
+#[test]
+fn gitlab_auto_merge_off_falls_back_to_the_old_route_on_a_host_without_cancel_auto_merge() {
+    let env = gitlab();
+    gl_auto_merge_on(&env);
+    env.fail_call_with(
+        &["api", "-X", "POST", GL_CANCEL],
+        "glab: 404 Not Found (HTTP 404)",
+    );
+    env.respond(&["api", "-X", "POST", GL_CANCEL_OLD], "{}");
+    env.respond_nth(
+        &["api", "-X", "GET", &format!("{GL_MRS}/3")],
+        2,
+        &gl_mr(&json!({"draft": false, "merge_when_pipeline_succeeds": false})),
+    );
+    let off = ok(&env, &["auto-merge", "off", "3"]);
+    assert_eq!(off["changed"], true);
+    assert!(posted(&env, "cancel_auto_merge"));
+    assert!(posted(&env, "cancel_merge_when_pipeline_succeeds"));
+}
+
+#[test]
+fn gitlab_auto_merge_off_keeps_a_refusal_other_than_a_missing_route() {
+    let env = gitlab();
+    gl_auto_merge_on(&env);
+    env.fail_call_with(
+        &["api", "-X", "POST", GL_CANCEL],
+        "glab: 403 Forbidden (HTTP 403)",
+    );
+    env.respond(&["api", "-X", "POST", GL_CANCEL_OLD], "{}");
+    let stderr = err(&env, &["auto-merge", "off", "3"]);
+    assert!(stderr.contains("403"), "{stderr}");
+    assert!(!posted(&env, "cancel_merge_when_pipeline_succeeds"));
 }
 
 const FJ_PULLS: &str = "repos/o/r/pulls";

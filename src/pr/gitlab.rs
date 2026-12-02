@@ -250,8 +250,11 @@ pub fn merge(
         }
         Some(How::Merge) | None => {}
     }
+    // Both names: GitLab before 17.11 reads only the old one and, without it, merges at once;
+    // later versions read either, and one that dropped the old name reads the new one.
     if auto {
         body["merge_when_pipeline_succeeds"] = json!(true);
+        body["auto_merge"] = json!(true);
     }
     t.send(&Request::rest(
         Method::Put,
@@ -262,15 +265,20 @@ pub fn merge(
     .map_err(Error::from)
 }
 
+/// Cancels the MR's auto-merge through `cancel_auto_merge`; a host that lacks that route (it
+/// answers 404) gets the older `cancel_merge_when_pipeline_succeeds`.
 pub fn disable_auto(t: &dyn Transport, repo: &str, number: u64) -> Result<()> {
-    t.send(&Request::rest(
-        Method::Post,
-        format!(
-            "{}/{number}/cancel_merge_when_pipeline_succeeds",
-            base(repo)
-        ),
-        None,
-    ))
+    let cancel = |route: &str| {
+        t.send(&Request::rest(
+            Method::Post,
+            format!("{}/{number}/{route}", base(repo)),
+            None,
+        ))
+    };
+    match cancel("cancel_auto_merge") {
+        Err(error) if error.status == Some(404) => cancel("cancel_merge_when_pipeline_succeeds"),
+        reply => reply,
+    }
     .map(|_| ())
     .map_err(Error::from)
 }

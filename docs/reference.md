@@ -1661,6 +1661,7 @@ PR that can merge now at once, as gh does, unless its base branch requires a mer
 auto-merge queues it; while GitHub reports the merge state as `unknown` (right after checks finish) and
 the base does not require a merge queue, it reads the PR again, up to five times two seconds apart and 15 seconds in all, and if the state is still
 unknown it asks for auto-merge as before and adds that to the error when GitHub refuses; `auto-merge on` does the same; plain `merge` without `--auto` on such a PR also adds it to the queue this way (so it needs `--method`); GitLab
+sends `auto_merge` and the older `merge_when_pipeline_succeeds` together, so a host before 17.11 never merges at once, and `auto-merge off` calls `cancel_auto_merge`, falling back to `cancel_merge_when_pipeline_succeeds` when the host answers 404; GitLab
 cannot rebase, and refuses `--method merge` on an MR with squash on, which GitLab would squash). `update --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found. `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
 
 `update --base` retargets the PR/MR and refuses a merged one before changing anything. GitHub and Forgejo send the base in its own request first. A refused base leaves the other fields unchanged.
