@@ -553,6 +553,112 @@ fn auto_merge_of_a_pr_that_can_merge_now_merges_it() {
     );
 }
 
+const PR_VIEW: [&str; 10] = [
+    "api",
+    "graphql",
+    "-f",
+    "query=PrView",
+    "-f",
+    "owner=o",
+    "-f",
+    "name=r",
+    "-F",
+    "number=7",
+];
+
+fn view_reply(extra: &Value) -> String {
+    format!(
+        r#"{{"data":{{"repository":{{"pullRequest":{}}}}}}}"#,
+        node(7, extra)
+    )
+}
+
+/// Runs `agt pr merge 7 --auto` under a fixed clock, so the waits for a merge state finish at once.
+fn merge_auto_now(env: &Env) -> Output {
+    env.bin(&env.repo)
+        .env("AGT_NOW", "1700000000")
+        .args([
+            "pr", "merge", "7", "--sha", SHA, "--method", "squash", "--auto",
+        ])
+        .output()
+        .unwrap()
+}
+
+fn view_calls(env: &Env) -> usize {
+    env.forge_calls()
+        .iter()
+        .filter(|args| args.contains("PrView"))
+        .count()
+}
+
+#[test]
+fn auto_merge_rereads_a_pr_whose_merge_state_is_unknown_and_merges_it() {
+    let env = github();
+    let unknown = json!({"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"});
+    env.respond(&PR_VIEW, &view_reply(&unknown));
+    env.respond_nth(&PR_VIEW, 3, &view_reply(&json!({})));
+    env.respond(
+        &[
+            "api",
+            "--method",
+            "PUT",
+            "repos/o/r/pulls/7/merge",
+            "--input",
+            "-",
+        ],
+        "{}",
+    );
+    let output = merge_auto_now(&env);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let calls = env.forge_calls();
+    assert!(
+        calls.iter().all(|args| !args.contains("PrAuto")),
+        "{calls:?}"
+    );
+    assert_eq!(
+        inputs(&env)[0].1,
+        json!({"sha": SHA, "merge_method": "squash"})
+    );
+    // The command's own read, two reads for the state, the read after the merge.
+    assert_eq!(view_calls(&env), 4, "{calls:?}");
+}
+
+#[test]
+fn auto_merge_of_a_pr_whose_merge_state_stays_unknown_enables_auto_merge_and_says_so() {
+    let env = github();
+    let unknown = json!({"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"});
+    env.respond(&PR_VIEW, &view_reply(&unknown));
+    let auto = [
+        "api",
+        "graphql",
+        "-f",
+        "query=PrAuto",
+        "-f",
+        "id=PR_node",
+        "-f",
+        "method=SQUASH",
+        "-f",
+        &format!("sha={SHA}"),
+    ];
+    env.respond(&auto, "{}");
+    env.fail_call_with(&auto, "Auto merge is not allowed for this repository");
+    let output = merge_auto_now(&env);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = output.stderr_text();
+    assert!(stderr.contains("Auto merge is not allowed"), "{stderr}");
+    assert!(
+        stderr.contains("had not computed the merge state"),
+        "{stderr}"
+    );
+    let calls = env.forge_calls();
+    assert!(
+        calls.iter().all(|args| !args.contains("/merge")),
+        "{calls:?}"
+    );
+    // The command's own read and the five reads that wait for the state.
+    assert_eq!(view_calls(&env), 6, "{calls:?}");
+}
+
 #[test]
 fn plain_merge_of_a_pr_on_a_merge_queue_base_adds_it_to_the_queue() {
     let env = github();
