@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::info::parents;
 use crate::core::error::{Error, Result, ctx};
+use crate::core::harness::SCRATCH_DIR;
 use crate::core::local;
 use crate::git::{Repo, Worktree};
 
@@ -27,10 +28,17 @@ pub struct Found {
 
 /// Every repository under `root`, registered submodules and nested ones alike, at any depth:
 /// ignored and disposable directories are searched, and so are the submodules themselves.
+/// Clones in the worktree's agent scratch are left out: it goes with the worktree.
 pub fn repositories(root: &Path) -> Result<Vec<Found>> {
     let mut found = Vec::new();
     let mut cache = HashMap::new();
     descend(root, "", root, &mut cache, &mut found)?;
+    let scratch = format!("{SCRATCH_DIR}/");
+    // A linked worktree has a `.git` file, and git keeps its registration after the directory
+    // is deleted, so only clones leave out.
+    found.retain(|repository| {
+        !repository.rel.starts_with(&scratch) || repository.dir.join(".git").is_file()
+    });
     found.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(found)
 }
