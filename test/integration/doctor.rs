@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::support::forge::forgejo;
-use crate::support::{Env, executable};
+use crate::support::{Env, OutputText, executable};
 
 const AUTH: [&str; 4] = ["auth", "status", "--hostname", "github.com"];
 
@@ -203,7 +203,7 @@ fn the_table_lists_a_fix_under_each_failed_row() {
         .arg("doctor")
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = output.stdout_text();
     assert!(text.contains("fail  auth github.com"), "{text}");
     assert!(
         text.contains("fix: gh auth login --hostname github.com"),

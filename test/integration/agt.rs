@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use crate::support::Env;
 use crate::support::help::subcommand_names;
+use crate::support::{Env, OutputText};
 
 const COMMANDS: [&str; 13] = [
     "run", "pass", "finding", "comment", "reply", "edit", "delete", "resolve", "list", "show",
@@ -117,7 +117,7 @@ fn integration_commands_isolate_inherited_git_configuration() {
     assert!(
         output.status.success(),
         "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        output.stdout_text(),
+        output.stderr_text()
     );
 }

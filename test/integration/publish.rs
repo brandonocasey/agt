@@ -12,7 +12,7 @@ use crate::support::scenario::{
     PUBLISH, Review, Setup, assert_never_posted, count_calls, ids, kinds, open_ids, sent, thread,
     write_starting, write_text, writes_for,
 };
-use crate::support::{Env, args, executable, fixture, numbered, strs};
+use crate::support::{Env, OutputText, args, executable, fixture, numbered, strs};
 
 // GitHub
 
@@ -28,7 +28,7 @@ fn publish_stays_local_while_push_is_off() {
     let calls = env.forge_calls().len();
     let output = env.exec(&["publish", "--pr", "42"], None, &[]);
     assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("push is off for"), "{stderr}");
     assert!(stderr.contains("`[pull_requests]`"), "{stderr}");
     let kept: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -37,11 +37,7 @@ fn publish_stays_local_while_push_is_off() {
     env.run(&["resolve", &setup.finding(1), "--stale"]);
     env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
     let output = env.exec(&["publish", "--pr", "42", "--approve"], None, &[]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let approved: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(approved["approval"].is_string(), "{approved}");
     assert_eq!(env.forge_calls().len(), calls);
@@ -72,7 +68,7 @@ fn an_issues_push_of_off_keeps_issues_local_while_publish_sends() {
     let calls = env.forge_calls().len();
     let output = env.issue_exec(&["push"], "", &[]);
     assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("issue push kept local"), "{stderr}");
     assert!(stderr.contains("`[issues]`"), "{stderr}");
     assert_eq!(env.forge_calls().len(), calls);
@@ -788,11 +784,7 @@ exec "$FAKE_FORGE_REAL" "$@"
     release.write_all(b"go\ngo\n").unwrap();
     for child in [first, second] {
         let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
     }
     assert!(
         first_ready && authenticated,

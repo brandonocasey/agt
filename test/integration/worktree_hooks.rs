@@ -7,7 +7,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 fn agt(env: &Env, dir: &Path, args: &[&str]) -> Output {
     env.bin(dir)
@@ -23,8 +23,8 @@ fn json(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
             "JSON output ({error}): {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            output.stdout_text(),
+            output.stderr_text()
         )
     })
 }
@@ -166,11 +166,7 @@ fn remove_hooks_run_before_the_removal_and_the_plan_lists_them() {
         &env.repo,
         &["remove", tree.to_str().unwrap(), "--yes"],
     );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "remove");
     assert!(!tree.exists());
 }
@@ -187,7 +183,7 @@ fn a_failing_remove_hook_blocks_the_removal_and_no_hooks_skips_it() {
         &["remove", tree.to_str().unwrap(), "--yes"],
     );
     assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(error.contains("exit 7"), "{error}");
     assert!(tree.exists());
     let output = agt(
@@ -230,11 +226,7 @@ fn background_returns_before_a_slow_hook_and_wait_reports_it() {
     assert!(Path::new(status).starts_with(env.repo.join(".git")));
     fs::write(&gate, "").unwrap();
     let waited = agt(&env, &tree, &["prepare", "--wait"]);
-    assert!(
-        waited.status.success(),
-        "{}",
-        String::from_utf8_lossy(&waited.stderr)
-    );
+    assert!(waited.status.success(), "{}", waited.stderr_text());
     let report = json(&waited);
     assert_eq!(report["state"], "done");
     assert_eq!(report["hooks"]["create"][0]["ok"], true);
@@ -256,7 +248,7 @@ fn wait_without_a_status_file_is_an_error() {
     let tree = env.repo.join(".worktrees/w");
     let output = agt(&env, &tree, &["prepare", "--wait"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no background setup for"));
+    assert!(output.stderr_text().contains("no background setup for"));
 }
 
 #[test]
@@ -366,7 +358,7 @@ fn prepare_refuses_while_a_background_setup_runs() {
     ] {
         let output = agt(&env, &env.repo, &args);
         assert!(!output.status.success(), "{args:?}");
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = output.stderr_text();
         assert!(error.contains("prepare --wait"), "{args:?}: {error}");
     }
     fs::write(&gate, "").unwrap();
@@ -406,11 +398,7 @@ fn a_damaged_ports_file_does_not_block_a_remove_without_hooks() {
         &env.repo,
         &["remove", tree.to_str().unwrap(), "--yes"],
     );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert!(!tree.exists());
 }
 
@@ -429,7 +417,7 @@ fn work_a_remove_hook_leaves_behind_blocks_the_removal() {
         &["remove", tree.to_str().unwrap(), "--yes"],
     );
     assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(error.contains("nested"), "{error}");
     assert!(tree.join("nested").exists());
 }
@@ -449,7 +437,7 @@ fn an_untracked_file_a_remove_hook_writes_blocks_the_removal() {
         &["remove", tree.to_str().unwrap(), "--yes"],
     );
     assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(
         error.contains("dump.txt") && error.contains("nothing was backed up"),
         "{error}"
@@ -479,7 +467,7 @@ fn a_status_stuck_at_starting_does_not_block_a_new_setup() {
         .unwrap();
     let waited = agt(&env, &tree, &["prepare", "--wait", "--timeout", "5"]);
     assert_eq!(waited.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&waited.stderr).contains("never started"));
+    assert!(waited.stderr_text().contains("never started"));
     let again = json(&agt(
         &env,
         &env.repo,
@@ -713,7 +701,7 @@ fn a_symlinked_config_cannot_borrow_another_repositorys_trust() {
     assert!(untrusted["reason"].as_str().unwrap().contains("symlink"));
     let refused = agt(&env, &attacker, &["trust"]);
     assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("symlink"));
+    assert!(refused.stderr_text().contains("symlink"));
 }
 
 #[test]

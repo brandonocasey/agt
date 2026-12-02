@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::support::forge::argv::{gh_get, gh_raw, glab_get, tea_get};
 use crate::support::forge::forgejo;
-use crate::support::{Env, args, strs};
+use crate::support::{Env, OutputText, args, strs};
 
 const GITLAB_JOB: &str = "https://gitlab.example.test/group/sub/project/-/jobs/9";
 const GITHUB_JOB: &str = "https://github.com/owner/repo/actions/runs/55/job/9";
@@ -24,14 +24,6 @@ fn in_repo(origin: &str) -> Env {
 
 fn ci(env: &Env, command: &[&str]) -> Output {
     env.bin(&env.repo).arg("ci").args(command).output().unwrap()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// A log of the lines `line 1` to `line <count>`.
@@ -63,9 +55,9 @@ fn log_prints_the_last_200_lines_of_a_gitlab_job_url_by_default() {
     let env = Env::new();
     respond(&env, &glab_get(GITLAB_TRACE), &lines(250));
     let output = ci(&env, &["log", GITLAB_JOB]);
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(
-        stdout(&output),
+        output.stdout_text(),
         lines(250)
             .split_inclusive('\n')
             .skip(50)
@@ -81,9 +73,9 @@ fn log_tail_limits_the_lines_and_a_short_log_prints_whole() {
     let env = Env::new();
     respond(&env, &glab_get(GITLAB_TRACE), &lines(10));
     let output = ci(&env, &["log", GITLAB_JOB, "--tail", "3"]);
-    assert_eq!(stdout(&output), "line 8\nline 9\nline 10\n");
+    assert_eq!(output.stdout_text(), "line 8\nline 9\nline 10\n");
     let output = ci(&env, &["log", GITLAB_JOB, "--tail", "50"]);
-    assert_eq!(stdout(&output), lines(10));
+    assert_eq!(output.stdout_text(), lines(10));
     respond(
         &env,
         &glab_get("projects/group%2Fsub%2Fproject/jobs/8/trace"),
@@ -96,14 +88,14 @@ fn log_tail_limits_the_lines_and_a_short_log_prints_whole() {
             "https://gitlab.example.test/group/sub/project/-/jobs/8",
         ],
     );
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), "");
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), "");
     let output = ci(&env, &["log", GITLAB_JOB, "--tail", "0"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("at least 1"),
+        output.stderr_text().contains("at least 1"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -112,8 +104,8 @@ fn log_reads_a_gitlab_job_id_in_the_current_repositorys_tracker() {
     let env = in_repo("https://gitlab.com/g/p.git");
     respond(&env, &glab_get("projects/g%2Fp/jobs/9/trace"), &lines(4));
     let output = ci(&env, &["log", "9", "--tail", "2"]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), "line 3\nline 4\n");
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), "line 3\nline 4\n");
 }
 
 #[test]
@@ -121,12 +113,12 @@ fn log_reads_a_github_job_by_url_and_by_id() {
     let env = Env::new();
     respond(&env, &gh_raw(GITHUB_LOG), &lines(6));
     let output = ci(&env, &["log", GITHUB_JOB, "--tail", "2"]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), "line 5\nline 6\n");
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), "line 5\nline 6\n");
     let env = in_repo("https://github.com/owner/repo.git");
     respond(&env, &gh_raw(GITHUB_LOG), &lines(6));
     let output = ci(&env, &["log", "9", "--tail", "1"]);
-    assert_eq!(stdout(&output), "line 6\n");
+    assert_eq!(output.stdout_text(), "line 6\n");
 }
 
 /// A log with escapes and lone carriage returns, as a runner prints.
@@ -138,18 +130,18 @@ fn log_prints_a_colored_log_without_escape_sequences() {
     let env = Env::new();
     respond(&env, &glab_get(GITLAB_TRACE), COLORED_LOG);
     let output = ci(&env, &["log", GITLAB_JOB]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), CLEAN_LOG);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), CLEAN_LOG);
     let output = ci(&env, &["log", GITLAB_JOB, "--tail", "3"]);
     assert_eq!(
-        stdout(&output),
+        output.stdout_text(),
         "section_end:1:a\nsection_start:2:b\nHeader\n"
     );
     let env = Env::new();
     respond(&env, &gh_raw(GITHUB_LOG), COLORED_LOG);
     let output = ci(&env, &["log", GITHUB_JOB]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), CLEAN_LOG);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), CLEAN_LOG);
     let calls = env.forge_calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(calls[0].contains("--allow-escape-sequences"), "{calls:?}");
@@ -164,8 +156,8 @@ fn log_reads_a_github_job_with_a_gh_that_rejects_the_escape_flag() {
     );
     respond(&env, &gh_get(GITHUB_LOG), COLORED_LOG);
     let output = ci(&env, &["log", GITHUB_JOB]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), CLEAN_LOG);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), CLEAN_LOG);
     let calls = env.forge_calls();
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(calls[0].contains("--allow-escape-sequences"), "{calls:?}");
@@ -181,9 +173,11 @@ fn a_refused_login_names_the_login_command_for_the_host() {
     );
     let output = ci(&env, &["log", GITLAB_JOB]);
     assert!(
-        stderr(&output).contains("glab auth login --hostname gitlab.example.test"),
+        output
+            .stderr_text()
+            .contains("glab auth login --hostname gitlab.example.test"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     env.fail_call_with(
         &strs(&gh_raw(GITHUB_LOG)),
@@ -191,16 +185,18 @@ fn a_refused_login_names_the_login_command_for_the_host() {
     );
     let output = ci(&env, &["log", GITHUB_JOB]);
     assert!(
-        stderr(&output).contains("gh auth login --hostname github.com"),
+        output
+            .stderr_text()
+            .contains("gh auth login --hostname github.com"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     env.fail_call_with(&strs(&gh_raw(GITHUB_LOG)), "gh: Server Error (HTTP 500)");
     let output = ci(&env, &["log", GITHUB_JOB]);
     assert!(
-        !stderr(&output).contains("auth login"),
+        !output.stderr_text().contains("auth login"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -214,9 +210,11 @@ fn a_missing_forge_tool_says_where_to_install_it() {
         .output()
         .unwrap();
     assert!(
-        stderr(&output).contains("install gh from https://cli.github.com"),
+        output
+            .stderr_text()
+            .contains("install gh from https://cli.github.com"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -230,19 +228,23 @@ fn log_of_an_unknown_job_exits_2_and_says_so() {
     let output = ci(&env, &["log", GITLAB_JOB]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("job 9 was not found in gitlab.example.test/group/sub/project"),
+        output
+            .stderr_text()
+            .contains("job 9 was not found in gitlab.example.test/group/sub/project"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     env.fail_call_with(&strs(&gh_raw(GITHUB_LOG)), "gh: Not Found (HTTP 404)");
     let output = ci(&env, &["log", GITHUB_JOB]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("job 9 was not found in github.com/owner/repo (or has no log)"),
+        output
+            .stderr_text()
+            .contains("job 9 was not found in github.com/owner/repo (or has no log)"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
-    assert!(stdout(&output).is_empty());
+    assert!(output.stdout_text().is_empty());
 }
 
 #[test]
@@ -273,17 +275,21 @@ fn log_reads_a_forgejo_job_by_url_relative_link_run_index_and_id() {
         vec!["log", "8071", "--tail", "2"],
     ] {
         let output = ci(&env, &argv);
-        assert!(output.status.success(), "{argv:?}: {}", stderr(&output));
-        assert_eq!(stdout(&output), "line 5\nline 6\n", "{argv:?}");
+        assert!(
+            output.status.success(),
+            "{argv:?}: {}",
+            output.stderr_text()
+        );
+        assert_eq!(output.stdout_text(), "line 5\nline 6\n", "{argv:?}");
     }
 
     // A Forgejo run URL without a job index is still rejected as a run, not a job.
     let output = ci(&env, &["log", "https://codeberg.org/o/r/actions/runs/4"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("takes a job, not a run"),
+        output.stderr_text().contains("takes a job, not a run"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -296,9 +302,9 @@ fn log_takes_a_job_not_a_run_or_anything_else() {
     }
     let output = ci(&env, &["log", GITHUB_RUN]);
     assert!(
-        stderr(&output).contains("takes a job, not a run"),
+        output.stderr_text().contains("takes a job, not a run"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert!(env.forge_calls().is_empty());
 }
@@ -320,16 +326,16 @@ fn log_and_retry_take_a_github_jobs_url_as_a_job() {
     let env = Env::new();
     respond(&env, &gh_raw(GITHUB_LOG), &lines(3));
     let output = ci(&env, &["log", GITHUB_JOBS_URL]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), lines(3));
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), lines(3));
     respond(
         &env,
         &github_post("repos/owner/repo/actions/jobs/9/rerun"),
         "{}",
     );
     let output = ci(&env, &["retry", GITHUB_JOBS_URL]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    let done: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
     assert_eq!(
         (done["retried"].as_str(), done["id"].as_u64()),
         (Some("job"), Some(9))
@@ -342,7 +348,7 @@ fn an_unknown_job_url_lists_the_accepted_shapes() {
     for command in ["log", "retry"] {
         let output = ci(&env, &[command, "https://github.com/owner/repo/runs/9"]);
         assert_eq!(output.status.code(), Some(2), "{command}");
-        let message = stderr(&output);
+        let message = output.stderr_text();
         for shape in [
             "https://github.com/OWNER/REPO/actions/runs/N/job/ID",
             "https://github.com/OWNER/REPO/actions/runs/N/jobs/ID",
@@ -364,11 +370,11 @@ fn retry_and_log_reject_an_actions_url_with_a_trailing_path_and_send_nothing() {
             let output = ci(&env, &[command, url]);
             assert_eq!(output.status.code(), Some(2), "{command} {url}");
             assert!(
-                stderr(&output).contains("expected a GitLab job URL"),
+                output.stderr_text().contains("expected a GitLab job URL"),
                 "{command} {url}: {}",
-                stderr(&output)
+                output.stderr_text()
             );
-            assert!(stdout(&output).is_empty(), "{command} {url}");
+            assert!(output.stdout_text().is_empty(), "{command} {url}");
         }
     }
     assert!(env.forge_calls().is_empty());
@@ -396,13 +402,13 @@ fn retry_takes_an_actions_run_url_with_a_slash_attempt_query_or_fragment() {
     ] {
         let url = format!("{GITHUB_RUN}{tail}");
         let output = ci(&env, &["retry", &url]);
-        assert!(output.status.success(), "{url}: {}", stderr(&output));
-        let done: Value = serde_json::from_str(&stdout(&output)).unwrap();
+        assert!(output.status.success(), "{url}: {}", output.stderr_text());
+        let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
         assert_eq!(done["retried"], "failed_jobs", "{url}");
     }
     let url = format!("{GITHUB_JOB}/attempts/2");
     let output = ci(&env, &["retry", &url]);
-    assert!(output.status.success(), "{url}: {}", stderr(&output));
+    assert!(output.status.success(), "{url}: {}", output.stderr_text());
     assert_eq!(posts(&env).len(), 6);
 }
 
@@ -415,8 +421,8 @@ fn retry_starts_a_gitlab_job_again_and_names_the_new_one() {
         r#"{"id": 10, "status": "pending", "web_url": "https://gitlab.example.test/group/sub/project/-/jobs/10"}"#,
     );
     let output = ci(&env, &["retry", GITLAB_JOB]);
-    assert!(output.status.success(), "{}", stderr(&output));
-    let done: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
     assert_eq!(done["forge"], "gitlab");
     assert_eq!(done["host"], "gitlab.example.test");
     assert_eq!(done["repo"], "group/sub/project");
@@ -442,14 +448,14 @@ fn retry_reruns_a_github_job_and_the_failed_jobs_of_a_run() {
         &github_post("repos/owner/repo/actions/runs/55/rerun-failed-jobs"),
         "{}",
     );
-    let job: Value = serde_json::from_str(&stdout(&ci(&env, &["retry", GITHUB_JOB]))).unwrap();
+    let job: Value = serde_json::from_str(&ci(&env, &["retry", GITHUB_JOB]).stdout_text()).unwrap();
     assert_eq!(job["forge"], "github");
     assert_eq!(job["repo"], "owner/repo");
     assert_eq!(
         (job["retried"].as_str(), job["id"].as_u64()),
         (Some("job"), Some(9))
     );
-    let run: Value = serde_json::from_str(&stdout(&ci(&env, &["retry", GITHUB_RUN]))).unwrap();
+    let run: Value = serde_json::from_str(&ci(&env, &["retry", GITHUB_RUN]).stdout_text()).unwrap();
     assert_eq!(
         (run["retried"].as_str(), run["run"].as_u64()),
         (Some("failed_jobs"), Some(55))
@@ -466,7 +472,7 @@ fn retry_reads_a_bare_job_id_in_the_current_repositorys_tracker() {
         "{}",
     );
     let output = ci(&env, &["retry", "9"]);
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     let env = in_repo("https://gitlab.com/g/p.git");
     respond(
         &env,
@@ -474,7 +480,7 @@ fn retry_reads_a_bare_job_id_in_the_current_repositorys_tracker() {
         r#"{"id": 10, "status": "pending", "web_url": "u"}"#,
     );
     let output = ci(&env, &["retry", "9"]);
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(posts(&env).len(), 1);
 }
 
@@ -497,7 +503,7 @@ fn retry_is_refused_offline_without_a_call() {
         for output in [flag, var] {
             assert_eq!(output.status.code(), Some(2), "{target}");
             assert!(
-                stderr(&output).contains("offline mode forbids agt ci"),
+                output.stderr_text().contains("offline mode forbids agt ci"),
                 "{target}"
             );
         }
@@ -520,11 +526,11 @@ fn retry_is_refused_when_push_is_explicitly_off_and_nothing_is_sent() {
         let output = ci(&env, &["retry", target]);
         assert_eq!(output.status.code(), Some(2), "{target}");
         assert!(
-            stderr(&output).contains("refused: push is off for"),
+            output.stderr_text().contains("refused: push is off for"),
             "{}",
-            stderr(&output)
+            output.stderr_text()
         );
-        assert!(stdout(&output).is_empty());
+        assert!(output.stdout_text().is_empty());
         assert!(env.forge_calls().is_empty(), "{target}");
     }
 }
@@ -549,7 +555,11 @@ fn retry_outside_a_repository_follows_the_global_push_setting() {
     env.write_config("[pull_requests]\npush = \"off\"\n");
     let output = retry(&env);
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains("refused: push is off for github.com/owner/repo"));
+    assert!(
+        output
+            .stderr_text()
+            .contains("refused: push is off for github.com/owner/repo")
+    );
     assert_eq!(posts(&env).len(), 1);
 }
 
@@ -563,16 +573,18 @@ fn retry_of_an_unknown_job_exits_2() {
     let output = ci(&env, &["retry", GITHUB_JOB]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("job 9 was not found in github.com/owner/repo"),
+        output
+            .stderr_text()
+            .contains("job 9 was not found in github.com/owner/repo"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
     assert!(
-        !stderr(&output).contains("no log"),
+        !output.stderr_text().contains("no log"),
         "a retry reads no log: {}",
-        stderr(&output)
+        output.stderr_text()
     );
-    assert!(stdout(&output).is_empty());
+    assert!(output.stdout_text().is_empty());
 }
 
 #[test]
@@ -583,9 +595,11 @@ fn retry_refuses_a_forgejo_target_without_calling_tea() {
         let output = ci(&env, &["retry", target]);
         assert_eq!(output.status.code(), Some(2), "{target}");
         assert!(
-            stderr(&output).contains("agt does not support rerunning jobs on Forgejo"),
+            output
+                .stderr_text()
+                .contains("agt does not support rerunning jobs on Forgejo"),
             "{}",
-            stderr(&output)
+            output.stderr_text()
         );
     }
     assert!(posts(&env).is_empty());

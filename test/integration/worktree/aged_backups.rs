@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{Fixture, legacy_backup, wgit};
-use crate::support::{backup_path, replace_backup_entry, unix_now};
+use crate::support::{OutputText, backup_path, replace_backup_entry, unix_now};
 
 const DAY: i64 = 24 * 3600;
 
@@ -23,11 +23,7 @@ fn cleanup(f: &Fixture, days: i64, args: &[&str]) -> Value {
         .env("AGT_NOW", now.to_string())
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     serde_json::from_slice(&output.stdout).unwrap()
 }
 

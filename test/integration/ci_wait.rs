@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-steps.sh");
 const GITHUB_TARGET: &str = "owner/repo#42";
@@ -129,7 +129,7 @@ fn run_args(steps: &[Step], targets: &[&str], extra: &[&str], env: &[(&str, &str
     let output = scenario.command(&args, env).output().unwrap();
     Outcome {
         status: output.status.code().unwrap(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stderr: output.stderr_text(),
         events: events(&output.stdout),
     }
 }
@@ -374,10 +374,7 @@ fn events_keep_their_field_order() {
         .command(&[GITHUB_TARGET, "--timeout", "2"], &[])
         .output()
         .unwrap();
-    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect();
+    let lines: Vec<String> = output.stdout_text().lines().map(str::to_owned).collect();
     assert_eq!(output.status.code(), Some(0));
     let keys = |line: &str| -> Vec<String> {
         serde_json::from_str::<serde_json::Map<String, Value>>(line)
@@ -1094,7 +1091,7 @@ fn a_closed_stdout_stops_the_wait_at_the_next_event_without_polling_again() {
     drop(stdout);
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr_text(), "");
     let calls = fs::read_to_string(scenario.dir.join("calls.log")).unwrap();
     assert_eq!(
         calls.lines().count(),
@@ -1168,7 +1165,7 @@ fn a_local_reference_for_the_other_forge_than_origin_is_a_usage_error() {
         let output = scenario.command(&[target], &[]).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{target}");
         assert!(output.stdout.is_empty(), "{target}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = output.stderr_text();
         assert!(stderr.contains(&format!("is {forge}, but")), "{stderr}");
     }
 }
@@ -1188,7 +1185,7 @@ fn local_target(remotes: &[(&str, &str)], name: &str, extra: &[&str]) -> Outcome
     let output = scenario.command(&args, &[]).output().unwrap();
     Outcome {
         status: output.status.code().unwrap(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stderr: output.stderr_text(),
         events: events(&output.stdout),
     }
 }
@@ -2515,7 +2512,7 @@ fn a_bare_number_on_a_forgejo_origin_says_to_write_the_pull_request_as_hash_numb
         .git(&["remote", "add", "origin", "https://codeberg.org/o/r.git"]);
     let output = scenario.command(&["7"], &TEA).output().unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("codeberg.org/o/r is Forgejo, but"),
         "{stderr}"
@@ -2537,11 +2534,7 @@ fn a_bare_hash_reference_names_the_pull_request_of_a_forgejo_origin() {
     let mut args = vec!["#5"];
     args.extend(FAST);
     let output = scenario.command(&args, &TEA).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(events(&output.stdout)[0]["target"], "o/r#5");
 
     let scenario = Scenario::new(&[]);
@@ -2550,7 +2543,7 @@ fn a_bare_hash_reference_names_the_pull_request_of_a_forgejo_origin() {
         .git(&["remote", "add", "origin", "https://codeberg.org/o/r.git"]);
     let output = scenario.command(&["!5"], &TEA).output().unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("is Forgejo, but"), "{stderr}");
 }
 
@@ -2566,7 +2559,7 @@ fn run_in_repo(steps: &[Step], target: &str, origin: &str, env: &[(&str, &str)])
     let output = scenario.command(&args, env).output().unwrap();
     Outcome {
         status: output.status.code().unwrap(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stderr: output.stderr_text(),
         events: events(&output.stdout),
     }
 }

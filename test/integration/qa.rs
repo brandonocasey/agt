@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::support::forge::github::{self, Github};
 use crate::support::forge::{Call, Comment, FakeService, Remote};
 use crate::support::scenario::{Review, Setup, write_text};
-use crate::support::{Env, numbered};
+use crate::support::{Env, OutputText, numbered};
 
 /// The edit of the QA summary comment, which `accept_nth` answers with id 802.
 const PATCH_QA_SUMMARY: [&str; 6] = [
@@ -29,7 +29,7 @@ fn qa(env: &Env, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt qa {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -641,11 +641,7 @@ fn review_and_qa_runs_get_separate_summary_comments() {
         r#"{"id":802,"html_url":"https://github.com/me/repo/pull/42#issuecomment-802"}"#,
     );
     let published = exec(env, &["publish", "--pr", "42"]);
-    assert!(
-        published.status.success(),
-        "{}",
-        String::from_utf8_lossy(&published.stderr)
-    );
+    assert!(published.status.success(), "{}", published.stderr_text());
     assert_eq!(svc.count(env, Call::PostNote), 2);
     let review_id = env.run(&["show", &setup.run])["run"]["record"]["remote_id"].clone();
     let qa_id = qa(env, &["show", &run])["run"]["record"]["remote_id"].clone();

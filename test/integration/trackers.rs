@@ -8,7 +8,7 @@ use crate::support::issue::{
     IssueFake, Spec,
 };
 use crate::support::scenario::{Setup, kinds};
-use crate::support::{Env, strs};
+use crate::support::{Env, OutputText, strs};
 
 /// A repository whose `origin` is a GitHub project and `upstream` a GitLab one.
 fn two_remotes() -> Env {
@@ -67,7 +67,7 @@ fn one_failing_tracker_is_named_and_the_others_still_sync() {
     );
     env.write_config(&both_all(""));
     let output = env.issue_exec(&["sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("gitlab.com/g/p"), "{stderr}");
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -97,7 +97,7 @@ fn a_named_tracker_that_fails_to_pull_is_reported_not_hidden_by_the_push_step() 
     );
     env.write_config(&both_all(""));
     let output = env.issue_exec(&["--tracker", "g/p", "sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("issue sync failed for 1"), "{stderr}");
     assert!(stderr.contains("gitlab.com/g/p"), "{stderr}");
@@ -118,7 +118,7 @@ fn sync_reports_the_trackers_that_keep_changes_local_when_only_some_do() {
     gitlab.serve(&env, &[Spec::new(1, "One")]);
     env.write_config(&both_all("push = \"off\", "));
     let output = env.issue_exec(&["sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(output.status.success(), "{stderr}");
     assert!(
         stderr.contains("kept local") && stderr.contains("gitlab.com/g/p"),
@@ -189,7 +189,7 @@ fn a_failing_forgejo_tracker_is_named_and_the_others_still_sync() {
     );
     env.write_config(&github_and_forgejo_all(""));
     let output = env.issue_exec(&["sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("codeberg.org/o/r"), "{stderr}");
     assert!(stderr.contains("500"), "{stderr}");
@@ -217,7 +217,7 @@ fn sync_reports_a_forgejo_tracker_that_keeps_changes_local() {
     forgejo.serve(&env, &[Spec::new(1, "One")]);
     env.write_config(&github_and_forgejo_all("push = \"off\", "));
     let output = env.issue_exec(&["sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(output.status.success(), "{stderr}");
     assert!(
         stderr.contains("kept local") && stderr.contains("codeberg.org/o/r"),
@@ -281,11 +281,7 @@ fn pull_manual_pulls_on_an_explicit_command() {
          [[tracker]]\nhost = \"github.com\"\nrepo = \"o/r\"\nissues = { scope = \"all\" }\n",
     );
     let output = env.issue_exec(&["sync"], "", &[]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert!(reached(&env, "repos/o/r"), "{:?}", env.forge_calls());
 }
 
@@ -316,7 +312,7 @@ fn the_repository_file_can_raise_push() {
     let output = env.exec(&["publish", "--pr", "42", "--dry-run"], None, &[]);
     assert!(output.status.success());
     let output = env.exec(&["publish", "--pr", "42"], None, &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(!stderr.contains("kept local"), "{stderr}");
 }
 
@@ -327,7 +323,7 @@ fn a_repository_tracker_for_another_repository_is_ignored_with_a_warning() {
         "[[tracker]]\nhost = \"github.com\"\nrepo = \"stranger/else\"\npush = \"auto\"\n",
     );
     let output = env.issue_exec(&["sync"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("ignoring [[tracker]] github.com/stranger/else"),
         "{stderr}"

@@ -7,8 +7,9 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::support::forge::github;
+use crate::support::forge::pull::github_pull;
 use crate::support::scenario::Setup;
-use crate::support::{Env, numbered};
+use crate::support::{Env, OutputText, numbered};
 
 const REVIEWER: &str = r#"[{"model":"m","harness":"codex"}]"#;
 const FINDING: &str =
@@ -24,18 +25,14 @@ fn agt(env: &Env, command: &[&str], args: &[&str], vars: &[(&str, &str)]) -> Out
 }
 
 fn success(output: &Output) -> Value {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
 /// The error text of a command that must fail.
 fn failure(output: &Output) -> String {
     assert_eq!(output.status.code(), Some(1), "should fail");
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    output.stderr_text()
 }
 
 fn top(env: &Env, args: &[&str]) -> Value {
@@ -300,14 +297,15 @@ fn local_only(env: &Env, branch: &str) {
 }
 
 fn gh_pull(number: u64, branch: &str, created: &str) -> Value {
-    json!({
-        "number": number,
-        "url": format!("https://github.com/acme/app/pull/{number}"),
-        "title": "t", "state": "OPEN", "mergedAt": null, "closedAt": null,
-        "baseRefName": "main", "headRefName": branch, "headRefOid": "abc",
-        "isCrossRepository": false, "createdAt": created,
-        "author": {"login": "ann"}, "isDraft": number == 8,
-    })
+    github_pull(
+        number,
+        json!({
+            "headRefName": branch,
+            "createdAt": created,
+            "author": {"login": "ann"},
+            "isDraft": number == 8,
+        }),
+    )
 }
 
 #[test]
@@ -593,7 +591,7 @@ fn sync_refuses_all_and_status_target_conflicts_with_range() {
         &[],
     );
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be used with"));
+    assert!(output.stderr_text().contains("cannot be used with"));
 }
 
 #[test]
@@ -697,11 +695,7 @@ fn a_stored_review_takes_a_fork_remote_but_not_another_project() {
         &[],
         &[],
     );
-    assert!(
-        synced.status.success(),
-        "{}",
-        String::from_utf8_lossy(&synced.stderr)
-    );
+    assert!(synced.status.success(), "{}", synced.stderr_text());
     let error = failure(&agt(
         env,
         &["review", "--target", "gh-42", "sync", "--remote", "other"],

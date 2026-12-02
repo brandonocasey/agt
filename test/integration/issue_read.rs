@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::support::issue::{FIRST_SINCE, Forgejo, Github, Gitlab, IssueFake, Spec};
-use crate::support::{Env, strs};
+use crate::support::{Env, OutputText, strs};
 
 type Fake<'a> = &'a dyn IssueFake;
 
@@ -308,7 +308,7 @@ fn status_with_a_refused_config_warns_with_the_cause_and_keeps_the_stored_flag(f
         fake.config(true)
     ));
     let output = env.issue_exec(&["status"], "", &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("[sync] auto_push"), "{stderr}");
     assert!(stderr.contains("stored at the last sync"), "{stderr}");

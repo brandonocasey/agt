@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 /// A repository with one commit and a counter script `bump`, which appends a line to `ran`.
 fn setup() -> Env {
@@ -22,17 +22,9 @@ fn check(env: &Env, name: &str, extra: &[&str], command: &[&str]) -> (Option<i32
         .args(command)
         .output()
         .expect("agt runs");
-    let json = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
-        panic!(
-            "stdout is JSON: {error}: {}",
-            String::from_utf8_lossy(&output.stdout)
-        )
-    });
-    (
-        output.status.code(),
-        json,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+    let json = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("stdout is JSON: {error}: {}", output.stdout_text()));
+    (output.status.code(), json, output.stderr_text())
 }
 
 fn runs(env: &Env) -> usize {

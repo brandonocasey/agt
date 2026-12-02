@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 /// Exit code and stdout of `agt wait` in the isolated environment.
 fn wait(env: &Env, args: &[&str]) -> (Option<i32>, String) {
@@ -14,10 +14,7 @@ fn wait(env: &Env, args: &[&str]) -> (Option<i32>, String) {
         .args(args)
         .output()
         .expect("agt runs");
-    (
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-    )
+    (output.status.code(), output.stdout_text())
 }
 
 #[test]
@@ -324,7 +321,7 @@ fn only_one_condition_is_allowed() {
     ] {
         let output = env.bin(&env.repo).arg("wait").args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{args:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = output.stderr_text();
         assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
     }
 }

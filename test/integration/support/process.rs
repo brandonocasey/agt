@@ -6,7 +6,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::{Env, executable};
+use super::{Env, OutputText, executable};
 
 /// A tool that starts a child, records its pid and then sleeps for a minute.
 pub fn slow_tool(env: &Env) -> (String, PathBuf) {
@@ -71,7 +71,8 @@ fn cwd_of(pid: u32) -> Option<PathBuf> {
         .args(["-a", "-d", "cwd", "-Fn", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&output.stdout)
+    output
+        .stdout_text()
         .lines()
         .find_map(|line| line.strip_prefix('n'))
         .map(PathBuf::from)

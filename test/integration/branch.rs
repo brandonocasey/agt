@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::tea_get;
 use crate::support::forge::forgejo;
-use crate::support::{Env, strs};
+use crate::support::forge::pull::github_pull;
+use crate::support::{Env, OutputText, strs};
 
 struct Site {
     env: Env,
@@ -22,14 +23,7 @@ impl Site {
     /// Like [`Site::new`], with origin at `url`.
     fn at(url: &str) -> Self {
         let env = Env::new();
-        let bare = env.path("origin.git");
-        env.git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
-        env.write("base.txt", "base\n");
-        env.commit_all("base");
-        env.git(&["remote", "add", "origin", url]);
-        env.git(&["config", &format!("url.{}.insteadOf", bare.display()), url]);
-        env.git(&["push", "-q", "origin", "main"]);
-        env.git(&["remote", "set-head", "origin", "main"]);
+        env.bare_origin(url);
         env.git(&["checkout", "-q", "-b", "topic"]);
         Self { env }
     }
@@ -50,7 +44,7 @@ impl Site {
         assert!(
             code == 0 || code > 3,
             "agt branch {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr_text()
         );
         (serde_json::from_slice(&output.stdout).unwrap(), code)
     }
@@ -144,11 +138,7 @@ impl Site {
 }
 
 fn pull(head: &str) -> Value {
-    json!({
-        "number": 7, "url": "https://github.com/acme/app/pull/7", "title": "t", "state": "OPEN",
-        "mergedAt": null, "closedAt": null, "baseRefName": "main", "headRefName": "topic",
-        "headRefOid": head, "isCrossRepository": false,
-    })
+    github_pull(7, json!({"headRefOid": head}))
 }
 
 #[test]
@@ -290,7 +280,7 @@ fn pushed_keeps_the_pull_request_when_only_the_checks_query_fails() {
     assert_eq!(report["pr"]["head_matches"], false);
     assert_eq!(report["pr"]["head"], stale);
     assert_eq!(report["pr"]["pipeline"]["exists"], Value::Null);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("warning: pipeline lookup failed"),
         "{stderr}"
@@ -374,7 +364,7 @@ fn pushed_keeps_a_forgejo_pull_request_when_only_the_status_query_fails() {
     let report = &report["checks"]["pushed"]["report"];
     assert_eq!(report["pr"]["head"], stale);
     assert_eq!(report["pr"]["pipeline"]["exists"], Value::Null);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(
         stderr.contains("warning: pipeline lookup failed"),
         "{stderr}"
@@ -402,7 +392,7 @@ fn pushed_prints_the_git_state_when_tea_has_no_login_or_is_missing() {
         let report = &report["checks"]["pushed"]["report"];
         assert_eq!(report["state"], "equal");
         assert_eq!(report["pr"], Value::Null);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = output.stderr_text();
         assert!(stderr.contains("warning: PR/MR lookup failed"), "{stderr}");
         assert!(stderr.contains(cause), "{stderr}");
     }
@@ -485,7 +475,7 @@ fn pushed_prints_the_git_state_when_the_forge_lookup_fails() {
     let report = &report["checks"]["pushed"]["report"];
     assert_eq!(report["state"], "equal");
     assert_eq!(report["pr"], Value::Null);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("warning: PR/MR lookup failed"), "{stderr}");
     assert!(stderr.contains("run gh: No such file"), "{stderr}");
 }
@@ -514,13 +504,8 @@ fn check_defaults_to_both_and_matches_each_selected_alone() {
 /// Adds the remote `name` for the GitHub repository `acme/<repo>`, backed by a bare repository
 /// that has `topic`.
 fn add_tracker_remote(site: &Site, name: &str, repo: &str) {
-    let bare = site.env.path(&format!("{name}.git"));
-    let url = format!("git@github.com:acme/{repo}.git");
     site.env
-        .git(&["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
-    site.env.git(&["remote", "add", name, &url]);
-    site.env
-        .git(&["config", &format!("url.{}.insteadOf", bare.display()), &url]);
+        .add_bare_remote(name, &format!("git@github.com:acme/{repo}.git"));
     site.env.git(&["push", "-q", name, "main", "topic"]);
 }
 
@@ -650,7 +635,7 @@ fn check_rejects_unknown_checks() {
     let site = Site::new();
     let output = site.agt(&["check", "--checks", "unknown"]);
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     assert!(stderr.contains("invalid value 'unknown'"), "{stderr}");
     assert!(
         stderr.contains("pushed") && stderr.contains("landable"),

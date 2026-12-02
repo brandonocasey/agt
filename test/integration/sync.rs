@@ -6,7 +6,7 @@ use crate::support::forge::github::{self, Github};
 use crate::support::forge::gitlab::{self, Gitlab};
 use crate::support::forge::{Comment, FakeService, Remote};
 use crate::support::scenario::{Setup, ids, thread};
-use crate::support::{Env, fixture};
+use crate::support::{Env, OutputText, fixture};
 
 fn assert_imported_list(setup: &Setup) {
     let env = &setup.env;
@@ -257,11 +257,7 @@ fn cleanup_reviews(env: &Env, extra: &[&str], now: &str) -> Value {
         .env("AGT_NOW", now)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     serde_json::from_slice(&output.stdout).unwrap()
 }
 

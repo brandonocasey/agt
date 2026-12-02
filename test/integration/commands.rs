@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 
-use crate::support::{Env, numbered, snapshot, unix_now};
+use crate::support::{Env, OutputText, numbered, snapshot, unix_now};
 
 const FINDINGS: &str = include_str!("../fixtures/findings.json");
 const REVIEWER: &str = r#"[{"model":"gpt-6","effort":"high","harness":"codex","harness_version":"0.162.1","starting_context":"fresh"}]"#;
@@ -616,11 +616,7 @@ fn concurrent_writers_do_not_lose_updates() {
         .collect();
     for child in children {
         let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", output.stderr_text());
     }
     let threads = env.run(&["list"])["threads"].as_array().unwrap().clone();
     assert_eq!(threads.len(), writers + 1);
@@ -1481,11 +1477,7 @@ fn cleanup_reviews(env: &Env, extra: &[&str], now: &str) -> serde_json::Value {
         .env("AGT_NOW", now)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     serde_json::from_slice(&output.stdout).unwrap()
 }
 

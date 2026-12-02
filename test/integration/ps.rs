@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::support::{BIN, Env, proc_start};
+use crate::support::{BIN, Env, OutputText, proc_start};
 
 /// A child process that runs until it is dropped.
 struct Proc(Child);
@@ -127,11 +127,7 @@ fn ps(env: &Env, args: &[&str]) -> Command {
 
 fn rows(env: &Env) -> Vec<Value> {
     let output = ps(env, &["--json"]).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     let parsed: Value = serde_json::from_slice(&output.stdout).unwrap();
     parsed["agents"].as_array().unwrap().clone()
 }
@@ -364,7 +360,7 @@ fn an_invalid_price_file_leaves_cost_null_with_one_warning() {
     fs::write(&broken, "not json").unwrap();
     command.env("AGT_PRICES", &broken);
     let output = command.output().unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(output.status.success(), "{error}");
     let parsed: Value = serde_json::from_slice(&output.stdout).unwrap();
     let found = parsed["agents"].as_array().unwrap();
@@ -456,11 +452,7 @@ fn watch(env: &Env, now: u64, polls: &str, extra: &[&str]) -> Vec<Value> {
     let mut command = ps(env, &["--watch", "--interval", "30", "--max-polls", polls]);
     command.args(extra).env("AGT_NOW", now.to_string());
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", output.stderr_text());
     String::from_utf8(output.stdout)
         .unwrap()
         .lines()

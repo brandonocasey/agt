@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 use crate::support::forge::argv::{gh_raw, tea_get};
 use crate::support::forge::forgejo;
-use crate::support::{Env, strs};
+use crate::support::forge::pull::forgejo_pull;
+use crate::support::{Env, OutputText, strs};
 
 fn pull_query(owner: &str, name: &str) -> Vec<String> {
     [
@@ -30,14 +31,6 @@ fn failures(env: &Env, target: &str) -> Output {
         .args(["ci", "failures", target])
         .output()
         .unwrap()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn check_run(id: u64, name: &str, conclusion: &str) -> Value {
@@ -107,8 +100,12 @@ fn a_github_pr_lists_failed_checks_and_the_failing_specs_of_their_logs() {
         "https://github.com/owner/repo/pull/42",
     ] {
         let output = failures(&env, target);
-        assert!(output.status.success(), "{target}: {}", stderr(&output));
-        let text = stdout(&output);
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            output.stderr_text()
+        );
+        let text = output.stdout_text();
         assert!(
             text.contains("owner/repo#42 https://github.com/owner/repo/pull/42"),
             "{text}"
@@ -160,8 +157,8 @@ fn a_colored_github_log_still_yields_its_failing_specs() {
 2026-01-01T00:00:02.0000000Z \u{1b}]0;title\u{7}Tests: 1 failed, 4 passed\n",
     );
     let output = failures(&env, "owner/repo#42");
-    assert!(output.status.success(), "{}", stderr(&output));
-    let text = stdout(&output);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let text = output.stdout_text();
     assert!(text.contains("Login › colored failure"), "{text}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
 }
@@ -188,8 +185,8 @@ fn a_webdriverio_spec_is_shown_relative_to_the_runners_checkout() {
             &wdio_log(&format!("{name}/{name}")),
         );
         let output = failures(&env, &format!("{owner}/{name}#42"));
-        assert!(output.status.success(), "{name}: {}", stderr(&output));
-        let text = stdout(&output);
+        assert!(output.status.success(), "{name}: {}", output.stderr_text());
+        let text = output.stdout_text();
         let row = text.lines().find(|line| line.contains("a.e2e.ts")).unwrap();
         assert_eq!(
             row.split_whitespace().collect::<Vec<_>>(),
@@ -212,8 +209,8 @@ fn cancelled_checks_are_listed_with_the_failed_ones_and_their_logs_are_not_read(
         JEST_LOG,
     );
     let output = failures(&env, "owner/repo#42");
-    assert!(output.status.success(), "{}", stderr(&output));
-    let text = stdout(&output);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let text = output.stdout_text();
     assert!(
         text.contains("head 01234567: 1 failed, 1 cancelled of 3 checks, 0 still running"),
         "{text}"
@@ -234,8 +231,8 @@ fn cancelled_checks_are_listed_with_the_failed_ones_and_their_logs_are_not_read(
 fn a_pr_with_only_a_cancelled_check_lists_it() {
     let env = github(&[check_run(504, "deploy", "CANCELLED")]);
     let output = failures(&env, "#42");
-    assert!(output.status.success(), "{}", stderr(&output));
-    let text = stdout(&output);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let text = output.stdout_text();
     assert!(
         text.contains("head 01234567: 0 failed, 1 cancelled of 1 checks"),
         "{text}"
@@ -251,11 +248,13 @@ fn a_github_pr_without_failures_says_so_and_reads_no_log() {
         check_run(503, "slow", "NEUTRAL"),
     ]);
     let output = failures(&env, "#42");
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert!(
-        stdout(&output).contains("No failed or cancelled checks."),
+        output
+            .stdout_text()
+            .contains("No failed or cancelled checks."),
         "{}",
-        stdout(&output)
+        output.stdout_text()
     );
     assert!(env.forge_calls().iter().all(|call| !call.contains("/logs")));
 }
@@ -268,12 +267,18 @@ fn an_unreadable_log_warns_and_the_failed_check_is_still_listed() {
         "gh: Not Found (HTTP 404)",
     );
     let output = failures(&env, "owner/repo#42");
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("502"), "{}", stdout(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
     assert!(
-        stderr(&output).contains("could not read the log of job 502"),
+        output.stdout_text().contains("502"),
         "{}",
-        stderr(&output)
+        output.stdout_text()
+    );
+    assert!(
+        output
+            .stderr_text()
+            .contains("could not read the log of job 502"),
+        "{}",
+        output.stderr_text()
     );
 }
 
@@ -287,9 +292,9 @@ fn a_github_pr_that_does_not_exist_exits_2() {
     let output = failures(&env, "owner/repo#42");
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("owner/repo#42 was not found"),
+        output.stderr_text().contains("owner/repo#42 was not found"),
         "{}",
-        stderr(&output)
+        output.stderr_text()
     );
 }
 
@@ -306,9 +311,9 @@ fn failures_takes_a_pr_not_a_run_or_a_commit() {
         let output = failures(&env, target);
         assert_eq!(output.status.code(), Some(2), "{target}");
         assert!(
-            stderr(&output).contains(message),
+            output.stderr_text().contains(message),
             "{target}: {}",
-            stderr(&output)
+            output.stderr_text()
         );
     }
     assert!(env.forge_calls().is_empty());
@@ -321,10 +326,10 @@ fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
     env.respond(
         &strs(&tea_get("repos/o/r/pulls/5")),
-        &json!({
-            "number": 5, "html_url": "https://codeberg.org/o/r/pulls/5", "state": "open",
-            "merged": false, "merged_at": null, "head": {"ref": "feat", "sha": sha},
-        })
+        &forgejo_pull(
+            5,
+            json!({"html_url": "https://codeberg.org/o/r/pulls/5", "head": {"ref": "feat", "sha": sha}}),
+        )
         .to_string(),
     );
     env.respond(
@@ -367,8 +372,8 @@ fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
         .to_string(),
     );
     let output = failures(&env, "https://codeberg.org/o/r/pulls/5");
-    assert!(output.status.success(), "{}", stderr(&output));
-    let text = stdout(&output);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let text = output.stdout_text();
     assert!(
         text.contains("head 01234567: 1 failed of 2 checks"),
         "{text}"
@@ -394,10 +399,10 @@ fn a_forgejo_pr_explains_when_actions_jobs_route_is_unavailable() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
     env.respond(
         &strs(&tea_get("repos/o/r/pulls/5")),
-        &json!({
-            "number": 5, "html_url": "https://codeberg.org/o/r/pulls/5", "state": "open",
-            "merged": false, "merged_at": null, "head": {"ref": "feat", "sha": sha},
-        })
+        &forgejo_pull(
+            5,
+            json!({"html_url": "https://codeberg.org/o/r/pulls/5", "head": {"ref": "feat", "sha": sha}}),
+        )
         .to_string(),
     );
     env.respond(
@@ -414,8 +419,8 @@ fn a_forgejo_pr_explains_when_actions_jobs_route_is_unavailable() {
     );
     env.respond_status(&strs(&tea_get("repos/o/r/actions/runs")), "404 Not Found");
     let output = failures(&env, "https://codeberg.org/o/r/pulls/5");
-    assert!(output.status.success(), "{}", stderr(&output));
-    let text = stdout(&output);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let text = output.stdout_text();
     assert!(
         text.contains("cannot read job logs on Forgejo: the Actions jobs API route is unavailable on this server (HTTP 404)"),
         "{text}"
@@ -429,8 +434,10 @@ fn a_bare_hash_failures_target_uses_the_origin_tracker() {
     forgejo::logins(&env);
     env.respond(
         &strs(&tea_get("repos/o/r/pulls/5")),
-        &json!({"number": 5, "html_url": "u", "state": "open", "merged": false,
-            "merged_at": null, "head": {"ref": "f", "sha": "abc123"}})
+        &forgejo_pull(
+            5,
+            json!({"html_url": "u", "head": {"ref": "f", "sha": "abc123"}}),
+        )
         .to_string(),
     );
     env.respond(
@@ -438,8 +445,12 @@ fn a_bare_hash_failures_target_uses_the_origin_tracker() {
         &json!({"statuses": []}).to_string(),
     );
     let output = failures(&env, "#5");
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("o/r#5"), "{}", stdout(&output));
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert!(
+        output.stdout_text().contains("o/r#5"),
+        "{}",
+        output.stdout_text()
+    );
 }
 
 #[test]
@@ -459,7 +470,7 @@ fn a_closed_stdout_stops_a_github_failures_run_before_it_reads_the_job_logs() {
     drop(child.stdout.take());
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stderr(&output), "");
+    assert_eq!(output.stderr_text(), "");
     let logs: Vec<String> = env
         .forge_calls()
         .into_iter()

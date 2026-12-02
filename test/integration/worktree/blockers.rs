@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::{Fixture, Reaped};
+use crate::support::OutputText;
 use crate::support::process;
 
 /// A process that is not on the allowlist, running in the worktree.
@@ -32,7 +33,7 @@ fn daemon(f: &Fixture, name: &str) -> Reaped {
 fn refusal(f: &Fixture, args: &[&str]) -> String {
     let output = f.agt(&f.env.repo, args);
     assert_eq!(output.status.code(), Some(1), "{args:?}");
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    output.stderr_text()
 }
 
 #[test]

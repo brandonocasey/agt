@@ -9,7 +9,7 @@ use crate::support::forge::github::own_review;
 use crate::support::forge::{Call, Comment, FakeService, Remote};
 use crate::support::issue::{Github as GithubIssues, IssueFake, Spec};
 use crate::support::scenario::{Review, Setup, sent, start_pass, start_review, thread, write_text};
-use crate::support::{Env, snapshot};
+use crate::support::{Env, OutputText, snapshot};
 
 /// A reviewed branch whose repository also tracks the issues of `o/r`, with issue 1 on the host.
 fn setup_with_issue() -> Setup {
@@ -38,7 +38,7 @@ fn qa(env: &Env, args: &[&str]) -> Value {
     assert!(
         output.status.success(),
         "agt qa {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr_text()
     );
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -106,7 +106,7 @@ fn resolve_issue_refuses_an_issue_that_is_not_on_the_host() {
         &[],
     );
     assert_eq!(output.status.code(), Some(2));
-    let error = String::from_utf8_lossy(&output.stderr);
+    let error = output.stderr_text();
     assert!(error.contains("cannot be used with"), "{error}");
     let error = env.fail(&["resolve", &f1, "--issue", "o/r#99"], None);
     assert!(error.contains("no issue o/r#99"), "{error}");
@@ -589,7 +589,7 @@ fn stored(env: &Env) -> Vec<(std::path::PathBuf, Vec<u8>, std::time::SystemTime)
 fn qa_fails(env: &Env, args: &[&str]) -> String {
     let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{args:?}");
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    output.stderr_text()
 }
 
 /// A command its run refuses links nothing: the issue is resolved and the run checked before

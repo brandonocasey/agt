@@ -5,7 +5,7 @@ use std::process::Output;
 
 use serde_json::{Value, json};
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 fn scan(env: &Env, args: &[&str]) -> Output {
     env.bin(&env.repo)
@@ -34,8 +34,7 @@ fn a_planted_secret_is_reported_without_its_value() {
     ] {
         let output = scan(&env, args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
-        let all = [output.stdout.clone(), output.stderr.clone()].concat();
-        let all = String::from_utf8_lossy(&all);
+        let all = output.stdout_text() + &output.stderr_text();
         assert!(!all.contains(&value[4..]) && !all.contains(&value), "{all}");
         assert!(all.contains("a.txt"), "{all}");
     }
@@ -44,10 +43,7 @@ fn a_planted_secret_is_reported_without_its_value() {
         rows,
         json!([{"path": "a.txt", "line": 2, "rule": "github-token"}])
     );
-    assert_eq!(
-        String::from_utf8_lossy(&scan(&env, &[]).stdout),
-        "a.txt:2 github-token\n"
-    );
+    assert_eq!(scan(&env, &[]).stdout_text(), "a.txt:2 github-token\n");
 }
 
 #[test]
@@ -79,14 +75,14 @@ fn a_missing_path_fails_instead_of_reporting_clean() {
     for args in [&["scan"][..], &["scan", "--staged"][..]] {
         let output = scan(&env, args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = output.stderr_text();
         assert!(stderr.contains("no such path: scan"), "{stderr}");
     }
     // Staged but deleted from disk: the index still holds the blob that would be committed.
     fs::remove_file(env.repo.join("a.txt")).unwrap();
     let output = scan(&env, &["--staged", "a.txt"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("a.txt:1 github-token"));
+    assert!(output.stdout_text().contains("a.txt:1 github-token"));
     // A staged deletion is part of the staged change and has nothing to scan.
     env.git(&["commit", "-qm", "a"]);
     env.git(&["rm", "-q", "--cached", "a.txt"]);
@@ -159,10 +155,7 @@ fn a_symlink_replaced_by_a_file_is_scanned_when_staged() {
     env.git(&["add", "config.json"]);
     let output = scan(&env, &["--staged"]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "config.json:1 github-token\n"
-    );
+    assert_eq!(output.stdout_text(), "config.json:1 github-token\n");
 }
 
 #[cfg(target_os = "linux")]
@@ -188,10 +181,10 @@ fn non_utf8_paths_are_scanned_in_discovery_and_explicit_arguments() {
                 output.status.code(),
                 Some(1),
                 "staged={staged} explicit={explicit}: {}",
-                String::from_utf8_lossy(&output.stderr)
+                output.stderr_text()
             );
-            assert!(String::from_utf8_lossy(&output.stdout).contains("github-token"));
-            assert!(!String::from_utf8_lossy(&output.stdout).contains(&secret()));
+            assert!(output.stdout_text().contains("github-token"));
+            assert!(!output.stdout_text().contains(&secret()));
         }
     }
     fs::remove_file(env.repo.join(name)).unwrap();
@@ -201,12 +194,7 @@ fn non_utf8_paths_are_scanned_in_discovery_and_explicit_arguments() {
         .arg(name)
         .output()
         .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_eq!(output.status.code(), Some(1), "{}", output.stderr_text());
 }
 
 #[test]
@@ -220,7 +208,7 @@ fn filesystem_lookup_errors_fail_the_secret_scan() {
     std::os::unix::fs::symlink("blocked", env.repo.join("blocked")).unwrap();
     let output = scan(&env, &[]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("blocked/file"));
+    assert!(output.stderr_text().contains("blocked/file"));
 }
 
 #[test]
@@ -250,11 +238,7 @@ fn a_path_with_dot_dot_from_a_subdirectory_is_scanned() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{args:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "x.txt:1 github-token\n",
-            "{args:?}"
-        );
+        assert_eq!(output.stdout_text(), "x.txt:1 github-token\n", "{args:?}");
     }
 }
 
@@ -278,7 +262,7 @@ fn glob_characters_in_a_path_argument_match_themselves() {
             }
             let output = scan(&env, &args);
             assert_eq!(output.status.code(), Some(1), "{args:?}");
-            assert_eq!(String::from_utf8_lossy(&output.stdout), rows, "{args:?}");
+            assert_eq!(output.stdout_text(), rows, "{args:?}");
         }
     }
 }

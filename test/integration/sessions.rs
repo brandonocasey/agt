@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::Env;
+use crate::support::{Env, OutputText};
 
 const SINCE: &str = "2026-02-15";
 
@@ -59,8 +59,8 @@ fn run(mut command: Command) -> (Option<i32>, String, String) {
     let output = command.output().expect("agt runs");
     (
         output.status.code(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
+        output.stdout_text(),
+        output.stderr_text(),
     )
 }
 
