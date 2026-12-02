@@ -604,3 +604,59 @@ fn retry_refuses_a_forgejo_target_without_calling_tea() {
     }
     assert!(posts(&env).is_empty());
 }
+
+#[test]
+fn retry_all_reruns_every_job_of_a_github_run_and_failed_names_the_default() {
+    let env = Env::new();
+    respond(
+        &env,
+        &github_post("repos/owner/repo/actions/runs/55/rerun"),
+        "{}",
+    );
+    respond(
+        &env,
+        &github_post("repos/owner/repo/actions/runs/55/rerun-failed-jobs"),
+        "{}",
+    );
+    for (flag, retried) in [("--all", "all_jobs"), ("--failed", "failed_jobs")] {
+        let output = ci(&env, &["retry", GITHUB_RUN, flag]);
+        assert!(output.status.success(), "{flag}: {}", output.stderr_text());
+        let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+        assert_eq!(done["retried"], retried, "{flag}");
+    }
+    assert_eq!(posts(&env).len(), 2);
+}
+
+#[test]
+fn retry_retries_the_failed_jobs_of_a_gitlab_pipeline_and_refuses_all() {
+    let env = Env::new();
+    let pipeline = "https://gitlab.example.test/group/sub/project/-/pipelines/77";
+    respond(
+        &env,
+        &gitlab_post("projects/group%2Fsub%2Fproject/pipelines/77/retry"),
+        r#"{"id": 77}"#,
+    );
+    let output = ci(&env, &["retry", pipeline]);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+    assert_eq!(
+        (done["retried"].as_str(), done["pipeline"].as_u64()),
+        (Some("failed_jobs"), Some(77))
+    );
+    let refused = ci(&env, &["retry", pipeline, "--all"]);
+    assert!(!refused.status.success());
+    assert_eq!(posts(&env).len(), 1);
+}
+
+#[test]
+fn retry_flags_are_refused_for_a_job_and_for_both_together() {
+    let env = Env::new();
+    for args in [
+        vec!["retry", GITHUB_JOB, "--all"],
+        vec!["retry", GITLAB_JOB, "--failed"],
+        vec!["retry", GITHUB_RUN, "--all", "--failed"],
+    ] {
+        assert!(!ci(&env, &args).status.success(), "{args:?}");
+    }
+    assert!(posts(&env).is_empty());
+}

@@ -159,12 +159,13 @@ enum Command {
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
     },
-    /// Retry a job, or rerun the failed jobs of a GitHub run.
+    /// Retry a job, or rerun the failed or all jobs of a GitHub run or GitLab pipeline.
     ///
     /// <TARGET> is one of:
     ///   a GitLab job URL or a job id (GitLab retries it)
     ///   a GitHub Actions job URL or a job id (GitHub reruns it)
-    ///   a GitHub Actions run URL (GitHub reruns its failed jobs)
+    ///   a GitHub Actions run URL (GitHub reruns its failed jobs; --all reruns every job)
+    ///   a GitLab pipeline URL (GitLab retries its failed jobs; --all is refused)
     ///
     /// A bare id is a job in the current repository's tracker (see --remote). Prints JSON that
     /// names what was retried. It writes to the host. It is refused offline, and when the
@@ -174,6 +175,12 @@ enum Command {
     Retry {
         #[arg(value_name = "TARGET")]
         target: String,
+        /// Rerun every job of a GitHub run, not only the failed ones.
+        #[arg(long, conflicts_with = "failed")]
+        all: bool,
+        /// Rerun only the failed jobs of a run or pipeline (the default for one).
+        #[arg(long)]
+        failed: bool,
         /// Tracker for a job id: a git remote name or `host/repo`.
         /// Default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
@@ -271,9 +278,19 @@ fn execute(cli: Cli) -> Result<Output> {
             let at = job::locate_with_index(&job, job_index, remote.as_deref())?;
             return Ok(Output::Text(job::log(&at, tail)?));
         }
-        Command::Retry { target, remote } => {
+        Command::Retry {
+            target,
+            all,
+            failed,
+            remote,
+        } => {
             let at = job::locate(&target, remote.as_deref())?;
-            return Ok(Output::Json(job::retry(&at)?));
+            let scope = match (all, failed) {
+                (true, _) => job::Scope::All,
+                (_, true) => job::Scope::Failed,
+                _ => job::Scope::Default,
+            };
+            return Ok(Output::Json(job::retry(&at, scope)?));
         }
     };
     Ok(Output::Exit(code))

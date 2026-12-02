@@ -92,6 +92,16 @@ impl Gitlab {
         ))
     }
 
+    /// Retries the failed jobs of the pipeline `pipeline`.
+    pub fn retry_pipeline(&self, base: &str, pipeline: u64) -> Result<Value> {
+        let transport: &dyn forge::transport::Transport = self.transport.as_ref();
+        transport.json(&Request::rest(
+            Method::Post,
+            format!("{base}/pipelines/{pipeline}/retry"),
+            None,
+        ))
+    }
+
     /// Whether the head pipeline of the MR `iid` tested `sha`; false without a pipeline.
     pub fn head_pipeline_runs(&self, base: &str, iid: u64, sha: &str) -> Result<bool> {
         let request = self.merge_request(base, iid)?;
