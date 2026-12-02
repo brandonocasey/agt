@@ -250,7 +250,7 @@ pub fn merge(
         }
         Some(How::Merge) | None => {}
     }
-    // Send both names. GitLab before 17.11 reads only the old one and merges at once without it.
+    // Send both names. GitLab before 17.11 reads only `merge_when_pipeline_succeeds` and merges at once without it.
     if auto {
         body["merge_when_pipeline_succeeds"] = json!(true);
         body["auto_merge"] = json!(true);

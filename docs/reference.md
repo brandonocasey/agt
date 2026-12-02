@@ -1661,15 +1661,24 @@ PR that can merge now at once, as gh does, unless its base branch requires a mer
 auto-merge queues it; GitLab cannot rebase, and refuses `--method merge` on an MR with squash on, which GitLab would squash).
 
 GitHub may report the merge state as `unknown` right after checks finish.
-If the base has no merge queue, agt reads the PR again: up to five times, two seconds apart, 15 seconds in all.
-If it is still `unknown`, agt asks for auto-merge and adds that to GitHub's error.
+If it is `unknown` and the base has no merge queue, agt reads the PR again.
+It reads up to five times, two seconds apart, 15 seconds in all.
 `auto-merge on` does the same.
 
-Plain `merge` without `--auto` on a PR whose base requires a merge queue also queues it this way, so it needs `--method`.
-GitLab sends `auto_merge` and the older `merge_when_pipeline_succeeds` together, so a host before 17.11 never merges at once.
-`auto-merge off` calls `cancel_auto_merge`, or `cancel_merge_when_pipeline_succeeds` when the host answers 404.
+If it is still `unknown`, agt asks for auto-merge.
+When GitHub refuses, agt adds to the error that the merge state was not computed.
 
-`update --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found. `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
+Plain `merge` without `--auto` queues a PR whose base requires a merge queue.
+It needs `--method` unless auto-merge is already on.
+
+GitLab sends `auto_merge` and `merge_when_pipeline_succeeds` together.
+A host before 17.11 then never merges at once.
+`auto-merge off` calls `cancel_auto_merge`.
+When the host answers 404, it calls `cancel_merge_when_pipeline_succeeds`.
+
+`update --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found.
+
+`create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
 
 `update --base` retargets the PR/MR and refuses a merged one before changing anything. GitHub and Forgejo send the base in its own request first. A refused base leaves the other fields unchanged.
 
