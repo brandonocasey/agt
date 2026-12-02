@@ -609,9 +609,9 @@ fn gitlab_paginates_children_and_rejects_repeated_cursors() {
         "-f",
         "iid=1",
         "-f",
-        "after=next",
-        "-f",
         "query=IssueHierarchy",
+        "-f",
+        "after=next",
     ];
     env.respond(initial, &page(2, true).to_string());
     env.respond(next, &page(3, false).to_string());

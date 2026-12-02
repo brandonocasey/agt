@@ -1870,7 +1870,7 @@ fn github_upload_says_which_token_it_needs_when_refused() {
     );
     let message = err(&env, &["upload", "my shot [1].PNG"]);
     assert!(message.contains("need a user token"), "{message}");
-    assert!(!message.contains("not authenticated"), "{message}");
+    assert!(!message.contains("auth login"), "{message}");
 }
 
 #[test]
@@ -2014,7 +2014,10 @@ fn upload_names_a_logged_out_glab_as_other_commands_do() {
         "glab: 401 Unauthorized (HTTP 401)",
     );
     let message = err(&env, &["upload", "a.png"]);
-    assert!(message.contains("glab is not authenticated"), "{message}");
+    assert!(
+        message.contains("glab auth login --hostname gitlab.com"),
+        "{message}"
+    );
     assert!(message.contains("upload of a.png failed"), "{message}");
 }
 

@@ -108,7 +108,7 @@ pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
                 if !done.is_empty() {
                     output::print(Output::Json(Value::Array(done)))?;
                 }
-                // The cause stays first: `explain` names a missing or logged-out gh/glab from it.
+                // The cause comes first, with the login or install hint it carries.
                 return fail(format!("{}\nupload of {} failed", error.0, image.name));
             }
         }

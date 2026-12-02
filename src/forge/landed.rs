@@ -7,7 +7,7 @@ use crate::core::config::{Config, Kind};
 use crate::core::error::{Error, Result};
 use crate::forge::select::{self, Selected};
 use crate::forge::service::{self, Pagination, Request, Var};
-use crate::forge::transport::{Transport, TransportError};
+use crate::forge::transport::{GraphqlPager, Transport, TransportError};
 use crate::forge::{self, PullNode, encode, forgejo, github, gitlab, hosts};
 use crate::git::Repo;
 use crate::store::model::{Forge, ReviewState};
@@ -197,31 +197,25 @@ impl Source {
     /// `branch` limits the list to one source branch in every state; `None` lists the open ones.
     fn github(&self, transport: &dyn Transport, branch: Option<&str>) -> Result<Vec<Pull>> {
         let (owner, name) = forge::split_repo(&self.repo);
+        let mut vars = vec![Var::text("owner", owner), Var::text("name", name)];
+        match branch {
+            Some(branch) => {
+                vars.push(Var::text("branch", branch));
+                vars.push(Var::text("query", GITHUB_QUERY));
+            }
+            None => vars.push(Var::text("query", GITHUB_OPEN_QUERY)),
+        }
+        let mut pager = GraphqlPager::new(transport, Forge::Github, "cursor", vars);
         let mut pulls = Vec::new();
-        let mut cursor: Option<String> = None;
         loop {
-            let mut vars = vec![Var::text("owner", owner), Var::text("name", name)];
-            match branch {
-                Some(branch) => {
-                    vars.push(Var::text("branch", branch));
-                    vars.push(Var::text("query", GITHUB_QUERY));
-                }
-                None => vars.push(Var::text("query", GITHUB_OPEN_QUERY)),
-            }
-            if let Some(cursor) = &cursor {
-                vars.push(Var::text("cursor", cursor.clone()));
-            }
-            let response = transport.json(&Request::graphql(vars))?;
+            let response = pager.read()?;
             let page = response
                 .pointer("/data/repository/pullRequests")
                 .ok_or_else(|| Error("GitHub returned no pull requests".into()))?;
             for node in page["nodes"].as_array().into_iter().flatten() {
                 pulls.push(github_pull(node)?);
             }
-            cursor = (page.pointer("/pageInfo/hasNextPage") == Some(&Value::Bool(true)))
-                .then(|| forge::text(page, "/pageInfo/endCursor"))
-                .flatten();
-            if cursor.is_none() {
+            if !pager.advance(page)? {
                 return Ok(pulls);
             }
         }

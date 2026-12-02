@@ -4,12 +4,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::support::forge::argv::tea_get;
 use crate::support::forge::forgejo;
-use crate::support::process;
+use crate::support::process::{self, output_within};
 use crate::support::{Env, Sealed, backup_path, proc_start, read_backup, strs, unix_now};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -88,13 +89,14 @@ impl Site {
 
     fn agt_in(&self, dir: &Path, args: &[&str]) -> Output {
         let now = i64::try_from(unix_now()).unwrap() + self.days_on * 86_400;
-        self.env
-            .bin(dir)
-            .env("AGT_NOW", now.to_string())
-            .args(["cleanup", "--only", "worktrees"])
-            .args(args)
-            .output()
-            .unwrap()
+        output_within(
+            self.env
+                .bin(dir)
+                .env("AGT_NOW", now.to_string())
+                .args(["cleanup", "--only", "worktrees"])
+                .args(args),
+            Duration::from_secs(30),
+        )
     }
 
     /// The report of the one repository, after `agt cleanup --only worktrees <args>` in the main checkout.
@@ -497,6 +499,27 @@ fn pull_requests_are_read_to_the_last_page() {
 
     let report = site.run(&["--yes"]);
     assert_eq!(report["deleted"][0]["verdict"], "squash-merged");
+}
+
+#[test]
+fn a_pull_request_list_that_repeats_its_cursor_is_an_unknown_verdict() {
+    let site = Site::new();
+    site.branch("stuck");
+    site.squash("stuck");
+    site.pages("stuck", None, &[], Some("c1"));
+    site.pages("stuck", Some("c1"), &[], Some("c1"));
+
+    let report = site.run(&["--yes"]);
+    let row = site.kept(&report, "stuck");
+    assert_eq!(row["verdict"], "unknown");
+    assert!(
+        row["reason"]
+            .as_str()
+            .unwrap()
+            .contains("repeated a page cursor"),
+        "{row}"
+    );
+    assert_eq!(site.branches(), ["main", "stuck"]);
 }
 
 #[test]

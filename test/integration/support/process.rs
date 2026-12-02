@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::{Env, executable};
@@ -113,4 +115,25 @@ pub fn assert_signal_kills_the_tool(mut agt: std::process::Child, signal: i32, p
         Some(signal)
     );
     assert_gone(pid);
+}
+
+/// Runs `command` to the end and returns its output. Past `limit`, it kills the process and
+/// panics, so a hang fails the test.
+pub fn output_within(command: &mut Command, limit: Duration) -> Output {
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = i32::try_from(child.id()).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || sender.send(child.wait_with_output()));
+    match receiver.recv_timeout(limit) {
+        Ok(output) => output.unwrap(),
+        Err(_) => {
+            // SAFETY: plain kill(2) of the agt process this function started.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("{command:?} still ran after {limit:?}");
+        }
+    }
 }

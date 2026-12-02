@@ -136,31 +136,13 @@ impl Request {
 /// How a service pages a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pagination {
-    /// GraphQL `pageInfo` cursors, which the service's own fetch follows.
+    /// GraphQL `pageInfo` cursors.
     GraphqlCursor,
     /// The CLI joins the pages (`--paginate`).
     CliPaginate,
     /// `limit` and `page` query parameters, for a CLI with no `--paginate`; a page shorter than
     /// the size is the last.
     PageNumbers(usize),
-    /// A `Link: <url>; rel="next"` header.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "no service uses it yet; the pager tests build it")
-    )]
-    LinkHeader,
-    /// A JSON pointer to the next page's URL in the body.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "no service uses it yet; the pager tests build it")
-    )]
-    NextUrlInBody(&'static str),
-    /// A response header holding the token for the next page.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "no service uses it yet; the pager tests build it")
-    )]
-    ContinuationHeader(&'static str),
 }
 
 /// How a service takes in-diff comments, with the calls that fit it.
@@ -402,6 +384,12 @@ pub struct Kind {
     pub key_prefix: &'static str,
     /// The command line tool that talks to the service: `gh`, `glab`, `tea`.
     pub tool: &'static str,
+    /// Where the tool is installed from.
+    pub install: &'static str,
+    /// The tool's subcommand that logs in: `auth login`, `login add`.
+    pub login: &'static str,
+    /// What precedes the host in the login command's argument.
+    pub login_host: &'static str,
     /// Path segment of a PR/MR URL between the repository and the number.
     pub url_marker: &'static str,
     /// Path segment of a pipeline URL between the repository and the number, if it has pipelines.
@@ -417,6 +405,17 @@ pub struct Kind {
     pub connect: fn(&str) -> Box<dyn ReviewService>,
     pub issue_caps: &'static IssueCaps,
     pub connect_issue: fn(&str) -> Box<dyn IssueService>,
+}
+
+impl Kind {
+    /// The command that logs the tool in, to `host` when given.
+    pub fn login_command(&self, host: Option<&str>) -> String {
+        let (tool, login) = (self.tool, self.login);
+        match host {
+            Some(host) => format!("{tool} {login} {}{host}", self.login_host),
+            None => format!("{tool} {login}"),
+        }
+    }
 }
 
 pub const SERVICES: &[Kind] = &[

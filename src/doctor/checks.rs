@@ -102,24 +102,24 @@ fn tools() -> Vec<Row> {
         ),
         None => Row::fail("git", "not found", "install git 2.38 or newer"),
     });
-    for (name, cli, hint) in [
+    let forge_tools = [
+        (Forge::Github, gh()),
+        (Forge::Gitlab, glab()),
+        (Forge::Forgejo, tea()),
+    ]
+    .map(|(forge, cli)| {
+        let kind = service::kind(forge);
         (
-            service::kind(Forge::Github).tool,
-            gh(),
-            "install the GitHub CLI: https://cli.github.com",
-        ),
-        (
-            service::kind(Forge::Gitlab).tool,
-            glab(),
-            "install the GitLab CLI: https://gitlab.com/gitlab-org/cli",
-        ),
-        (
-            service::kind(Forge::Forgejo).tool,
-            tea(),
-            "install the Gitea CLI: https://gitea.com/gitea/tea",
-        ),
-        ("mise", mise(), "install mise: https://mise.jdx.dev"),
-    ] {
+            kind.tool,
+            cli,
+            format!("install {}: {}", kind.tool, kind.install),
+        )
+    });
+    for (name, cli, hint) in forge_tools.into_iter().chain([(
+        "mise",
+        mise(),
+        "install mise: https://mise.jdx.dev".to_owned(),
+    )]) {
         rows.push(match version(&cli) {
             Some(found)
                 if name == service::kind(Forge::Forgejo).tool && !at_least(&found, MIN_TEA) =>
@@ -188,20 +188,6 @@ fn tea_login(host: Option<&str>) -> Result<String, Option<String>> {
     }
 }
 
-fn login_hint(forge: Forge, host: Option<&str>) -> String {
-    let name = service::kind(forge).tool;
-    if forge == Forge::Forgejo {
-        return match host {
-            Some(host) => format!("{name} login add --url https://{host}"),
-            None => format!("{name} login add"),
-        };
-    }
-    match host {
-        Some(host) => format!("{name} auth login --hostname {host}"),
-        None => format!("{name} auth login"),
-    }
-}
-
 fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
     if Offline::current().is_set() {
         return vec![Row::ok("auth", "skipped: offline")];
@@ -220,9 +206,9 @@ fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
                 format!("no gh, glab or tea login for {host}; forge features unavailable"),
                 format!(
                     "{}, {} or {}",
-                    login_hint(Forge::Github, Some(host)),
-                    login_hint(Forge::Gitlab, Some(host)),
-                    login_hint(Forge::Forgejo, Some(host))
+                    service::kind(Forge::Github).login_command(Some(host)),
+                    service::kind(Forge::Gitlab).login_command(Some(host)),
+                    service::kind(Forge::Forgejo).login_command(Some(host))
                 ),
             ),
             Some(forge) => match login(forge, Some(host)) {
@@ -236,7 +222,7 @@ fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
                         service::kind(forge).tool,
                         why.unwrap_or("not installed".into())
                     ),
-                    login_hint(forge, Some(host)),
+                    service::kind(forge).login_command(Some(host)),
                 ),
             },
         });
@@ -249,7 +235,11 @@ fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
         // A missing CLI is already a warning in the tools rows.
         match login(forge, None) {
             Ok(account) => rows.push(Row::ok(&name, format!("logged in as {account}"))),
-            Err(Some(why)) => rows.push(Row::warn(&name, why, login_hint(forge, None))),
+            Err(Some(why)) => rows.push(Row::warn(
+                &name,
+                why,
+                service::kind(forge).login_command(None),
+            )),
             Err(None) => {}
         }
     }

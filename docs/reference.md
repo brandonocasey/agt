@@ -1441,6 +1441,8 @@ A commit is a target, so you can follow a push without a PR:
 - `GROUP/PROJECT@SHA` waits on the pipelines of that commit on GitLab.
 - `@SHA` waits on the commit in the current repository's tracker (GitHub, GitLab or Forgejo).
 
+`@HEAD` names the commit checked out in the current repository. It follows any target: `#42@HEAD`, `OWNER/REPO@HEAD` or `@HEAD`.
+
 A path of three or more parts is GitLab.
 A path of two parts uses the forge of the current repository's tracker for it. Without one, it is GitHub.
 A commit with no checks is pending for the first 120 seconds of the wait. After that it is blocked.
@@ -1449,14 +1451,14 @@ Older superseded pipelines do not count.
 
 A GitHub Actions run URL waits on that run's jobs and takes no `@SHA`.
 The URL is `https://github.com/OWNER/REPO/actions/runs/N`.
-Only `/job/ID`, `/attempts/N`, a slash, a query or a fragment may follow.
+Only `/job/ID` or `/jobs/ID`, `/attempts/N`, a slash, a query or a fragment may follow.
 A run that has not completed stays pending while its jobs so far passed.
 A failed job ends the wait.
 
 Without `@SHA` on a PR, MR or pipeline the head read by the first
-poll is pinned, and a later head is a change. `@SHA` on a PR or MR target is for right after a
-push: the target stays pending (`waiting_for_pipeline`) until the head and, on GitLab, a pipeline
-(or merged-results pipeline) is on that commit. `@SHA` may be abbreviated to 7 or more hex
+poll is pinned, and a later head is a change. `@SHA` or `@HEAD` on a PR or MR target is for right after a
+push. The target stays pending (`waiting_for_pipeline`) until the head is on that commit. On GitLab,
+a pipeline (or merged-results pipeline) must also be on that commit. `@SHA` may be abbreviated to 7 or more hex
 digits, any case; it matches the head it is a prefix of and is pinned to that full SHA. A shorter
 `@SHA` must equal the head, since it could also prefix the old head and pass the wrong commit.
 
@@ -1515,18 +1517,18 @@ It keeps tabs and newlines, and turns a lone carriage return into a line break.
 `<JOB>` is one of:
 
 - a GitLab job URL (`https://HOST/GROUP/PROJECT/-/jobs/N`)
-- a GitHub Actions job URL (`.../actions/runs/N/job/M`)
+- a GitHub Actions job URL (`.../actions/runs/N/job/M` or `.../actions/runs/N/jobs/M`)
 - a Forgejo/Gitea Actions job URL (`.../actions/runs/N/jobs/M`) or relative link (`/OWNER/REPO/actions/runs/N/jobs/M`)
 - a Forgejo/Gitea run number and 0-based job index (`RUN/JOB_INDEX` or `RUN JOB_INDEX`)
 - a job id in the current repository's tracker (as for `wait`, `--remote` picks it)
 
-An unknown job exits 2, and a run is not a job.
+An unknown job exits 2, and a run is not a job. A URL of another shape exits 2 and lists the accepted shapes.
 
 `retry <TARGET>` prints JSON that names what was retried.
 The target is one of:
 
 - a GitLab job URL, which starts that job again
-- a GitHub Actions job URL, which reruns that job
+- a GitHub Actions job URL (`/job/M` or `/jobs/M`), which reruns that job
 - a GitHub Actions run URL, which reruns the failed jobs of that run
 - a job id, as for `log`
 
@@ -1587,7 +1589,7 @@ and the Forgejo API description. No test ran a real `tea` or Forgejo host; the t
 
 `agt pr` is one GitHub/GitLab/Forgejo-neutral command for the PR/MR of the current repository; the forge
 comes from the tracker of the `origin` remote (or the tracker `--remote <name|host/repo>`, or a PR/MR URL, names; see
-[Issues](#issues)), and `gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in. `create`, `update`,
+[Issues](#issues)), and `gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in. A forge call that fails with HTTP 401 or a missing login ends with the exact login command: `gh auth login --hostname HOST`, `glab auth login --hostname HOST` or `tea login add --url https://HOST`. A call whose tool is missing says where to install it. `agt issue`, `agt review` and `agt ci` do the same. `create`, `update`,
 `merge`, `auto-merge` and `upload` are refused when `push` was set to `off` for the tracker. `--local` works on local branches with no forge. It is global, never
 automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Output is JSON.
 

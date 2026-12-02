@@ -262,13 +262,8 @@ mod tests {
         fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
             self.calls.borrow_mut().push(request.clone());
             Ok(Response {
-                headers: Vec::new(),
                 body: self.body.clone(),
             })
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
         }
     }
 

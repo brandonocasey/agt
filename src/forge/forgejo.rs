@@ -30,6 +30,9 @@ pub const KIND: Kind = Kind {
     head_ref_prefix: "refs/pull/",
     key_prefix: "fg",
     tool: "tea",
+    install: "https://gitea.com/gitea/tea",
+    login: "login add",
+    login_host: "--url https://",
     url_marker: "/pulls/",
     pipeline_marker: Some("/actions/runs/"),
     commit_marker: "/commit/",
@@ -811,10 +814,6 @@ mod tests {
             crate::forge::transport::TransportError,
         > {
             unreachable!("a builder sends nothing")
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
         }
     }
 }

@@ -243,13 +243,8 @@ mod tests {
         fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
             assert_eq!(request.method, Method::Get);
             Ok(Response {
-                headers: Vec::new(),
                 body: json!([{"id": 4, "name": "bug"}, {"id": 9, "name": "docs"}]),
             })
-        }
-
-        fn render(&self, _request: &Request) -> Vec<String> {
-            Vec::new()
         }
     }
 

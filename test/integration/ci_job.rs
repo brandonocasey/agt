@@ -10,6 +10,7 @@ use crate::support::{Env, args, strs};
 
 const GITLAB_JOB: &str = "https://gitlab.example.test/group/sub/project/-/jobs/9";
 const GITHUB_JOB: &str = "https://github.com/owner/repo/actions/runs/55/job/9";
+const GITHUB_JOBS_URL: &str = "https://github.com/owner/repo/actions/runs/55/jobs/9";
 const GITHUB_RUN: &str = "https://github.com/owner/repo/actions/runs/55";
 const FORGEJO_JOB: &str = "https://codeberg.org/o/r/actions/runs/4/jobs/1";
 const GITLAB_TRACE: &str = "projects/group%2Fsub%2Fproject/jobs/9/trace";
@@ -172,6 +173,54 @@ fn log_reads_a_github_job_with_a_gh_that_rejects_the_escape_flag() {
 }
 
 #[test]
+fn a_refused_login_names_the_login_command_for_the_host() {
+    let env = Env::new();
+    env.fail_call_with(
+        &strs(&glab_get(GITLAB_TRACE)),
+        "glab: 401 Unauthorized (HTTP 401)",
+    );
+    let output = ci(&env, &["log", GITLAB_JOB]);
+    assert!(
+        stderr(&output).contains("glab auth login --hostname gitlab.example.test"),
+        "{}",
+        stderr(&output)
+    );
+    env.fail_call_with(
+        &strs(&gh_raw(GITHUB_LOG)),
+        "gh: Requires authentication (HTTP 401)",
+    );
+    let output = ci(&env, &["log", GITHUB_JOB]);
+    assert!(
+        stderr(&output).contains("gh auth login --hostname github.com"),
+        "{}",
+        stderr(&output)
+    );
+    env.fail_call_with(&strs(&gh_raw(GITHUB_LOG)), "gh: Server Error (HTTP 500)");
+    let output = ci(&env, &["log", GITHUB_JOB]);
+    assert!(
+        !stderr(&output).contains("auth login"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_missing_forge_tool_says_where_to_install_it() {
+    let env = Env::new();
+    let output = env
+        .bin(&env.repo)
+        .args(["ci", "log", GITHUB_JOB])
+        .env("AGT_GH_BIN", env.path("no-such-gh"))
+        .output()
+        .unwrap();
+    assert!(
+        stderr(&output).contains("install gh from https://cli.github.com"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn log_of_an_unknown_job_exits_2_and_says_so() {
     let env = Env::new();
     env.fail_call_with(
@@ -255,8 +304,7 @@ fn log_takes_a_job_not_a_run_or_anything_else() {
 }
 
 /// Actions URLs that are no target. Nothing may be sent for them.
-const BAD_ACTIONS_URLS: [&str; 9] = [
-    "https://github.com/owner/repo/actions/runs/55/jobs/9",
+const BAD_ACTIONS_URLS: [&str; 8] = [
     "https://github.com/owner/repo/actions/runs/55/workflow",
     "https://github.com/owner/repo/actions/runs/55/job/9/extra",
     "https://github.com/owner/repo/actions/runs/55/attempts/x",
@@ -266,6 +314,47 @@ const BAD_ACTIONS_URLS: [&str; 9] = [
     "https://github.com/owner/repo/actions/runs/0/job/9",
     "https://github.com/owner/repo/actions/runs/55/job/0",
 ];
+
+#[test]
+fn log_and_retry_take_a_github_jobs_url_as_a_job() {
+    let env = Env::new();
+    respond(&env, &gh_raw(GITHUB_LOG), &lines(3));
+    let output = ci(&env, &["log", GITHUB_JOBS_URL]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), lines(3));
+    respond(
+        &env,
+        &github_post("repos/owner/repo/actions/jobs/9/rerun"),
+        "{}",
+    );
+    let output = ci(&env, &["retry", GITHUB_JOBS_URL]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let done: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(
+        (done["retried"].as_str(), done["id"].as_u64()),
+        (Some("job"), Some(9))
+    );
+}
+
+#[test]
+fn an_unknown_job_url_lists_the_accepted_shapes() {
+    let env = Env::new();
+    for command in ["log", "retry"] {
+        let output = ci(&env, &[command, "https://github.com/owner/repo/runs/9"]);
+        assert_eq!(output.status.code(), Some(2), "{command}");
+        let message = stderr(&output);
+        for shape in [
+            "https://github.com/OWNER/REPO/actions/runs/N/job/ID",
+            "https://github.com/OWNER/REPO/actions/runs/N/jobs/ID",
+            "https://HOST/GROUP/PROJECT/-/jobs/ID",
+            "https://HOST/OWNER/REPO/actions/runs/N/jobs/INDEX (Forgejo)",
+            "RUN/INDEX (Forgejo)",
+        ] {
+            assert!(message.contains(shape), "{command}: {message}");
+        }
+    }
+    assert!(env.forge_calls().is_empty());
+}
 
 #[test]
 fn retry_and_log_reject_an_actions_url_with_a_trailing_path_and_send_nothing() {

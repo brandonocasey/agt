@@ -462,6 +462,41 @@ fn follows_the_check_rollup_pages() {
 }
 
 #[test]
+fn a_check_rollup_that_repeats_its_cursor_is_an_error() {
+    let stuck = open(&[run_node("a", "COMPLETED", Some("SUCCESS"))]).replace(
+        "\"hasNextPage\":false,\"endCursor\":null",
+        "\"hasNextPage\":true,\"endCursor\":\"c1\"",
+    );
+    // No HTTP status here, so the wait retries until the fifth failure in a row.
+    let steps: Vec<Step> = (0..5)
+        .flat_map(|_| [step("PullChecks", &stuck), step("cursor=c1", &stuck)])
+        .collect();
+    let outcome = run_with(
+        &steps,
+        GITHUB_TARGET,
+        &[
+            "--interval",
+            "0.001",
+            "--max-interval",
+            "0.002",
+            "--timeout",
+            "30",
+        ],
+        &[],
+    );
+    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.events[0]["reason"], "query_error");
+    assert!(
+        outcome.events[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("repeated a page cursor"),
+        "{}",
+        outcome.events[0]
+    );
+}
+
+#[test]
 fn reports_a_head_change() {
     let outcome = run(&[
         step("PullChecks", &open(&[run_node("t", "IN_PROGRESS", None)])),
@@ -1573,7 +1608,19 @@ fn the_count_resets_after_a_successful_poll() {
 #[test]
 fn five_transient_failures_in_a_row_are_a_query_error() {
     let steps: Vec<Step> = (0..5).map(|_| bad_gateway()).collect();
-    let outcome = run(&steps);
+    let outcome = run_with(
+        &steps,
+        GITHUB_TARGET,
+        &[
+            "--interval",
+            "0.001",
+            "--max-interval",
+            "0.002",
+            "--timeout",
+            "30",
+        ],
+        &[],
+    );
     assert_eq!(outcome.status, 2, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert_eq!(names(&outcome), ["initial", "final"]);
@@ -2656,6 +2703,26 @@ fn at_sha_waits_on_the_commit_of_the_current_repositorys_tracker() {
     assert_eq!(output.status.code(), Some(3));
 }
 
+#[test]
+fn at_head_waits_on_the_commit_checked_out_in_the_current_repository() {
+    let steps = [step(
+        "CommitChecks",
+        &commit(Some(&[run_node("test", "COMPLETED", Some("SUCCESS"))])),
+    )];
+    let scenario = Scenario::new(&steps);
+    scenario
+        .env
+        .git(&["remote", "add", "origin", GITHUB_ORIGIN]);
+    scenario.env.write("a.txt", "a");
+    let head = scenario.env.commit_all("one");
+    let mut args = vec!["@HEAD"];
+    args.extend(FAST);
+    let output = scenario.command(&args, &[]).output().unwrap();
+    let events = events(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert_eq!(events[0]["target"], format!("owner/repo@{head}"));
+}
+
 /// A pipeline of the commit, made by a push to `main`.
 fn commit_pipeline(id: u64, status: &str) -> Value {
     commit_pipeline_from(id, status, "main", "push")
@@ -3000,7 +3067,6 @@ fn a_run_with_no_job_is_judged_as_one_check() {
 #[test]
 fn an_actions_run_url_with_a_trailing_path_is_not_a_target() {
     for tail in [
-        "/jobs/9",
         "/workflow",
         "/job/9/extra",
         "/attempts/x",
