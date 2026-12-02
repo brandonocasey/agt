@@ -352,7 +352,7 @@ struct Opening<'a> {
     read_only: bool,
     scratch_git: bool,
     preview: bool,
-    /// A pure read: it pulls the PR/MR first when the local copy is stale.
+    /// A pure read: it pulls a stale PR/MR first, except for `status --all`.
     reading: bool,
     /// The run whose target the command works on, when it names one.
     run: Option<String>,
@@ -360,7 +360,8 @@ struct Opening<'a> {
     report: Option<&'a ReportArgs>,
 }
 
-/// The [`Ctx`] a command runs on, with the status target selected and a stale PR/MR pulled first.
+/// The [`Ctx`] a command runs on, with the status target selected. A read pulls a stale PR/MR
+/// first, except for `status --all`.
 fn open_ctx(selection: Selection, opening: Opening) -> Result<Ctx> {
     let mut ctx = Ctx::new(
         selection,

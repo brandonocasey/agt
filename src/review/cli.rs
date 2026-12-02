@@ -7,7 +7,7 @@ use crate::store::model::{
     CheckKind, Outcome, PassKind, Risk, Severity, Side, TaskType, ThreadType, Triage,
 };
 
-/// Which target a command works on; shared by `review`, `qa` and `status`.
+/// Which target a command works on, and the branch its merge-base is taken against.
 #[derive(Args, Clone)]
 pub struct Selection {
     /// Use this stored target key instead of the current branch.
