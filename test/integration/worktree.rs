@@ -2627,7 +2627,7 @@ fn with_unheld_tag() -> (Fixture, PathBuf) {
 }
 
 #[test]
-fn the_remote_check_never_prompts_and_leaves_no_process_behind() {
+fn the_remote_check_never_prompts() {
     for (own, expect) in [
         (None, "ssh -o BatchMode=yes -o ConnectTimeout=5"),
         (
@@ -2636,21 +2636,10 @@ fn the_remote_check_never_prompts_and_leaves_no_process_behind() {
         ),
     ] {
         let (f, _sub) = with_unheld_tag();
-        // A git that, asked to ls-remote, records its environment, starts a child that would
-        // outlive it (as ssh does) and then hangs.
-        let (record, child_pid) = (f.env.path("ls-remote-env"), f.env.path("child-pid"));
-        let path = f.env.git_wrapper(
-            "hanging-bin",
-            &format!(
-                "case \"$*\" in\n*ls-remote*)\n  env > '{}'\n  sleep 60 &\n  echo $! > '{}'\n  sleep 60\n  exit 0\n  ;;\nesac\n",
-                record.display(),
-                child_pid.display()
-            ),
-        );
+        let (path, record) = recording_ls_remote(&f);
         let mut command = f.env.bin(&f.env.repo);
         command
             .env("PATH", path)
-            .env("AGT_LS_REMOTE_TIMEOUT", "1")
             .env("GIT_ASKPASS", "/bin/would-block")
             .env("SSH_ASKPASS", "/bin/would-block")
             .args(["worktree", "remove", &f.wt.to_string_lossy()]);
@@ -2658,10 +2647,7 @@ fn the_remote_check_never_prompts_and_leaves_no_process_behind() {
             Some(own) => command.env("GIT_SSH_COMMAND", own),
             None => command.env_remove("GIT_SSH_COMMAND"),
         };
-        let started = std::time::Instant::now();
-        let output = command.output().unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
+        assert_eq!(command.output().unwrap().status.code(), Some(1));
         let seen = fs::read_to_string(&record).unwrap();
         for line in [
             "GIT_TERMINAL_PROMPT=0",
@@ -2673,8 +2659,25 @@ fn the_remote_check_never_prompts_and_leaves_no_process_behind() {
         ] {
             assert!(seen.lines().any(|l| l == line), "{line}\n{seen}");
         }
-        process::assert_gone(&child_pid);
     }
+}
+
+#[test]
+fn a_hanging_remote_check_times_out_and_leaves_no_process_behind() {
+    let (f, _sub) = with_unheld_tag();
+    let (path, child_pid) = hanging_ls_remote(&f);
+    let started = std::time::Instant::now();
+    let output = f
+        .env
+        .bin(&f.env.repo)
+        .env("PATH", path)
+        .env("AGT_LS_REMOTE_TIMEOUT", "1")
+        .args(["worktree", "remove", &f.wt.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
+    process::assert_gone_if_recorded(&child_pid);
 }
 
 #[test]
@@ -2707,15 +2710,7 @@ fn the_remote_check_picks_the_ssh_command_in_gits_order_and_quotes_git_ssh() {
         if let Some(configured) = configured {
             wgit(&f.env, &sub, &["config", "core.sshCommand", configured]);
         }
-        let record = f.env.path("ls-remote-env");
-        // A git that, asked to ls-remote, records its environment and advertises nothing.
-        let path = f.env.git_wrapper(
-            "recording-bin",
-            &format!(
-                "case \"$*\" in\n*ls-remote*) env > '{}'; exit 0 ;;\nesac\n",
-                record.display()
-            ),
-        );
+        let (path, record) = recording_ls_remote(&f);
         let mut run = f.env.bin(&f.env.repo);
         run.env("PATH", path)
             .args(["worktree", "remove", &f.wt.to_string_lossy()]);
@@ -2758,15 +2753,7 @@ fn the_remote_check_keeps_the_ssh_command_of_a_clone_whose_worktree_is_gone() {
             "../gone",
         ],
     );
-    let record = f.env.path("ls-remote-env");
-    // A git that, asked to ls-remote, records its environment and advertises nothing.
-    let path = f.env.git_wrapper(
-        "recording-bin",
-        &format!(
-            "case \"$*\" in\n*ls-remote*) env > '{}'; exit 0 ;;\nesac\n",
-            record.display()
-        ),
-    );
+    let (path, record) = recording_ls_remote(&f);
     let mut run = f.env.bin(&f.env.repo);
     run.env("PATH", path)
         .env_remove("GIT_SSH_COMMAND")
@@ -2776,6 +2763,20 @@ fn the_remote_check_keeps_the_ssh_command_of_a_clone_whose_worktree_is_gone() {
     let seen = fs::read_to_string(&record).unwrap();
     let line = "GIT_SSH_COMMAND=deploy-ssh -i key -o BatchMode=yes -o ConnectTimeout=5";
     assert!(seen.lines().any(|l| l == line), "{line}\n{seen}");
+}
+
+/// A `PATH` whose git, asked to ls-remote, records its environment and advertises nothing.
+/// Also returns the file it records to.
+fn recording_ls_remote(f: &Fixture) -> (String, PathBuf) {
+    let record = f.env.path("ls-remote-env");
+    let path = f.env.git_wrapper(
+        "recording-bin",
+        &format!(
+            "case \"$*\" in\n*ls-remote*) env > '{}'; exit 0 ;;\nesac\n",
+            record.display()
+        ),
+    );
+    (path, record)
 }
 
 /// A `PATH` whose git, asked to ls-remote, starts a child (as ssh is) and then hangs, and the

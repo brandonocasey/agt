@@ -97,7 +97,7 @@ pub fn assert_gone(file: &Path) {
 }
 
 /// Like [`assert_gone`], but passes when `file` is never written.
-/// A tool killed at a sub-second deadline can die before it records its child.
+/// A tool killed at a short deadline can die before it records its child.
 pub fn assert_gone_if_recorded(file: &Path) {
     wait_gone(file);
 }
