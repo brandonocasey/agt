@@ -90,9 +90,21 @@ pub fn wait_for_cwd(pid: u32, dir: &Path) {
     });
 }
 
-/// Waits up to 5 seconds for the process whose pid is in `file` to exit, and fails if it runs on.
-/// A file still unwritten then passes, since the tool was killed before it recorded the process.
+/// Waits up to 5 seconds for the process whose pid is in `file` to exit, and fails if it runs on
+/// or `file` is never written.
 pub fn assert_gone(file: &Path) {
+    assert!(wait_gone(file), "no pid was written to {}", file.display());
+}
+
+/// Like [`assert_gone`], but passes when `file` is never written: a tool killed at a sub-second
+/// deadline can die before it records its child.
+pub fn assert_gone_if_recorded(file: &Path) {
+    wait_gone(file);
+}
+
+/// Waits up to 5 seconds for the process whose pid is in `file` to exit, and returns `false` when
+/// `file` stays unwritten. A process still running then is killed and the test fails.
+fn wait_gone(file: &Path) -> bool {
     let mut pid = None;
     for _ in 0..100 {
         pid = pid.or_else(|| read_pid(file));
@@ -100,12 +112,12 @@ pub fn assert_gone(file: &Path) {
         if let Some(pid) = pid
             && unsafe { libc::kill(pid, 0) } != 0
         {
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let Some(pid) = pid else {
-        return;
+        return false;
     };
     // SAFETY: plain kill(2) of a process this test started.
     unsafe { libc::kill(pid, libc::SIGKILL) };

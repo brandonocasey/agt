@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::issue_read::synced;
 use crate::support::issue::{Github, Gitlab, IssueFake, NOW, Spec};
-use crate::support::process::{assert_gone, assert_signal_kills_the_tool, slow_tool};
+use crate::support::process::{assert_gone_if_recorded, assert_signal_kills_the_tool, slow_tool};
 use crate::support::{Env, OutputText};
 
 type Fake<'a> = &'a dyn IssueFake;
@@ -228,7 +228,7 @@ fn a_slow_forge_is_killed_at_the_cap(fake: Fake) {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, local.stdout);
     assert!(skipped_reason(&output).contains("timed out"));
-    assert_gone(&pid);
+    assert_gone_if_recorded(&pid);
 }
 
 #[test]

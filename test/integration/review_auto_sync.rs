@@ -13,7 +13,7 @@ use crate::auto_sync::{LOCAL, SKIPPED, skipped_reason};
 use crate::support::forge::argv::tea_get;
 use crate::support::forge::{assert_read_only, forgejo, github};
 use crate::support::issue::NOW;
-use crate::support::process::{assert_gone, slow_tool};
+use crate::support::process::{assert_gone, assert_gone_if_recorded, slow_tool};
 use crate::support::scenario::Setup;
 use crate::support::{Env, OutputText, executable, strs};
 
@@ -302,7 +302,7 @@ fn a_slow_tea_is_killed_for_a_review_read() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, local.stdout);
     assert!(skipped_reason(&output).contains("timed out"));
-    assert_gone(&pid);
+    assert_gone_if_recorded(&pid);
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn a_slow_forge_is_killed_for_a_review_read() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, local.stdout);
     assert!(skipped_reason(&output).contains("timed out"));
-    assert_gone(&pid);
+    assert_gone_if_recorded(&pid);
 }
 
 /// The directory under `root` that holds target documents.
@@ -989,5 +989,5 @@ fn automatic_publication_failure_obeys_one_deadline() {
     assert!(ended["ended_at"].is_string());
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(output.stderr_text().matches("sync skipped").count(), 1);
-    assert_gone(&pid);
+    assert_gone_if_recorded(&pid);
 }
