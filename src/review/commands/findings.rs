@@ -248,7 +248,9 @@ pub(super) fn author(
     let identity = args
         .identity
         .clone()
-        .or(stored.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()))
+        .or_same_harness(
+            stored.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()),
+        )
         .or_current_environment();
     Ok(Author::Agent {
         model: identity.model.ok_or_else(|| needs("--model"))?,

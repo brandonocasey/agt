@@ -1193,6 +1193,90 @@ fn the_agent_identity_env_fills_what_flags_leave() {
     assert_eq!(who["model"], "m-env", "{who}");
 }
 
+/// Stores reviewer r1 for a run's second pass, after the first pass stored `first`.
+fn second_pass_reviewer(env: &Env, first: &str, second: &str) -> Value {
+    let started = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        first,
+    );
+    let run = started["run"].as_str().unwrap().to_owned();
+    let pass = started["pass"]["id"].as_str().unwrap().to_owned();
+    env.run(&["pass", "end", "--run", &run, "--pass", &pass]);
+    let next = env.run_stdin(
+        &[
+            "pass",
+            "start",
+            "--run",
+            &run,
+            "--kind",
+            "fix-check",
+            "--reviewers",
+            "-",
+        ],
+        second,
+    );
+    next["pass"]["reviewers"][0].clone()
+}
+
+const CLAUDE_R1: &str = r#"[{"id":"r1","model":"m1","harness":"claude-code","effort":"high","harness_version":"2.1.0","session":"S1"}]"#;
+
+#[test]
+fn a_reviewer_of_another_harness_does_not_inherit_the_stored_identity_fields() {
+    let env = changed_branch();
+    let reviewer = second_pass_reviewer(
+        &env,
+        CLAUDE_R1,
+        r#"[{"id":"r1","model":"m2","harness":"codex"}]"#,
+    );
+    assert_eq!(reviewer["harness"], "codex", "{reviewer}");
+    assert_eq!(reviewer["model"], "m2", "{reviewer}");
+    assert_eq!(reviewer["effort"], "default", "{reviewer}");
+    assert!(reviewer["harness_version"].is_null(), "{reviewer}");
+    assert!(reviewer["session"].is_null(), "{reviewer}");
+}
+
+#[test]
+fn a_reviewer_of_the_same_harness_still_inherits_the_stored_identity_fields() {
+    let env = changed_branch();
+    let reviewer = second_pass_reviewer(
+        &env,
+        CLAUDE_R1,
+        r#"[{"id":"r1","model":"m2","harness":"claude-code"}]"#,
+    );
+    assert_eq!(reviewer["effort"], "high", "{reviewer}");
+    assert_eq!(reviewer["harness_version"], "2.1.0", "{reviewer}");
+    assert_eq!(reviewer["session"], "S1", "{reviewer}");
+}
+
+#[test]
+fn a_comment_signed_with_a_reviewer_of_another_harness_inherits_none_of_its_fields() {
+    let env = changed_branch();
+    let first = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        CLAUDE_R1,
+    );
+    let run = first["run"].as_str().unwrap().to_owned();
+    let pass = first["pass"]["id"].as_str().unwrap().to_owned();
+    let reviewer = format!("{run}.{pass}.r1");
+    let commented = env.run(&[
+        "comment",
+        "--body",
+        "x",
+        "--reviewer",
+        &reviewer,
+        "--model",
+        "m2",
+        "--harness",
+        "codex",
+    ]);
+    let author = &commented["thread"]["comments"][0]["author"];
+    assert_eq!(author["harness"], "codex", "{author}");
+    assert_eq!(author["model"], "m2", "{author}");
+    assert_eq!(author["effort"], "default", "{author}");
+    assert!(author["harness_version"].is_null(), "{author}");
+    assert!(author["session"].is_null(), "{author}");
+}
+
 #[test]
 fn a_stored_reviewer_beats_the_env_for_the_agent_identity() {
     let env = changed_branch();
