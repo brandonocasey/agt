@@ -229,6 +229,9 @@ pub enum PassAction {
         /// (run-level, like `--task-type`).
         #[arg(long, value_name = "ISSUE")]
         issue: Option<String>,
+        /// A commit of the target's range this pass counts as reviewed (repeatable).
+        #[arg(long, value_name = "SHA", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        cover: Vec<String>,
         /// Print which of the requested commits earlier passes already reviewed, and start
         /// nothing.
         #[arg(long)]

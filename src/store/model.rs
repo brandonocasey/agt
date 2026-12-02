@@ -509,6 +509,10 @@ pub struct Pass {
     pub tree: String,
     pub dirty: bool,
     pub commits: Vec<CommitPatch>,
+    /// Commits of the target's range that `pass start --cover` named. The pass did not walk
+    /// their diffs itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covered: Vec<CommitPatch>,
     pub range_patch_id: Option<String>,
     pub head_patch_id: Option<String>,
     /// The pass started after the target merge-base and did not continue a whole-branch pass:
@@ -524,6 +528,13 @@ pub struct Pass {
     /// Risk tier of the head this pass reviewed; per pass, because a new head can change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk: Option<Risk>,
+}
+
+impl Pass {
+    /// The commits the pass read: its own and the ones `--cover` named.
+    pub fn read_commits(&self) -> impl Iterator<Item = &CommitPatch> {
+        self.commits.iter().chain(&self.covered)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ValueEnum)]

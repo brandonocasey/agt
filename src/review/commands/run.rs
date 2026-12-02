@@ -342,7 +342,7 @@ pub(super) fn pass_dry_run(
         ctx.check_first(&plan.scope, |target| check_pass_start(target, run_id, meta))?;
     }
     let already_reviewed = overlap(ctx, &plan, run_id, kind)?;
-    Ok(json!({
+    let mut view = json!({
         "target": plan.scope.key,
         "run": run_id,
         "dry_run": true,
@@ -351,7 +351,11 @@ pub(super) fn pass_dry_run(
         "partial": plan.partial,
         "commit_count": plan.commits.len(),
         "already_reviewed": already_reviewed,
-    }))
+    });
+    if !meta.covered.is_empty() {
+        view["covered_count"] = json!(meta.covered.len());
+    }
+    Ok(view)
 }
 
 /// The optional inputs of `pass start`: `task_type`, `implementer` and `issue` belong to the run,
@@ -363,6 +367,8 @@ pub(super) struct PassMeta {
     /// The host key of the issue, once `with_issue` resolved it.
     issue: Option<String>,
     reviewers: Vec<ReviewerInput>,
+    /// The commits `--cover` named, once `with_cover` resolved them.
+    covered: Vec<CommitPatch>,
 }
 
 impl PassMeta {
@@ -377,6 +383,7 @@ impl PassMeta {
             implementer: implementer.map(implementer_name).transpose()?,
             issue: None,
             reviewers: Vec::new(),
+            covered: Vec::new(),
         })
     }
 
@@ -394,6 +401,49 @@ impl PassMeta {
     /// Resolves `--issue` to its host key; a bad key fails before anything is written.
     pub(super) fn with_issue(mut self, ctx: &Ctx, issue: Option<&str>) -> Result<Self> {
         self.issue = issue.map(|text| issue_key(ctx, text)).transpose()?;
+        Ok(self)
+    }
+
+    /// Resolves `--cover` to commits of the target's range. One outside it fails before any write.
+    pub(super) fn with_cover(
+        mut self,
+        ctx: &Ctx,
+        revs: &[String],
+        head: Option<&str>,
+    ) -> Result<Self> {
+        if revs.is_empty() {
+            return Ok(self);
+        }
+        let scope = ctx.scope_at(head)?;
+        let range = range_text(&scope);
+        let commits = ctx.repo.commits(scope.base.as_deref(), &scope.head)?;
+        if commits.is_empty() {
+            let why = if ctx.is_default_branch(&scope)? {
+                format!("{} is the default branch", scope.key)
+            } else {
+                format!("{} has none", scope.key)
+            };
+            return fail(format!(
+                "--cover needs a target with commits to review; {why}, so its range {range} is empty"
+            ));
+        }
+        for rev in revs {
+            let sha = ctx.repo.commit(rev).map_err(|cause| {
+                Error(format!(
+                    "--cover {rev} is not a commit of {range}: {}",
+                    cause.0
+                ))
+            })?;
+            let Some(commit) = commits.iter().find(|commit| commit.sha == sha) else {
+                return fail(not_coverable(ctx, &scope, rev, &sha)?);
+            };
+            if !self.covered.iter().any(|known| known.sha == sha) {
+                self.covered.push(CommitPatch {
+                    sha,
+                    patch_id: commit.patch_id.clone(),
+                });
+            }
+        }
         Ok(self)
     }
 
@@ -465,6 +515,33 @@ impl PassMeta {
     }
 }
 
+/// Why `--cover <rev>`, which resolved to `sha`, names no commit `--cover` can take: a merge
+/// inside `scope`'s range, or a commit outside it.
+fn not_coverable(ctx: &Ctx, scope: &Scope, rev: &str, sha: &str) -> Result<String> {
+    let range = range_text(scope);
+    let before_base = match scope.base.as_deref() {
+        Some(base) => ctx.repo.is_ancestor(sha, base)?,
+        None => false,
+    };
+    if !before_base && ctx.repo.is_ancestor(sha, &scope.head)? {
+        return Ok(format!(
+            "--cover {rev} is a merge commit of {range}; name the non-merge commits it brings in"
+        ));
+    }
+    Ok(format!(
+        "--cover {rev} is not a commit of {range}; it must be a non-merge commit between the target's base and head"
+    ))
+}
+
+/// `scope`'s range as `base..head`, for messages.
+fn range_text(scope: &Scope) -> String {
+    format!(
+        "{}..{}",
+        scope.base.as_deref().unwrap_or_default(),
+        scope.head
+    )
+}
+
 pub(super) fn pass_start(
     ctx: &Ctx,
     run_id: &str,
@@ -522,6 +599,7 @@ pub(super) fn pass_start(
                     patch_id: commit.patch_id.clone(),
                 })
                 .collect(),
+            covered: meta.covered.clone(),
             range_patch_id,
             head_patch_id,
             partial,
@@ -616,6 +694,9 @@ pub(super) fn pass_view(pass: &Pass) -> Value {
     if let Some(fields) = view.as_object_mut() {
         fields.remove("commits");
         fields.insert("commit_count".to_owned(), json!(pass.commits.len()));
+        if fields.remove("covered").is_some() {
+            fields.insert("covered_count".to_owned(), json!(pass.covered.len()));
+        }
     }
     view
 }

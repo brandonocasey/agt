@@ -706,7 +706,7 @@ fn reviewed(target: &Target, commit: &CommitInfo) -> bool {
         .iter()
         .filter(|run| run.ended_at.is_some())
         .flat_map(|run| &run.passes)
-        .any(|pass| pass.kind != PassKind::Reveal && pass.commits.iter().any(same))
+        .any(|pass| pass.kind != PassKind::Reveal && pass.read_commits().any(same))
 }
 
 /// The record marker of every covered run, newest first.

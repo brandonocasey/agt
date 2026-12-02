@@ -994,6 +994,39 @@ fn github_unreviewed_commits_head_the_summary_when_nothing_is_open() {
     );
 }
 
+/// A commit a later pass covers with `--cover` is not named as not reviewed.
+#[test]
+fn github_covered_commit_is_not_named_as_not_reviewed() {
+    let svc = Github::new();
+    let setup = Setup::reviewed(svc.origin());
+    let env = &setup.env;
+    for finding in [setup.finding(1), setup.finding(2)] {
+        env.run(&["resolve", &finding, "--stale"]);
+    }
+    svc.link(&setup);
+    env.write("b.txt", "b\n");
+    let later = env.commit_all("later");
+    let covering = env.run(&[
+        "pass", "start", "--kind", "full", "--base", &later, "--cover", &later,
+    ]);
+    let (run, pass) = (
+        covering["run"].as_str().unwrap(),
+        covering["pass"]["id"].as_str().unwrap(),
+    );
+    env.run(&["pass", "end", "--run", run, "--pass", pass]);
+    env.run(&["run", "end", "--run", run]);
+    let pushed = Setup {
+        head: later,
+        ..setup
+    };
+    svc.sync(&pushed, &Remote::new());
+    let env = &pushed.env;
+    env.pull(&["sync", "--pr", "42"]);
+    let dry = env.run(&["publish", "--pr", "42", "--dry-run"]);
+    let summary = write_text(&dry, "body", "review-record");
+    assert!(!summary.contains("Not reviewed"), "{summary}");
+}
+
 /// A response lost after a review with body comments landed leaves them unclaimed, unless each
 /// carries its own marker in the body: sync then claims them, and they are not posted again.
 #[test]
