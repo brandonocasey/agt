@@ -404,8 +404,7 @@ impl PassMeta {
         Ok(self)
     }
 
-    /// Resolves `--cover` to commits of the target's range; one outside it fails before anything
-    /// is written.
+    /// Resolves `--cover` to commits of the target's range. One outside it fails before any write.
     pub(super) fn with_cover(
         mut self,
         ctx: &Ctx,
@@ -418,6 +417,16 @@ impl PassMeta {
         let scope = ctx.scope_at(head)?;
         let range = range_text(&scope);
         let commits = ctx.repo.commits(scope.base.as_deref(), &scope.head)?;
+        if commits.is_empty() {
+            let why = if ctx.is_default_branch(&scope)? {
+                format!("{} is the default branch", scope.key)
+            } else {
+                format!("{} has none", scope.key)
+            };
+            return fail(format!(
+                "--cover needs a target with commits to review; {why}, so its range {range} is empty"
+            ));
+        }
         for rev in revs {
             let sha = ctx.repo.commit(rev).map_err(|cause| {
                 Error(format!(

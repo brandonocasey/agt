@@ -509,8 +509,8 @@ pub struct Pass {
     pub tree: String,
     pub dirty: bool,
     pub commits: Vec<CommitPatch>,
-    /// Commits of the target's range the reviewer named with `pass start --cover` as read, whose
-    /// diff the pass did not walk itself.
+    /// Commits of the target's range that `pass start --cover` named. The pass did not walk
+    /// their diffs itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub covered: Vec<CommitPatch>,
     pub range_patch_id: Option<String>,

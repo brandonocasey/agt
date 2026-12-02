@@ -994,7 +994,7 @@ fn github_unreviewed_commits_head_the_summary_when_nothing_is_open() {
     );
 }
 
-/// A commit a later pass covered with `--cover` is no longer named as not reviewed.
+/// A commit a later pass covers with `--cover` is not named as not reviewed.
 #[test]
 fn github_covered_commit_is_not_named_as_not_reviewed() {
     let svc = Github::new();

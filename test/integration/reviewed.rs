@@ -1465,8 +1465,9 @@ fn default_branch_report_counts_an_unreviewed_conflict_merge() {
     );
 }
 
-/// A reviewed commit that a rebase onto a `main` change two lines away gave a new patch-id
-/// (only its context moved), then a later commit; returns the env and the rebased commit.
+/// Returns the env and a commit that a pass reviewed before a rebase gave it a new patch-id.
+/// The rebase onto a `main` change two lines away moved only the commit's context lines.
+/// A later commit follows it.
 fn rebased_commit_with_new_patch_id() -> (Env, String) {
     let env = Env::with_branch();
     env.write("a.txt", &numbered(10, &[(6, "six")]));
@@ -1596,4 +1597,95 @@ fn pass_without_cover_stores_no_covered_field_and_status_reads_it() {
     let pass = &target["runs"][0]["passes"][0];
     assert!(pass.get("covered").is_none(), "{pass}");
     assert_eq!(env.run(&["status", "--full"])["reviewed"], true);
+}
+
+#[test]
+fn cover_of_a_commit_the_pass_walked_is_labelled_by_its_sha() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    let edit = env.commit_all("edit");
+    pass_without_run_end(&env, &["--cover", &edit]);
+    let status = env.run(&["status", "--full"]);
+    let by = commit_view(&status, "edit")["by"].as_array().unwrap();
+    assert_eq!(by.len(), 1, "{status}");
+    assert_eq!(by[0]["via"], "sha", "{status}");
+}
+
+#[test]
+fn cover_marks_an_empty_commit_reviewed() {
+    let env = Env::with_branch();
+    env.git(&["commit", "-q", "--allow-empty", "-m", "empty"]);
+    let empty = env.git(&["rev-parse", "HEAD"]);
+    env.write("b.txt", "b\n");
+    env.commit_all("later");
+    pass_without_run_end(&env, &["--base", &empty, "--cover", &empty]);
+    let status = env.run(&["status", "--full"]);
+    assert!(commit_reviewed(&status, "empty"), "{status}");
+    assert_eq!(commit_view(&status, "empty")["by"][0]["via"], "cover");
+}
+
+#[test]
+fn cover_on_the_default_branch_says_its_range_is_empty() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    env.commit_all("edit");
+    env.review("full");
+    env.git(&["switch", "-q", "main"]);
+    let head = env.git(&["rev-parse", "HEAD"]);
+    let store = env.state().parent().unwrap().to_path_buf();
+    let before = crate::support::snapshot(&store);
+    let error = env.fail(&["pass", "start", "--kind", "full", "--cover", &head], None);
+    assert!(
+        error.contains("--cover needs a target with commits to review"),
+        "{error}"
+    );
+    assert!(error.contains("is the default branch"), "{error}");
+    assert!(
+        error.contains(&format!("{head}..{head} is empty")),
+        "{error}"
+    );
+    assert!(
+        before == crate::support::snapshot(&store),
+        "a refused --cover wrote to the store"
+    );
+}
+
+#[test]
+fn changed_commit_shows_an_earlier_version_that_was_only_covered() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    let parser = env.commit_all("Add parser");
+    env.write("b.txt", "b\n");
+    env.commit_all("later");
+    let later = env.git(&["rev-parse", "HEAD"]);
+    pass_without_run_end(&env, &["--base", &parser, "--cover", &parser]);
+    env.git(&["reset", "-q", "--hard", "main"]);
+    env.write("x.txt", "A changed\n");
+    env.commit_all("Add parser");
+    env.git(&["cherry-pick", &later]);
+    let status = env.run(&["status", "--full"]);
+    let view = commit_view(&status, "Add parser");
+    assert_eq!(view["reviewed"], false, "{status}");
+    assert_eq!(view["earlier_version"]["pass"], "c1p0", "{status}");
+    assert_eq!(view["earlier_version"]["sha"], parser.as_str(), "{status}");
+}
+
+#[test]
+fn recreated_branch_adopts_the_target_when_only_a_covered_commit_matches() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    let edit = env.commit_all("edit");
+    env.write("b.txt", "b\n");
+    env.commit_all("later");
+    pass_without_run_end(&env, &["--base", &edit, "--cover", &edit]);
+    let key = env.run(&["status"])["target"].clone();
+    env.git(&["switch", "-q", "main"]);
+    env.write("unrelated.txt", "u\n");
+    env.commit_all("main adds a file");
+    env.git(&["branch", "-q", "-D", "feat"]);
+    env.git(&["switch", "-q", "-c", "feat"]);
+    env.git(&["cherry-pick", &edit]);
+    let status = env.run(&["status", "--full"]);
+    assert_eq!(status["target"], key, "{status}");
+    assert!(commit_reviewed(&status, "edit"), "{status}");
 }

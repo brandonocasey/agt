@@ -437,12 +437,22 @@ fn killed(target: &Target) -> impl Iterator<Item = &KilledFinding> {
     passes(target).flat_map(|pass| pass.killed.iter())
 }
 
-fn pass_patch_ids(pass: &Pass) -> impl Iterator<Item = &String> {
+/// The patch-ids of what the pass walked.
+fn walked_patch_ids(pass: &Pass) -> impl Iterator<Item = &String> {
     pass.commits
         .iter()
         .filter_map(|commit| commit.patch_id.as_ref())
         .chain(pass.range_patch_id.as_ref())
         .chain(pass.head_patch_id.as_ref())
+}
+
+/// The patch-ids of what the pass read: [`walked_patch_ids`] and the covered commits.
+fn pass_patch_ids(pass: &Pass) -> impl Iterator<Item = &String> {
+    walked_patch_ids(pass).chain(
+        pass.covered
+            .iter()
+            .filter_map(|commit| commit.patch_id.as_ref()),
+    )
 }
 
 /// A joined list of `names`, or `none` when there are none.

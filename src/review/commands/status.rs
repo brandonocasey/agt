@@ -598,7 +598,7 @@ pub(super) fn earlier_versions(ctx: &Ctx, status: &mut Value) -> Result<()> {
     {
         for run in &target.runs {
             for pass in run.passes.iter().filter(|pass| pass.ended_at.is_some()) {
-                for commit in &pass.commits {
+                for commit in pass.read_commits() {
                     if !current.contains(commit.sha.as_str()) {
                         recorded.push((&target.key, &run.id, &pass.id, commit));
                     }

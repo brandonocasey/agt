@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::core::error::Result;
 use crate::git::{CommitInfo, LogEntry, Repo};
-use crate::review::commands::pass_patch_ids;
+use crate::review::commands::walked_patch_ids;
 use crate::store::model::{CommitPatch, Pass, PassKind, Target};
 
 /// Where a commit's mark came from: a pass of a run, or (no pass) a run's repair.
@@ -36,7 +36,7 @@ impl<'a> Reviewed<'a> {
         let Some(pass) = origin.pass else {
             return;
         };
-        for id in pass_patch_ids(pass) {
+        for id in walked_patch_ids(pass) {
             self.patch_ids.entry(id.clone()).or_default().push(origin);
         }
         if with_tree {
@@ -85,8 +85,6 @@ impl<'a> Reviewed<'a> {
             .as_ref()
             .and_then(|id| self.cover_patch_ids.get(id));
         let keys = [
-            ("cover", self.cover_shas.get(&commit.sha)),
-            ("cover", cover_patch_ids),
             ("sha", self.shas.get(&commit.sha)),
             (
                 "patch-id",
@@ -95,6 +93,8 @@ impl<'a> Reviewed<'a> {
                     .as_ref()
                     .and_then(|id| self.patch_ids.get(id)),
             ),
+            ("cover", self.cover_shas.get(&commit.sha)),
+            ("cover", cover_patch_ids),
             ("tree", self.trees.get(&commit.tree)),
         ];
         let mut marks: Vec<Mark<'a>> = Vec::new();

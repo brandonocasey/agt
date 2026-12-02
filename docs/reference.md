@@ -197,18 +197,20 @@ reviews a later head, such as a fix for a fix check; it MUST descend from the
 target's end, else the pass is refused. Pass output leaves out the per-commit
 patch-ids (`commit_count` gives their number); `show <run>.<pass>` prints them.
 
-`pass start --cover <sha>` (repeatable) makes the pass count a commit it did not walk as
-reviewed, such as one a rebase gave a new patch-id by moving only its context lines, which
-`git range-diff` showed unchanged. Each sha MUST be a non-merge commit between the target's
-base and head; otherwise the command fails before the run or pass is written (`--dry-run` refuses
-the same), naming the sha and the range. The pass stores the commits and their patch-ids in
-`covered`, which the pass output reduces to `covered_count` and `show <run>.<pass>` prints. Once
-the pass ends, `status` counts them reviewed, and so does a later rebase that keeps their
-patch-id; their `by` entries have `via: "cover"`. A target written without `--cover` loads and
-is written unchanged. Agt versions that predate `--cover` read a target that carries `covered`,
-but count a commit only `--cover` reviewed as unreviewed. They refuse to write to that target
-("has field ... that this agt does not know"). So give the flag only once every host that
-touches the repository runs an agt that knows it.
+`pass start --cover <sha>` (repeatable) counts a commit the pass did not walk as reviewed.
+Use it when a rebase changed a commit's patch-id by moving only its context lines.
+Each sha MUST be a non-merge commit of the range, empty on the default branch.
+A bad sha, or an empty range, fails before any write, `--dry-run` included.
+
+The pass stores each covered commit and its patch-id in `covered`.
+The pass output shows `covered_count`, and `show <run>.<pass>` prints `covered`.
+Once the pass ends, `status` counts the commits reviewed, with `via: "cover"` in their `by` entries.
+A later rebase that keeps their patch-id keeps them counted.
+
+A target written without `--cover` loads and is written unchanged.
+Older agts read a target with `covered` but count a covered-only commit as unreviewed.
+They refuse to write it ("has field ... that this agt does not know").
+Use `--cover` only once every host runs an agt that knows it.
 
 Optional analysis fields let later work measure rework by task type, risk tier and
 implementer. `pass start --task-type <design|bug|feature|fix|other>` and
