@@ -219,12 +219,14 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     risk,
                     implementer,
                     issue,
+                    cover,
                     dry_run,
                     ..
                 },
         } if dry_run => {
             let meta = PassMeta::new(task_type, risk, implementer)?
                 .with_issue(&ctx, issue.as_deref())?
+                .with_cover(&ctx, &cover, head.as_deref())?
                 .with_reviewers(reviewers.as_deref())?;
             pass_dry_run(
                 &ctx,
@@ -247,11 +249,13 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     risk,
                     implementer,
                     issue,
+                    cover,
                     dry_run: _,
                 },
         } => {
             let meta = PassMeta::new(task_type, risk, implementer)?
                 .with_issue(&ctx, issue.as_deref())?
+                .with_cover(&ctx, &cover, head.as_deref())?
                 .with_reviewers(reviewers.as_deref())?;
             match run {
                 Some(run) => pass_start(&ctx, &run, kind, base.as_deref(), head.as_deref(), &meta)?,

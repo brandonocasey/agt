@@ -197,6 +197,17 @@ reviews a later head, such as a fix for a fix check; it MUST descend from the
 target's end, else the pass is refused. Pass output leaves out the per-commit
 patch-ids (`commit_count` gives their number); `show <run>.<pass>` prints them.
 
+`pass start --cover <sha>` (repeatable) makes the pass count a commit it did not walk as
+reviewed, such as one a rebase gave a new patch-id by moving only its context lines, which
+`git range-diff` showed unchanged. Each sha MUST be a non-merge commit between the target's
+base and head; otherwise the command fails before the run or pass is written (`--dry-run` refuses
+the same), naming the sha and the range. The pass stores the commits and their patch-ids in
+`covered`, which the pass output reduces to `covered_count` and `show <run>.<pass>` prints. Once
+the pass ends, `status` counts them reviewed, and so does a later rebase that keeps their
+patch-id; their `by` entries have `via: "cover"`. A target written without `--cover` loads and
+is written unchanged. Agt versions that predate `--cover` read a target that carries `covered` but refuse to
+write to it ("has field ... that this agt does not know"), so give the flag only once every host that touches the repository runs an agt that knows it.
+
 Optional analysis fields let later work measure rework by task type, risk tier and
 implementer. `pass start --task-type <design|bug|feature|fix|other>` and
 `--implementer <model>` (free text on one line, such as `claude-sonnet-5-5`) belong to the
@@ -243,8 +254,8 @@ run too when that leaves it without passes. An aborted pass counts for nothing.
 
 `pass start` adds `already_reviewed` to its output, information only: the pass still
 covers the whole requested range. `head` lists the passes that already cover the whole
-head, `commits` each already reviewed commit with `via` (`sha`, `patch-id`, `tree` or
-`repair`) and `by` (`target`, `run`, `pass`, `kind`, `pass_commits`, `via`; a repair has
+head, `commits` each already reviewed commit with `via` (`sha`, `patch-id`, `tree`,
+`cover` or `repair`) and `by` (`target`, `run`, `pass`, `kind`, `pass_commits`, `via`; a repair has
 no `pass` or `kind`), `unreviewed` the other shas, oldest first, including changed merges
 no pass contains, and `hint` says what `--base <sha>` would review instead (null when
 nothing is reviewed yet; no `--base` when it would be the range start or the pass's own
@@ -495,7 +506,7 @@ have yet; `--offline` refuses it.
 database. By default it leaves out `commits`, `runs` and tree ids; `--full`
 adds them. It reports whether the head is reviewed, `reviews_at_head`, the passes
 that cover it, each commit's reviewed state and what marked it (`commits[].by`: `target`,
-`run`, `pass`, `kind`, `pass_commits` and `via`, one of `sha`, `patch-id`, `tree`,
+`run`, `pass`, `kind`, `pass_commits` and `via`, one of `cover`, `sha`, `patch-id`, `tree`,
 `repair` or, for a merge, `contained`), `already_reviewed` (how many commits are
 reviewed; in the brief output too), `unreviewed_commits`,
 `last_reviewed_head` (the nearest ancestor of the head that a whole-branch pass
@@ -794,7 +805,8 @@ rest of the pass goes on. With `--yes` it adds `deleted`, `skipped` (with
   the pass's whole-range patch-id (a squash). A matching last commit alone
   never covers a longer head: its earlier commits may have changed. A
   partial pass's range patch-id runs from its own base. A commit is reviewed
-  when its patch-id or sha matches any ended pass of the target, or its tree
+  when its patch-id or sha matches any ended pass of the target (including the
+  commits it named with `pass start --cover`), or its tree
   matches an ended pass that is not partial (a partial pass's tree says nothing
   about a squash or reorder of the commits around its delta), or its
   sha or patch-id matches an ended pass of another target of this repository

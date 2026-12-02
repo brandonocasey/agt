@@ -350,6 +350,7 @@ pub(super) fn pass_dry_run(
         "head": plan.scope.head,
         "partial": plan.partial,
         "commit_count": plan.commits.len(),
+        "covered_count": meta.covered.len(),
         "already_reviewed": already_reviewed,
     }))
 }
@@ -363,6 +364,8 @@ pub(super) struct PassMeta {
     /// The host key of the issue, once `with_issue` resolved it.
     issue: Option<String>,
     reviewers: Vec<ReviewerInput>,
+    /// The commits `--cover` named, once `with_cover` resolved them.
+    covered: Vec<CommitPatch>,
 }
 
 impl PassMeta {
@@ -377,6 +380,7 @@ impl PassMeta {
             implementer: implementer.map(implementer_name).transpose()?,
             issue: None,
             reviewers: Vec::new(),
+            covered: Vec::new(),
         })
     }
 
@@ -394,6 +398,46 @@ impl PassMeta {
     /// Resolves `--issue` to its host key; a bad key fails before anything is written.
     pub(super) fn with_issue(mut self, ctx: &Ctx, issue: Option<&str>) -> Result<Self> {
         self.issue = issue.map(|text| issue_key(ctx, text)).transpose()?;
+        Ok(self)
+    }
+
+    /// Resolves `--cover` to commits of the target's range; one outside it fails before anything
+    /// is written.
+    pub(super) fn with_cover(
+        mut self,
+        ctx: &Ctx,
+        revs: &[String],
+        head: Option<&str>,
+    ) -> Result<Self> {
+        if revs.is_empty() {
+            return Ok(self);
+        }
+        let scope = ctx.scope_at(head)?;
+        let range = format!(
+            "{}..{}",
+            scope.base.as_deref().unwrap_or_default(),
+            scope.head
+        );
+        let commits = ctx.repo.commits(scope.base.as_deref(), &scope.head)?;
+        for rev in revs {
+            let sha = ctx.repo.commit(rev).map_err(|cause| {
+                Error(format!(
+                    "--cover {rev} is not a commit of {range}: {}",
+                    cause.0
+                ))
+            })?;
+            let Some(commit) = commits.iter().find(|commit| commit.sha == sha) else {
+                return fail(format!(
+                    "--cover {rev} is not a commit of {range}; it must be a non-merge commit between the target's base and head"
+                ));
+            };
+            if !self.covered.iter().any(|known| known.sha == sha) {
+                self.covered.push(CommitPatch {
+                    sha,
+                    patch_id: commit.patch_id.clone(),
+                });
+            }
+        }
         Ok(self)
     }
 
@@ -522,6 +566,7 @@ pub(super) fn pass_start(
                     patch_id: commit.patch_id.clone(),
                 })
                 .collect(),
+            covered: meta.covered.clone(),
             range_patch_id,
             head_patch_id,
             partial,
@@ -616,6 +661,9 @@ pub(super) fn pass_view(pass: &Pass) -> Value {
     if let Some(fields) = view.as_object_mut() {
         fields.remove("commits");
         fields.insert("commit_count".to_owned(), json!(pass.commits.len()));
+        if fields.remove("covered").is_some() {
+            fields.insert("covered_count".to_owned(), json!(pass.covered.len()));
+        }
     }
     view
 }

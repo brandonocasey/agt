@@ -24,6 +24,8 @@ pub(super) struct Reviewed<'a> {
     patch_ids: HashMap<String, Vec<Origin<'a>>>,
     trees: HashMap<String, Vec<Origin<'a>>>,
     shas: HashMap<String, Vec<Origin<'a>>>,
+    cover_patch_ids: HashMap<String, Vec<Origin<'a>>>,
+    cover_shas: HashMap<String, Vec<Origin<'a>>>,
 }
 
 impl<'a> Reviewed<'a> {
@@ -52,6 +54,18 @@ impl<'a> Reviewed<'a> {
                 .or_default()
                 .push(origin);
         }
+        for commit in &pass.covered {
+            self.cover_shas
+                .entry(commit.sha.clone())
+                .or_default()
+                .push(origin);
+            if let Some(id) = &commit.patch_id {
+                self.cover_patch_ids
+                    .entry(id.clone())
+                    .or_default()
+                    .push(origin);
+            }
+        }
     }
 
     pub(super) fn add_repair(&mut self, origin: Origin<'a>, commit: &CommitPatch) {
@@ -66,7 +80,13 @@ impl<'a> Reviewed<'a> {
 
     /// The origins that mark `commit`, one per pass or run, by the strongest key.
     fn marks(&self, commit: &CommitInfo, via: Option<&'static str>) -> Vec<Mark<'a>> {
+        let cover_patch_ids = commit
+            .patch_id
+            .as_ref()
+            .and_then(|id| self.cover_patch_ids.get(id));
         let keys = [
+            ("cover", self.cover_shas.get(&commit.sha)),
+            ("cover", cover_patch_ids),
             ("sha", self.shas.get(&commit.sha)),
             (
                 "patch-id",

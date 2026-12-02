@@ -1464,3 +1464,113 @@ fn default_branch_report_counts_an_unreviewed_conflict_merge() {
         "{report}"
     );
 }
+
+/// A reviewed commit that a rebase onto a `main` change two lines away gave a new patch-id
+/// (only its context moved), then a later commit; returns the env and the rebased commit.
+fn rebased_commit_with_new_patch_id() -> (Env, String) {
+    let env = Env::with_branch();
+    env.write("a.txt", &numbered(10, &[(6, "six")]));
+    env.commit_all("edit");
+    pass_without_run_end(&env, &[]);
+    env.git(&["switch", "-q", "main"]);
+    env.write("a.txt", &numbered(10, &[(3, "three")]));
+    env.commit_all("main edits line 3");
+    env.git(&["switch", "-q", "feat"]);
+    env.git(&["rebase", "-q", "main"]);
+    let edit = env.git(&["rev-parse", "HEAD"]);
+    env.write("b.txt", "b\n");
+    env.commit_all("later");
+    let status = env.run(&["status", "--full"]);
+    assert!(!commit_reviewed(&status, "edit"), "{status}");
+    (env, edit)
+}
+
+fn commit_view<'a>(status: &'a Value, subject: &str) -> &'a Value {
+    status["commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|commit| commit["subject"] == subject)
+        .unwrap_or_else(|| panic!("no commit {subject} in {status}"))
+}
+
+#[test]
+fn cover_marks_a_commit_of_the_range_reviewed_once_the_pass_ends() {
+    let (env, edit) = rebased_commit_with_new_patch_id();
+    let started = env.run(&[
+        "pass", "start", "--kind", "full", "--base", &edit, "--cover", &edit, "--cover", &edit,
+    ]);
+    let (run, pass) = (
+        started["run"].as_str().unwrap(),
+        started["pass"]["id"].as_str().unwrap(),
+    );
+    assert_eq!(started["pass"]["covered_count"], 1, "{started}");
+    assert!(started["pass"].get("covered").is_none(), "{started}");
+    let status = env.run(&["status", "--full"]);
+    assert!(
+        !commit_reviewed(&status, "edit"),
+        "open pass counts: {status}"
+    );
+
+    env.run(&["pass", "end", "--run", run, "--pass", pass]);
+    let status = env.run(&["status", "--full"]);
+    assert!(commit_reviewed(&status, "edit"), "{status}");
+    assert_eq!(commit_view(&status, "edit")["by"][0]["via"], "cover");
+    assert_eq!(commit_view(&status, "later")["by"][0]["via"], "sha");
+}
+
+#[test]
+fn covered_commit_stays_covered_after_a_rebase_that_keeps_its_patch_id() {
+    let (env, edit) = rebased_commit_with_new_patch_id();
+    pass_without_run_end(&env, &["--base", &edit, "--cover", &edit]);
+    env.git(&["switch", "-q", "main"]);
+    env.write("unrelated.txt", "u\n");
+    env.commit_all("main adds a file");
+    env.git(&["switch", "-q", "feat"]);
+    env.git(&["rebase", "-q", "main"]);
+    let status = env.run(&["status", "--full"]);
+    let edit_view = commit_view(&status, "edit");
+    assert_ne!(edit_view["sha"], edit.as_str(), "rebase kept the sha");
+    assert_eq!(edit_view["reviewed"], true, "{status}");
+    assert_eq!(edit_view["by"][0]["via"], "cover");
+}
+
+#[test]
+fn cover_of_a_sha_outside_the_range_fails_and_stores_nothing() {
+    let (env, _) = rebased_commit_with_new_patch_id();
+    let on_main = env.git(&["rev-parse", "main"]);
+    let store = env.state().parent().unwrap().to_path_buf();
+    let before = crate::support::snapshot(&store);
+    for (sha, dry_run) in [
+        (on_main.as_str(), false),
+        (on_main.as_str(), true),
+        ("0123abc", false),
+    ] {
+        let mut args = vec!["pass", "start", "--kind", "full", "--cover", sha];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let error = env.fail(&args, None);
+        assert!(error.contains(sha), "{error}");
+        assert!(
+            error.contains(&format!("{on_main}..{}", env.git(&["rev-parse", "HEAD"]))),
+            "{error}"
+        );
+    }
+    assert!(
+        before == crate::support::snapshot(&store),
+        "a refused --cover wrote to the store"
+    );
+}
+
+#[test]
+fn pass_without_cover_stores_no_covered_field_and_status_reads_it() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    env.commit_all("A");
+    pass_without_run_end(&env, &[]);
+    let target = stored_target(&env);
+    let pass = &target["runs"][0]["passes"][0];
+    assert!(pass.get("covered").is_none(), "{pass}");
+    assert_eq!(env.run(&["status", "--full"])["reviewed"], true);
+}
