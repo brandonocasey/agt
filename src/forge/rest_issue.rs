@@ -19,7 +19,7 @@ pub struct Listing {
     pub params: &'static str,
 }
 
-/// The listing reads of `query`: one per filter the scope needs, each from the first page.
+/// The listing reads of `query`: one per filter the scope needs, each from page one.
 pub fn list_paths(query: &ListQuery, listing: &Listing) -> Vec<String> {
     let login = forge::encode(query.login);
     let filters: Vec<String> = match query.scope {

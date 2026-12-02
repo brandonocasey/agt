@@ -4,7 +4,7 @@
 //! Nothing here has met a real tea or a real Forgejo. The flags (`--login`, `-i`, `-X`, `-H`,
 //! `-d @-` before the endpoint) follow tea's `api` source; the `tea logins list --output json`
 //! shape and the REST routes and JSON are the assumptions marked `unverified:` in
-//! `src/forge/transport.rs` and the Forgejo service files. This fake mirrors them, so a passing
+//! `src/forge/transport/tea.rs` and the Forgejo service files. This fake mirrors them, so a passing
 //! test shows agt is consistent with them, not that tea or Forgejo behave so.
 
 use std::fs;

@@ -1,5 +1,5 @@
-//! The CLI runner: spawns `gh`, `glab` or `tea`, bounds the run by a deadline, and says how to log
-//! in when the tool has no login.
+//! The CLI runner spawns `gh`, `glab` or `tea` under a deadline. It says how to log in when
+//! the tool has no login.
 
 use std::ffi::OsString;
 use std::io::ErrorKind;

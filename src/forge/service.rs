@@ -350,8 +350,8 @@ pub trait ReviewService: Service {
 
 /// A service as issue sync uses it. Builders are pure unless they return a `Result`.
 pub trait IssueService: Service {
-    /// The path of each read that together lists the issues of `query.repo` updated since
-    /// `query.since`; the issues of different reads may repeat.
+    /// The path of each read that lists the issues of `query.repo` updated since `query.since`.
+    /// Issues may repeat across reads.
     fn list_paths(&self, query: &ListQuery) -> Vec<String>;
     /// How a listing is paged.
     fn list_pagination(&self) -> &Pagination {

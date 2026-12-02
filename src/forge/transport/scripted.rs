@@ -34,7 +34,7 @@ impl Transport for Scripted {
     }
 }
 
-/// The path of a REST request; a script that only expects REST uses it to read the route.
+/// The path of a REST request. A script that expects only REST reads the route from it.
 pub fn rest_path(request: &Request) -> &str {
     match &request.endpoint {
         Endpoint::Rest(path) => path,
