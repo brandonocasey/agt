@@ -108,8 +108,7 @@ pub(super) fn run_end(
 }
 
 /// The commits after the run's last reviewed commit, which `run end` records as repaired.
-/// After a rebase, that commit is found again by patch-id.
-/// With no match, nothing is recorded and a warning says why.
+/// After a rebase, patch-id finds that commit; with no match, nothing is recorded and a warning says why.
 fn repaired_commits(ctx: &Ctx, scope: &Scope, run: &Run) -> Result<Vec<CommitPatch>> {
     let Some(last_pass) = run.passes.last() else {
         return Ok(Vec::new());
