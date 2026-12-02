@@ -2,21 +2,36 @@ use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 
+use crate::core::harness::Identity;
 use crate::store::model::{
     CheckKind, Outcome, PassKind, Risk, Severity, Side, TaskType, ThreadType, Triage,
 };
 
-#[derive(Args)]
-pub struct Cli {
+/// Which target a command works on, and the branch its merge-base is taken against.
+#[derive(Args, Clone)]
+pub struct Selection {
     /// Use this stored target key instead of the current branch.
     #[arg(long, global = true, conflicts_with = "range")]
     pub target: Option<String>,
-    /// Review a commit (`<rev>`) or a range (`<from>..<to>`) instead of the current branch.
+    /// Use a commit (`<rev>`) or a range (`<from>..<to>`) instead of the current branch.
     #[arg(long, global = true)]
     pub range: Option<String>,
     /// Branch the merge-base is taken against [default: origin/HEAD, then main or master].
     #[arg(long, global = true, value_name = "REF")]
     pub default_branch: Option<String>,
+}
+
+#[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt review pass start --kind full --reviewers reviewers.json
+  agt review comment --body 'Needs a test' --path src/lib.rs --line 12
+  agt review list --open
+  agt review resolve h1 --fixed abc1234
+  agt review status")]
+pub struct Cli {
+    #[command(flatten)]
+    pub selection: Selection,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -54,19 +69,7 @@ pub enum Command {
     /// Show a thread, killed finding, run (`rv-xxxx`) or pass (`rv-xxxx.c1p0`).
     Show { id: String },
     /// Report what is reviewed at a head. Never writes, unless `--sync` imports the PR/MR first.
-    Status {
-        /// Commit to evaluate instead of the current head and work tree. Any commit works, even
-        /// on a branch target.
-        #[arg(long)]
-        head: Option<String>,
-        /// Also print every commit, run and imported record.
-        #[arg(long)]
-        full: bool,
-        #[command(flatten)]
-        sync: SyncFirst,
-        #[command(flatten)]
-        report: ReportArgs,
-    },
+    Status(StatusArgs),
     /// Refresh every review already in the local store from its tracker, then publish them where
     /// `push` is `manual` or `auto` (with `off`, the default, work stays local). Never imports
     /// a new PR/MR on its own: `--pr` starts a review of one, `--remote` limits the refresh to
@@ -122,19 +125,11 @@ pub struct ReportArgs {
     pub json: bool,
 }
 
-/// `agt status`: review and QA state of a PR/MR, worktree or branch, or of every open PR/MR.
+/// What a status report evaluates and how it prints.
 #[derive(Args)]
-pub struct StatusCli {
-    /// Use this stored target key instead of the current branch.
-    #[arg(long, conflicts_with = "range")]
-    pub target: Option<String>,
-    /// Report a commit (`<rev>`) or a range (`<from>..<to>`) instead of the current branch.
-    #[arg(long)]
-    pub range: Option<String>,
-    /// Branch the merge-base is taken against [default: origin/HEAD, then main or master].
-    #[arg(long, value_name = "REF")]
-    pub default_branch: Option<String>,
-    /// Commit to evaluate instead of the current head and work tree.
+pub struct StatusArgs {
+    /// Commit to evaluate instead of the current head and work tree. Any commit works, even
+    /// on a branch target.
     #[arg(long)]
     pub head: Option<String>,
     /// Also print every commit, run and imported record.
@@ -144,6 +139,21 @@ pub struct StatusCli {
     pub sync: SyncFirst,
     #[command(flatten)]
     pub report: ReportArgs,
+}
+
+/// `agt status`: review and QA state of a PR/MR, worktree or branch, or of every open PR/MR.
+#[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt status
+  agt status 12
+  agt status --all
+  agt status --sync --json")]
+pub struct StatusCli {
+    #[command(flatten)]
+    pub selection: Selection,
+    #[command(flatten)]
+    pub status: StatusArgs,
 }
 
 /// Import the PR/MR before a read, so the report is not stale.
@@ -270,36 +280,23 @@ pub struct AuthorArgs {
     /// Human author login [default: git user.name].
     #[arg(long)]
     pub author: Option<String>,
-    /// Agent model id.
-    #[arg(long)]
-    pub model: Option<String>,
-    #[arg(long)]
-    pub effort: Option<String>,
-    /// Agent harness, such as `claude-code` or `codex`.
-    #[arg(long)]
-    pub harness: Option<String>,
-    #[arg(long)]
-    pub harness_version: Option<String>,
     /// A stored reviewer, as `<run>.<pass>.<reviewer>` (`rv-7k2m.c1p0.r1`) or a bare id that
     /// one open pass has. It fills model, effort, harness and session.
     #[arg(long, value_name = "ID")]
     pub reviewer: Option<String>,
-    /// The harness's id for the agent author, such as the main session's id; posted comments
-    /// name its first 8 characters.
-    #[arg(long)]
-    pub session: Option<String>,
+    #[command(flatten)]
+    pub identity: Identity,
 }
 
 impl AuthorArgs {
     /// Whether any author flag is given.
     pub fn is_set(&self) -> bool {
-        self.author.is_some()
-            || self.model.is_some()
-            || self.effort.is_some()
-            || self.harness.is_some()
-            || self.harness_version.is_some()
-            || self.reviewer.is_some()
-            || self.session.is_some()
+        self.author.is_some() || self.names_agent()
+    }
+
+    /// Whether any agent flag is given.
+    pub fn names_agent(&self) -> bool {
+        self.reviewer.is_some() || self.identity != Identity::default()
     }
 }
 
@@ -483,16 +480,15 @@ pub enum Format {
 
 /// `agt qa`: what was tested, where, and what came up, stored with the review threads.
 #[derive(Args)]
+#[command(after_help = "\
+Examples:
+  agt qa run start --env os=macos
+  agt qa check --name 'login with an expired password' --outcome fail
+  agt qa finding --check qa-7k2m.k1 --type bug --severity high --body 'No error shown'
+  agt qa status")]
 pub struct QaCli {
-    /// Use this stored target key instead of the current branch.
-    #[arg(long, global = true, conflicts_with = "range")]
-    pub target: Option<String>,
-    /// Test a commit (`<rev>`) or a range (`<from>..<to>`) instead of the current branch.
-    #[arg(long, global = true)]
-    pub range: Option<String>,
-    /// Branch the merge-base is taken against [default: origin/HEAD, then main or master].
-    #[arg(long, global = true, value_name = "REF")]
-    pub default_branch: Option<String>,
+    #[command(flatten)]
+    pub selection: Selection,
     #[command(subcommand)]
     pub command: QaCommand,
 }

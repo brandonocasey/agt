@@ -8,18 +8,20 @@ use serde_json::{Value, json};
 
 use super::approve::is_open;
 use super::edit::{delete, edit};
-use super::findings::{self, NewThread, Workflow, author, linked_issue, local_thread};
-use super::input::{implementer_name, limited, read_body};
+use super::findings::{self, Workflow, author, linked_issue};
+use super::input::{implementer_name, limited};
 use super::report::{self, Section};
 use super::{
-    Ctx, Selection, auto, fresh_id, only_open_run, open_ctx, publish, run_not_found, run_of_id,
-    usage, view,
+    Ctx, Opening, auto, find_in, find_in_mut, fresh_id, only_open_run, open_ctx, publish,
+    run_of_id, usage, view,
 };
 use crate::core::error::{Error, Result, fail};
 use crate::core::output::Output;
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
-use crate::review::cli::{AuthorArgs, CheckArgs, QaCli, QaCommand, QaFindingArgs, QaRunAction};
+use crate::review::cli::{
+    AuthorArgs, CheckArgs, CommentArgs, QaCli, QaCommand, QaFindingArgs, QaRunAction,
+};
 use crate::store::model::{
     Author, Check, Outcome, QaApproval, QaRun, Target, Thread, ThreadType, last_number,
 };
@@ -28,11 +30,6 @@ const QA_ID_PREFIX: &str = "qa-";
 const QA_ID_CHARS: usize = 4;
 
 pub fn run_qa(cli: QaCli) -> Result<Output> {
-    let selection = Selection {
-        target: cli.target,
-        range: cli.range,
-        default_branch: cli.default_branch,
-    };
     let reading = matches!(
         cli.command,
         QaCommand::List | QaCommand::Show { .. } | QaCommand::Status { .. }
@@ -42,22 +39,21 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
     if publishing {
         Offline::current().forbid("qa publish")?;
     }
-    // Publish writes no git objects and needs `merge-tree` for its records' coverage.
     let mut ctx = open_ctx(
-        selection,
-        (reading || preview, reading || publishing, preview),
-        run_hint(&cli.command),
+        cli.selection,
+        Opening {
+            read_only: reading || preview,
+            // Publish writes no git objects and needs `merge-tree` for its records' coverage.
+            scratch_git: reading || publishing,
+            preview,
+            reading,
+            run: run_hint(&cli.command),
+            report: match &cli.command {
+                QaCommand::Status { report, .. } => Some(report),
+                _ => None,
+            },
+        },
     )?;
-    let listing = matches!(&cli.command, QaCommand::Status { report, .. } if report.all);
-    if let QaCommand::Status { report, .. } = &cli.command {
-        report::select(&mut ctx, report)?;
-    }
-    if reading && !listing {
-        auto::sync_stale(&ctx, Offline::current())?;
-        if let QaCommand::Status { report, .. } = &cli.command {
-            report::reselect(&mut ctx, report)?;
-        }
-    }
     let value = match cli.command {
         QaCommand::Run {
             action:
@@ -89,7 +85,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
             ended
         }
         QaCommand::Check(args) => check(&ctx, args)?,
-        QaCommand::Finding(args) => finding(&ctx, &args)?,
+        QaCommand::Finding(args) => finding(&ctx, args)?,
         QaCommand::Comment(args) => {
             findings::comment(&ctx, &args.comment, true, args.check.as_deref())?
         }
@@ -425,29 +421,9 @@ fn run_start(ctx: &Ctx, start: RunStart) -> Result<Value> {
     Ok(started)
 }
 
-fn qa_run_missing(target: &Target, id: &str) -> Error {
-    let open = target
-        .qa_runs
-        .iter()
-        .filter(|run| run.ended_at.is_none())
-        .map(|run| run.id.as_str());
-    run_not_found("QA run", id, target, open)
-}
-
-fn find_qa_run_mut<'a>(target: &'a mut Target, id: &str) -> Result<&'a mut QaRun> {
-    match target.qa_runs.iter().position(|run| run.id == id) {
-        Some(index) => Ok(&mut target.qa_runs[index]),
-        None => Err(qa_run_missing(target, id)),
-    }
-}
-
 /// Fails unless QA run `id` exists and has not ended.
 fn open_qa_run<'a>(target: &'a Target, id: &str) -> Result<&'a QaRun> {
-    let run = target
-        .qa_runs
-        .iter()
-        .find(|run| run.id == id)
-        .ok_or_else(|| qa_run_missing(target, id))?;
+    let run = find_in(&target.key, &target.qa_runs, id)?;
     if run.ended_at.is_some() {
         return fail(format!("QA run {id} already ended"));
     }
@@ -457,7 +433,7 @@ fn open_qa_run<'a>(target: &'a Target, id: &str) -> Result<&'a QaRun> {
 fn run_end(ctx: &Ctx, id: &str, usage: Vec<crate::store::model::RoleUsage>) -> Result<Value> {
     let scope = ctx.scope()?;
     let run = ctx.update(&scope, |target, now| {
-        let run = find_qa_run_mut(target, id)?;
+        let run = find_in_mut(&target.key, &mut target.qa_runs, id)?;
         if run.ended_at.is_some() {
             return fail(format!("QA run {id} already ended"));
         }
@@ -498,7 +474,7 @@ fn check(ctx: &Ctx, args: CheckArgs) -> Result<Value> {
     let issue = linked_issue(ctx, args.issue.as_deref(), &scope.key)?;
     let check = ctx.update(&scope, |target, now| {
         open_qa_run(target, &run)?;
-        let run = find_qa_run_mut(target, &run)?;
+        let run = find_in_mut(&target.key, &mut target.qa_runs, &run)?;
         let prefix = format!("{}.k", run.id);
         let number = last_number(run.checks.iter().map(|check| &check.id), &prefix) + 1;
         let check = Check {
@@ -537,38 +513,24 @@ pub(super) fn finding_author(
     }
 }
 
-fn finding(ctx: &Ctx, args: &QaFindingArgs) -> Result<Value> {
-    let scope = ctx.scope()?;
+fn finding(ctx: &Ctx, args: QaFindingArgs) -> Result<Value> {
     if args.kind == ThreadType::Bug && args.severity.is_none() {
         return fail("a bug needs --severity");
     }
-    let body = read_body(&args.body, "--body")?;
-    let default = ctx.default_author()?;
-    ctx.check_first(&scope, |target| {
-        finding_author(&args.author, target, default.clone(), &args.check).map(drop)
-    })?;
-    let issue = linked_issue(ctx, args.issue.as_deref(), &scope.key)?;
-    let thread = ctx.update(&scope, |target, now| {
-        let finder = finding_author(&args.author, target, default, &args.check)?;
-        let mut thread = local_thread(
-            NewThread {
-                id: target.next_thread_id(),
-                kind: args.kind,
-                severity: args.severity,
-                anchor: None,
-                finding: None,
-                qa: true,
-            },
-            finder,
-            body,
-            now,
-        );
-        thread.check = Some(args.check.clone());
-        thread.issue = issue;
-        target.threads.push(thread.clone());
-        Ok(thread)
-    })?;
-    Ok(json!({ "target": scope.key, "id": thread.id, "thread": thread }))
+    let comment = CommentArgs {
+        body: args.body,
+        kind: args.kind,
+        severity: args.severity,
+        path: None,
+        line: None,
+        old_line: None,
+        side: None,
+        start_line: None,
+        commit: None,
+        issue: args.issue,
+        author: args.author,
+    };
+    findings::comment(ctx, &comment, true, Some(&args.check))
 }
 
 /// The tree checks are judged against: `--head`'s, else the work tree of a checked-out branch.

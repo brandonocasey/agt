@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use clap::Args;
+use serde::{Deserialize, Serialize};
+
 /// Task scratch space, relative to `$HOME` or a checkout; `agt doctor` wants it in the global git ignore.
 pub const SCRATCH_DIR: &str = ".cache/agents/scratch";
 
@@ -149,12 +152,24 @@ pub fn in_claude_profile(path: &Path, home: &Path) -> bool {
 }
 
 /// What names the agent that runs agt: its model, effort, harness, harness version and session.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// It is the stored shape of a reviewer's identity, so the field names and `null` for a missing
+/// harness version MUST NOT change.
+#[derive(Args, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
+    /// Agent model id.
+    #[arg(long)]
     pub model: Option<String>,
+    #[arg(long)]
     pub effort: Option<String>,
+    /// Agent harness, such as `claude-code` or `codex`.
+    #[arg(long)]
     pub harness: Option<String>,
+    #[arg(long)]
     pub harness_version: Option<String>,
+    /// The harness's id for the agent, such as the main session's id; posted comments name its
+    /// first 8 characters.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
 }
 
