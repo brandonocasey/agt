@@ -152,7 +152,7 @@ impl Plan {
     /// Reviews past the review rule, in every repository, and `local/` repositories that hold
     /// nothing newer.
     pub fn reviews(&mut self, now: i64) -> Result<()> {
-        for store in stores(Namespace::Reviews)? {
+        for store in stores(Namespace::Reviews, &mut self.warnings)? {
             let (dirs, warnings) = store.repo_dirs_lenient();
             self.warnings.extend(warnings);
             for dir in dirs {
@@ -279,7 +279,7 @@ impl Plan {
 
     /// Closed issues with nothing local to lose, past the issue rule.
     pub fn issues(&mut self, now: i64) -> Result<()> {
-        for store in stores(Namespace::Issues)? {
+        for store in stores(Namespace::Issues, &mut self.warnings)? {
             let found = store.child_dirs();
             let mut documents = Vec::new();
             for dir in self.attempt(store.root(), found).unwrap_or_default() {
@@ -309,7 +309,7 @@ impl Plan {
 
     /// Recorded `agt check run` passes older than the output logs they point at.
     pub fn checks(&mut self, now: i64) -> Result<()> {
-        for store in stores(Namespace::Checks)? {
+        for store in stores(Namespace::Checks, &mut self.warnings)? {
             let result = (|| {
                 let (entries, left_out) = store.docs_intact_by_name::<Entry>(store.root(), &[])?;
                 for left in left_out {
@@ -494,13 +494,15 @@ impl Plan {
     pub fn scratch(&mut self, now: i64) -> Result<()> {
         let harness = files::harness_roots()?;
         // A bad roots config skips only checkout scratch; the cache scratch is still swept.
-        let checkouts =
-            crate::worktree::prune::untracked_checkouts(crate::core::harness::SCRATCH_DIR)
-                .unwrap_or_else(|error| {
-                    self.warnings
-                        .push(format!("checkout scratch skipped: {error}"));
-                    Vec::new()
-                });
+        let checkouts = crate::worktree::prune::untracked_checkouts(
+            crate::core::harness::SCRATCH_DIR,
+            &mut self.warnings,
+        )
+        .unwrap_or_else(|error| {
+            self.warnings
+                .push(format!("checkout scratch skipped: {error}"));
+            Vec::new()
+        });
         for stale in files::scratch(&checkouts, now, &mut self.warnings)? {
             let reason = files::reason(&stale, now, SCRATCH_DAYS);
             let in_harness = harness.iter().any(|root| stale.path.starts_with(root));
@@ -609,9 +611,9 @@ fn review_reason(target: &Target) -> String {
     }
 }
 
-fn stores(namespace: Namespace) -> Result<Vec<Store>> {
+fn stores(namespace: Namespace, warnings: &mut Vec<String>) -> Result<Vec<Store>> {
     let mut found = vec![Store::open(namespace)?];
-    let roots = crate::worktree::prune::repositories_and_current()?;
+    let roots = crate::worktree::prune::repositories_and_current(warnings)?;
     let mut seen = std::collections::BTreeSet::new();
     for root in roots {
         let repo = crate::git::Repo::at(root);

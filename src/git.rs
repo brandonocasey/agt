@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::{Mutex, OnceLock};
 
 pub mod base;
@@ -224,15 +225,31 @@ impl Repo {
         Ok(Self::at(top))
     }
 
+    /// Like [`Repo::discover`], but `None` outside any work tree or when git cannot run.
+    /// A repository git rejects, such as an unparsable config, returns git's own error.
+    pub fn try_discover() -> Result<Option<Self>> {
+        let Ok(output) = Self::at(".").show_toplevel() else {
+            return Ok(None);
+        };
+        Ok(Self::toplevel_from(output)?.map(Self::at))
+    }
+
     /// The work tree root that contains this directory, or `None` outside any work tree.
     /// Other failures return an error with git's own text.
     pub fn find_toplevel(&self) -> Result<Option<PathBuf>> {
+        Self::toplevel_from(self.show_toplevel()?)
+    }
+
+    fn show_toplevel(&self) -> Result<Output> {
         // Git exits 128 for both messages, so the text decides; LC_ALL=C keeps it English.
-        let output = self.exec(
+        self.exec(
             &["rev-parse", "--show-toplevel"],
             None,
             &[("LC_ALL", Path::new("C"))],
-        )?;
+        )
+    }
+
+    fn toplevel_from(output: Output) -> Result<Option<PathBuf>> {
         if output.status.success() {
             return Ok(Some(PathBuf::from(text(output.stdout)?)));
         }

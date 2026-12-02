@@ -158,22 +158,38 @@ pub fn candidates(warnings: &mut Vec<String>) -> Result<Vec<Found>> {
             Err(error) => warnings.push(format!("{}: {error}", root.display())),
         }
     }
+    // Only the roots are listed, but a current repository git cannot read is reported too.
+    current_repository(warnings);
     Ok(found)
 }
 
 /// The repositories under the configured roots, then the one holding the current directory.
-pub fn repositories_and_current() -> Result<Vec<PathBuf>> {
+/// Outside any repository there is none; one git cannot read adds a warning.
+pub fn repositories_and_current(warnings: &mut Vec<String>) -> Result<Vec<PathBuf>> {
     let mut found = roots::repositories()?;
-    if let Ok(here) = Repo::discover() {
-        found.push(here.root().to_path_buf());
-    }
+    found.extend(current_repository(warnings));
     Ok(found)
+}
+
+/// The root of the repository holding the current directory; `None` outside any work tree.
+/// A repository git cannot read adds one warning with git's message, however often asked.
+fn current_repository(warnings: &mut Vec<String>) -> Option<PathBuf> {
+    match Repo::try_discover() {
+        Ok(here) => here.map(|repo| repo.root().to_path_buf()),
+        Err(error) => {
+            let warning = format!("current repository skipped: {error}");
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+            None
+        }
+    }
 }
 
 /// Every checkout, main and linked, of [`repositories_and_current`] where git tracks nothing
 /// under `path`.
-pub fn untracked_checkouts(path: &str) -> Result<Vec<PathBuf>> {
-    let mut found: Vec<PathBuf> = repositories_and_current()?
+pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec<PathBuf>> {
+    let mut found: Vec<PathBuf> = repositories_and_current(warnings)?
         .into_iter()
         .filter_map(|root| Repo::at(root).worktrees().ok())
         .flatten()
