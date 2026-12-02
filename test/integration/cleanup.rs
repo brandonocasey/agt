@@ -413,7 +413,11 @@ fn a_dry_run_deletes_nothing_and_only_limits_the_pass() {
     File::create(prune.agents().join("reviews/github.com/o/a/.nobody.lock")).unwrap();
     let before = snapshot(&prune.agents());
     let report = prune.run(&[]);
-    assert_eq!(snapshot(&prune.agents()), before);
+    // The plan the preview saves for `--plan` is the one thing it writes.
+    let plans = prune.agents().join("cleanup");
+    let mut after = snapshot(&prune.agents());
+    after.retain(|path| !path.starts_with(&plans));
+    assert_eq!(after, before);
     assert_eq!(report["dry_run"], true);
     assert_eq!(report["retention_days"], 90);
     assert_eq!(report["totals"]["items"], 7);
@@ -1037,10 +1041,9 @@ fn sleeper() {
     }
 }
 
-#[test]
-fn orphan_processes_are_signalled_only_when_named() {
-    let prune = Prune::new();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+/// A `sleeper` whose Claude session pid no process has.
+fn spawn_orphan() -> std::process::Child {
+    std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "cleanup::sleeper",
@@ -1048,12 +1051,17 @@ fn orphan_processes_are_signalled_only_when_named() {
             "--test-threads=1",
         ])
         .env("AGT_TEST_SLEEP", "1")
-        // A session pid that no process has.
         .env("CLAUDE_PID", "2000000000")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn orphan_processes_are_signalled_only_when_named() {
+    let prune = Prune::new();
+    let mut child = spawn_orphan();
     let pid = child.id().to_string();
     let run = |args: &[&str]| {
         let output = prune
@@ -1095,6 +1103,65 @@ fn orphan_processes_are_signalled_only_when_named() {
     assert!(child.try_wait().unwrap().is_none());
 
     let report = run(&["--only", "processes", "--yes"]);
+    assert_eq!(
+        report["signalled"],
+        json!([{ "pid": pid, "signal": "SIGTERM" }])
+    );
+    assert!(child.wait().unwrap().signal().is_some());
+}
+
+#[test]
+fn a_confirmed_plan_does_not_signal_a_process_whose_pid_was_reused() {
+    let prune = Prune::new();
+    let mut child = spawn_orphan();
+    let pid = child.id().to_string();
+    let run = |args: &[&str]| {
+        let output = prune
+            .env
+            .bin(&prune.env.repo)
+            .arg("cleanup")
+            .args(args)
+            .env("AGT_NOW", later().to_string())
+            .env("AGT_CLEANUP_PID", &pid)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", output.stderr_text());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    // The environment is readable a moment after the spawn, once the child has exec'd.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let preview = || loop {
+        let report = run(&["--only", "processes"]);
+        if !keys(&report, "processes").is_empty() || std::time::Instant::now() > deadline {
+            return report["plan_id"].as_str().unwrap().to_owned();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let plan_file = |id: &str| {
+        prune
+            .agents()
+            .join("cleanup/plans")
+            .join(format!("{id}.json"))
+    };
+
+    // The same pid with another start time is another process.
+    let reused = preview();
+    let mut plan: Value = serde_json::from_slice(&fs::read(plan_file(&reused)).unwrap()).unwrap();
+    let start = plan["items"][0]["start_key"].as_u64().unwrap();
+    plan["items"][0]["start_key"] = json!(start + 1);
+    fs::write(plan_file(&reused), serde_json::to_vec(&plan).unwrap()).unwrap();
+    let report = run(&["--yes", "--plan", &reused]);
+    assert_eq!(report["signalled"], json!([]), "{report}");
+    assert_eq!(
+        report["skipped"],
+        json!([{
+            "category": "processes", "key": pid, "path": "",
+            "why": format!("not in plan {reused}"),
+        }])
+    );
+    assert!(child.try_wait().unwrap().is_none());
+
+    let report = run(&["--yes", "--plan", &preview()]);
     assert_eq!(
         report["signalled"],
         json!([{ "pid": pid, "signal": "SIGTERM" }])

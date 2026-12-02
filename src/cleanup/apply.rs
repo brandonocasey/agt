@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::files::OUTPUT_DAYS;
 use super::plan::{Action, Item, Plan};
+use super::saved::Saved;
 use crate::core::agents;
 use crate::core::error::Result;
 use crate::issue::prune::{parents, prunable};
@@ -58,8 +59,9 @@ impl Outcome {
 
 /// Deletes every item whose lock is free and which still qualifies; the rest are reported as
 /// skipped with the reason. An error on one item skips it and does not stop the others.
-/// Processes are signalled only when `signal` is set, all together, after the files.
-pub fn run(plan: &Plan, now: i64, signal: bool) -> Outcome {
+/// Processes are signalled only when `signal` is set, all together, after the files. With
+/// `saved`, an item its preview did not list is skipped.
+pub fn run(plan: &Plan, now: i64, signal: bool, saved: Option<&Saved>) -> Outcome {
     let mut outcome = Outcome {
         deleted: Vec::new(),
         skipped: Vec::new(),
@@ -68,6 +70,12 @@ pub fn run(plan: &Plan, now: i64, signal: bool) -> Outcome {
     let mut stopping = Vec::new();
     let mut issue_guards = HashMap::new();
     for item in &plan.items {
+        if let Some(reason) = saved.and_then(|saved| saved.refusal(item)) {
+            outcome
+                .skipped
+                .push((item.category, item.key.clone(), item.path.clone(), reason));
+            continue;
+        }
         if let Action::Process(proc) = &item.action {
             if signal {
                 stopping.push(proc.clone());

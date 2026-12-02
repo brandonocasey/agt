@@ -639,11 +639,23 @@ cannot write to a target that has them.
 
 `agt cleanup` checks current and configured repository stores, legacy global stores,
 old cache files and orphan processes. Linked worktrees share one repository store. It also lists
-leftovers for you to remove by hand. By default it changes nothing and prints a JSON plan;
+leftovers for you to remove by hand. By default it deletes nothing, saves the plan and prints it as JSON;
 `--yes` deletes.
 
-`--yes` scans again and deletes what that scan lists, not what an earlier plan listed. An item that
-appeared or aged past a cutoff since the plan is deleted too.
+A plan prints `plan_id` and a `next` command. It saves what it listed to
+`agents/cleanup/plans/<id>.json` under the state directory for a day. Each new plan prunes older
+ones. An unknown, unreadable or expired id is an error and deletes nothing.
+
+`--yes --plan <id>` scans again and acts only on the items that plan listed. It keeps the plan's
+kinds and worktree flags. `--only`, `--all-repos`, `--dirty`, `--recent` and `--stop-daemons` are
+refused with `--plan`. `--plan` also needs `--yes`, and `--worktree` may still narrow it.
+
+An item that appeared or aged past a cutoff since the plan is skipped. It is reported as
+`not in plan <id>`. A process whose pid was reused is a different item.
+
+A plain `--yes` is for unattended runs that never preview. It scans again and deletes what that
+scan lists, not what an earlier plan listed. An item that appeared or aged past a cutoff since the
+plan is deleted too.
 
 `--only` limits the pass to `reviews`, `issues`, `checks`, `tasks`, `backups`, `files`,
 `processes`, `manual`, `worktrees` or `worktree-backups` (repeat it for several). `worktrees` and
@@ -654,7 +666,8 @@ branches ([Worktrees](#worktrees)), so a plain `--yes` never does. Before 0.8.0 
 ```sh
 agt cleanup                            # print the plan
 agt cleanup --only backups             # plan for one kind
-agt cleanup --yes                      # delete; processes and worktrees are left alone
+agt cleanup --yes --plan <id>          # delete only what that plan listed
+agt cleanup --yes                      # delete what a fresh scan finds; processes and worktrees are left alone
 agt cleanup --only processes --yes     # stop orphan processes
 agt cleanup --only worktrees [--all-repos] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]... [--yes]
 agt cleanup --only worktree-backups [--yes]   # old worktree backups that hold nothing beyond a landed head
@@ -2004,7 +2017,7 @@ The rule is that `remove` deletes only what the backup holds, another clone hold
 
 `remove` also refuses a HEAD on no local or remote branch unless the worktree's path is ignored. `--force` lifts that check anywhere. A backup keeps files, not commits.
 
-`agt cleanup --only worktrees` finds work that already landed in the default branch and removes it: in the current repository, or with `--all-repos` in every repository under the roots. Its report is the `worktrees` field of the cleanup report. Without `--yes` it prints the plan (`plan: true`; per repository `remove`, `delete`, `kept` and `warnings`, each candidate with its `verdict`, `evidence` and the exact `action`) and changes nothing except fetching PR heads into the object store. With `--yes` the lists are `removed` (`path`, backup `id` and `backup` file), `deleted` (`branch`, `tip`, `verdict`, `evidence`, `restore`: the `git branch <name> <tip>` that brings it back), `kept` (`branch` or `path`, `verdict`, `reason`) (a `closed` row also carries the PR/MR's `head` sha, `title` and `closed_at`, read from the forge lookup) and `warnings`. `--worktree <branch-or-path>` (repeatable, with or without `--yes`) limits the pass to the named rows: a name is a local branch or a worktree path, a worktree row and its branch go together, and unnamed rows are never judged or touched. Each named row is judged exactly as the plan judges it, so it is acted on only while it still qualifies; one that does not is listed under the repository's `skipped` (the `kept` row, with its reason, in place of `kept`), and a name that matches no row (protected, unknown or gone) is listed in `worktrees.skipped` with a reason. It never touches the default branch, `main`, `master` or `develop` by name, the main checkout's branch, the current branch or the worktree holding the current directory, and it never deletes a remote branch, pushes, closes a PR, resets or discards files.
+`agt cleanup --only worktrees` finds work that already landed in the default branch and removes it: in the current repository, or with `--all-repos` in every repository under the roots. Its report is the `worktrees` field of the cleanup report. Without `--yes` it prints the plan (`plan: true`; per repository `remove`, `delete`, `kept` and `warnings`, each candidate with its `verdict`, `evidence` and the exact `action`) and deletes nothing. It saves the plan and fetches PR heads into the object store. With `--yes` the lists are `removed` (`path`, backup `id` and `backup` file), `deleted` (`branch`, `tip`, `verdict`, `evidence`, `restore`: the `git branch <name> <tip>` that brings it back), `kept` (`branch` or `path`, `verdict`, `reason`) (a `closed` row also carries the PR/MR's `head` sha, `title` and `closed_at`, read from the forge lookup) and `warnings`. `--worktree <branch-or-path>` (repeatable, with or without `--yes`) limits the pass to the named rows: a name is a local branch or a worktree path, a worktree row and its branch go together, and unnamed rows are never judged or touched. Each named row is judged exactly as the plan judges it, so it is acted on only while it still qualifies; one that does not is listed under the repository's `skipped` (the `kept` row, with its reason, in place of `kept`), and a name that matches no row (protected, unknown or gone) is listed in `worktrees.skipped` with a reason. It never touches the default branch, `main`, `master` or `develop` by name, the main checkout's branch, the current branch or the worktree holding the current directory, and it never deletes a remote branch, pushes, closes a PR, resets or discards files.
 
 A branch gets a verdict, strongest evidence first. `merged`: its tip is an ancestor of the local default branch; it is deleted with `git branch -d`, so git can still refuse. Otherwise, unless `--offline` or the repository has no tracker that serves pull requests (every git remote on a known GitHub, GitLab or Forgejo host is one under the default `[sync] remotes = "all"`; `pull = "off"` drops one), the PRs/MRs for that source branch are listed on every such tracker (GitHub GraphQL through `gh`, GitLab REST through `glab`, Forgejo REST through `tea`; every page, and on Forgejo the open PRs first, then every state only when none of them is the repository's own). A PR merged on any one tracker lands the branch, even when another tracker has a PR open for it; when none landed it, an open PR on any tracker gives `open` (on one tracker an open PR wins over that tracker's older merged PRs; kept); a PR closed without merging gives `closed` (kept unless the `matched` check below holds, with its number and URL). A merged PR counts only when it merged into the default branch, its source branch is the local branch, it is from the same repository (not a fork), its head commit is local (else `refs/pull/<n>/head` or `refs/merge-requests/<iid>/head` is fetched from the tracker's git remote and must equal the head SHA) and the local tip is the PR head or an ancestor of it: `squash-merged`, deleted with `git branch -D` after re-reading the tip, and the tip is reported. A tip past or beside the merged head is `diverged` (kept unless the `matched` check below holds, `diverged from merged PR #<n>`). A failed forge call, a head SHA mismatch or anything unexpected is `unknown` (kept), and no evidence is `unmerged` (kept unless the `matched` check below holds). Only `agt cleanup --only worktrees` then goes on to commit facts, since a rebase or a squash merge changes commit ids; an `open` or `unknown` verdict keeps the branch. The verdict is `matched` when the branch has no merge commit past its merge base with the default branch and merging it into the default branch changes nothing. Each of its commits there also needs a commit on the default branch with the same author email, subject and changed paths, each used once. It is deleted with `git branch -D`, and the tip is reported. A later edit of the same lines on the default branch makes the merge conflict. The branch then keeps its verdict. Each forge host is found as `agt review` finds it, including its `hosts.json`.
 

@@ -14,6 +14,7 @@ use crate::support::{BIN, Env, OutputText, proc_start, read_backup, replace_back
 mod aged_backups;
 mod blockers;
 mod cleanup;
+mod plan;
 
 struct Fixture {
     env: Env,
