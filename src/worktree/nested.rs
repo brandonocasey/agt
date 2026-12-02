@@ -34,8 +34,8 @@ pub fn repositories(root: &Path) -> Result<Vec<Found>> {
     let mut cache = HashMap::new();
     descend(root, "", root, &mut cache, &mut found)?;
     let scratch = format!("{SCRATCH_DIR}/");
-    // A linked worktree has a `.git` file, and git keeps its registration after the directory
-    // is deleted, so only clones leave out.
+    // A linked worktree has a `.git` file.
+    // Git keeps its registration after the directory is deleted, so only clones are dropped.
     found.retain(|repository| {
         !repository.rel.starts_with(&scratch) || repository.dir.join(".git").is_file()
     });
