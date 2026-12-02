@@ -36,7 +36,7 @@ pub struct Options {
     /// Set from `agt cleanup --yes`.
     #[arg(skip)]
     pub yes: bool,
-    /// Set from `agt cleanup --plan`: acts only on the rows that plan listed.
+    /// The rows of a saved plan; when set, only these rows are acted on.
     #[arg(skip)]
     plan: Option<Rows>,
     /// Also remove worktrees with uncommitted work: tracked edits stay in the snapshot backup,
@@ -57,7 +57,7 @@ pub struct Options {
     only: Vec<String>,
 }
 
-/// The worktree flags a preview ran with, which `agt cleanup --plan` replays.
+/// The worktree flags a preview ran with.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Scope {
     all: bool,
@@ -98,13 +98,13 @@ impl Rows {
         Self { id, rows }
     }
 
-    /// Why a confirmed run must leave `row` alone, `None` when the preview listed it.
+    /// Why a confirmed run leaves `row` alone, `None` when the preview listed it.
     pub fn refusal(&self, row: &Row) -> Option<String> {
         (!self.rows.contains(row)).then(|| not_in_plan(&self.id))
     }
 }
 
-/// The reason for an item that a confirmed run found and the preview `id` did not list.
+/// The reason a confirmed run gives for an item the preview `id` did not list.
 pub fn not_in_plan(id: &str) -> String {
     format!("not in plan {id}")
 }

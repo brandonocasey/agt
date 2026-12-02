@@ -29,15 +29,13 @@ Examples:
   agt cleanup --only reviews --only issues --yes
   agt cleanup --only worktrees --worktree feat/login --yes")]
 pub struct Cli {
-    /// Delete what a fresh scan finds, which may include what an earlier plan did not list. Add
-    /// `--plan` to delete only what that plan listed. Without `--yes` nothing is deleted and
-    /// the plan is printed and saved.
+    /// Deletes what a fresh scan finds, not only what an earlier plan listed. Without `--yes`,
+    /// nothing is deleted; the plan is printed and saved.
     #[arg(long)]
     yes: bool,
-    /// With `--yes`, act only on the items the plan with this id listed (shown by the plan, and
-    /// valid for a day); anything else the scan finds is skipped. The plan fixes the kinds and
-    /// the worktree flags, so `--only` and those flags are refused; `--worktree` may still
-    /// narrow it.
+    /// With `--yes`, act only on the items the plan with this id listed. The plan is valid for a
+    /// day; anything else the scan finds is skipped. The plan fixes the kinds and worktree
+    /// flags, so `--only` and those flags are refused. `--worktree` may still narrow it.
     #[arg(
         long,
         value_name = "ID",
@@ -177,8 +175,8 @@ pub fn run(cli: Cli) -> Result<Output> {
     Ok(Output::Json(report))
 }
 
-/// Scans what `kinds` selects (everything but worktrees and their backups when empty) into a
-/// plan, with the manual candidates when that kind is selected.
+/// Scans what `kinds` selects into a plan. Empty `kinds` selects everything but worktrees and
+/// their backups, manual candidates included.
 fn build_plan(kinds: &[Only], now: i64) -> Result<(plan::Plan, Option<Vec<manual::Candidate>>)> {
     // Removing worktrees, or deleting branches or backups, is never in the default pass.
     let only = |kind: Only| {
@@ -217,8 +215,8 @@ fn build_plan(kinds: &[Only], now: i64) -> Result<(plan::Plan, Option<Vec<manual
     Ok((plan, candidates))
 }
 
-/// Adds the plan id to the report; a preview also adds the command that confirms it, to the
-/// report and to the worktree sweep's section.
+/// Adds the plan id to the report. A preview also adds the confirming command to the report
+/// and the worktree sweep's section.
 fn add_plan_id(
     map: &mut serde_json::Map<String, Value>,
     worktrees: Option<&mut Value>,
@@ -236,8 +234,8 @@ fn add_plan_id(
     map.insert("next".into(), json!(next));
 }
 
-/// Saves what the preview listed and returns its plan id. A failed save only warns: the
-/// preview is still the main result, and `--yes` without `--plan` needs no saved plan.
+/// Saves what the preview listed and returns its plan id. If the save fails, it only warns;
+/// the preview is still the main result.
 fn save_preview(
     kinds: &[Only],
     scope: worktree::cleanup::Scope,

@@ -1,5 +1,5 @@
-//! `agt cleanup --yes --plan <id>`: a confirmed run acts only on what its preview listed, while
-//! a plain `--yes` still deletes what a fresh scan finds.
+//! `agt cleanup --yes --plan <id>` acts only on what its preview listed. A plain `--yes` still
+//! deletes what a fresh scan finds.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -12,7 +12,7 @@ use super::{Fixture, wgit};
 use crate::support::{OutputText, backup_path, unix_now};
 
 const DAY: i64 = 24 * 3600;
-/// The days past the real time at which the runs happen, so a backup made now is old.
+/// The clock runs this many days past real time, so backups made now look old.
 const DAYS_ON: i64 = 31;
 const KINDS: [&str; 6] = [
     "--only",

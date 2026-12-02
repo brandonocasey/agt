@@ -1,5 +1,4 @@
-//! The plan a preview saves, so that `agt cleanup --yes --plan <id>` acts only on what the
-//! preview listed. Files live in `$XDG_STATE_HOME/agents/cleanup/plans/<id>.json`.
+//! Saved cleanup plans, in `$XDG_STATE_HOME/agents/cleanup/plans/<id>.json`.
 
 use std::collections::HashSet;
 use std::fs;
@@ -21,8 +20,8 @@ const ID_CHARS: usize = 8;
 /// A saved plan older than this is refused, and the next preview deletes it.
 const PLAN_TTL_SECS: i64 = clock::SECS_PER_DAY;
 
-/// One planned item by its identity. A process also carries its start time, so a pid that was
-/// reused after the preview is another item.
+/// One planned item by its identity. A process also carries its start time, so a reused pid is
+/// another item.
 #[derive(PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct ItemId {
     category: String,
@@ -70,8 +69,8 @@ fn plans_dir() -> Result<PathBuf> {
     Ok(local::agents_state()?.join("cleanup").join("plans"))
 }
 
-/// The file of plan `id`, after checking that `id` is one this agt made and so cannot leave
-/// the plans directory.
+/// The file of plan `id`. Rejects an `id` agt did not make, so the path stays in the plans
+/// directory.
 fn plan_path(id: &str) -> Result<PathBuf> {
     let name = id.strip_prefix(ID_PREFIX).unwrap_or_default();
     let well_formed = name.len() == ID_CHARS
@@ -85,8 +84,8 @@ fn plan_path(id: &str) -> Result<PathBuf> {
 }
 
 impl Saved {
-    /// A new plan of the preview that listed `plan` and the worktree and backup `rows`, run
-    /// with `kinds` and the worktree flags `scope`.
+    /// A new plan from a preview. `plan` and `rows` are what it listed; `kinds` and `scope` are
+    /// its flags.
     pub fn new(kinds: &[Only], scope: Scope, plan: &Plan, rows: Vec<Row>) -> Result<Self> {
         Ok(Self {
             id: random::token(ID_PREFIX, ID_CHARS),
@@ -98,7 +97,7 @@ impl Saved {
         })
     }
 
-    /// Reads plan `id`, which must exist, be readable and not be expired at `now`.
+    /// Reads plan `id`; it fails when the plan is missing, unreadable or expired at `now`.
     pub fn load(id: &str, now: i64) -> Result<Self> {
         let path = plan_path(id)?;
         let text = fs::read_to_string(&path).map_err(|error| match error.kind() {
@@ -126,8 +125,8 @@ impl Saved {
         Ok(saved)
     }
 
-    /// Writes the plan without replacing a file, and deletes the expired plans of earlier
-    /// previews; one that cannot be deleted adds a warning.
+    /// Writes the plan without replacing a file. Also deletes expired plans of earlier previews;
+    /// a plan it cannot delete adds a warning.
     pub fn save(&self, warnings: &mut Vec<String>) -> Result<()> {
         let dir = plans_dir()?;
         local::private_dir(&dir)?;
@@ -152,7 +151,7 @@ impl Saved {
         Rows::new(self.id.clone(), self.rows.clone())
     }
 
-    /// Why a confirmed run must leave `item` alone, `None` when the preview listed it.
+    /// Why a confirmed run leaves `item` alone, `None` when the preview listed it.
     pub fn refusal(&self, item: &Item) -> Option<String> {
         (!self.items.contains(&ItemId::of(item))).then(|| not_in_plan(&self.id))
     }
