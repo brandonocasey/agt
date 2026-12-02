@@ -35,7 +35,10 @@ static ACCOUNT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:account|as) (\S+)").expect("account pattern is valid"));
 
 pub fn all() -> Vec<Row> {
-    let repo = Repo::discover().ok();
+    let (repo, unreadable) = match Repo::try_discover() {
+        Ok(repo) => (repo, None),
+        Err(error) => (None, Some(error)),
+    };
     let origin = repo
         .as_ref()
         .and_then(|repo| repo.origin_location().ok().flatten());
@@ -44,6 +47,13 @@ pub fn all() -> Vec<Row> {
     rows.push(agt_version());
     rows.push(git_ignore(repo.as_ref()));
     rows.extend(state_and_config(repo.as_ref()));
+    if let Some(error) = unreadable {
+        rows.push(Row::warn(
+            "repository",
+            format!("git cannot read this repository: {error}"),
+            "fix the file git names, then run agt doctor again",
+        ));
+    }
     if let Some(repo) = &repo {
         rows.extend(repository(repo, origin.as_ref()));
     }

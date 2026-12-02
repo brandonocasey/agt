@@ -100,6 +100,41 @@ fn ignore_row_outside_a_repository(lines: &str) -> Value {
 }
 
 #[test]
+fn a_repository_whose_config_git_cannot_parse_gets_a_row_with_gits_message() {
+    let env = setup("0.0.1");
+    let config = env.repo.join(".git").join("config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[core\n");
+    std::fs::write(&config, text).unwrap();
+    let (_, report) = doctor(&env);
+    let repository = row(&report, "repository");
+    assert_eq!(repository["status"], "warn", "{report}");
+    assert!(
+        repository["detail"]
+            .as_str()
+            .unwrap()
+            .contains("bad config line"),
+        "{repository}"
+    );
+}
+
+#[test]
+fn outside_a_repository_doctor_has_no_repository_row() {
+    let env = setup("0.0.1");
+    let outside = env.path("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let (_, report) = doctor_in(&env, &outside);
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["name"] != "repository"),
+        "{report}"
+    );
+}
+
+#[test]
 fn outside_a_repository_a_parent_directory_line_ignores_the_scratch_path() {
     let ignore = ignore_row_outside_a_repository(".worktrees/\n/.agt/\n/.cache/agents/\n");
     assert_eq!(ignore["status"], "ok", "{ignore}");

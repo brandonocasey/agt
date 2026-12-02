@@ -1505,6 +1505,57 @@ fn a_bad_roots_config_skips_only_checkout_scratch() {
     );
 }
 
+/// The warnings of a report that name the current repository's unreadable config.
+fn config_warnings(report: &Value) -> Vec<String> {
+    report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning.as_str().unwrap().to_owned())
+        .filter(|warning| warning.contains("bad config line"))
+        .collect()
+}
+
+#[test]
+fn an_unreadable_current_repository_config_is_reported_once_with_gits_message() {
+    let prune = Prune::new();
+    let config = prune.env.repo.join(".git").join("config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str("[core\n");
+    fs::write(&config, text).unwrap();
+    // The manual list, the stores and the scratch sweep each look at the current repository.
+    for args in [
+        &["--only", "manual"][..],
+        &["--only", "reviews", "--only", "files"],
+        &[],
+    ] {
+        let report = prune.run(args);
+        let warnings = config_warnings(&report);
+        assert_eq!(warnings.len(), 1, "{args:?}: {report}");
+        assert!(
+            warnings[0].starts_with("current repository skipped:"),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn outside_any_repository_cleanup_says_nothing_about_a_current_repository() {
+    let prune = Prune::new();
+    let outside = prune.env.path("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let output = prune
+        .env
+        .bin(&outside)
+        .args(["cleanup"])
+        .env("AGT_NOW", NOW.to_string())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["warnings"], json!([]), "{report}");
+}
+
 #[test]
 fn the_sweep_plan_skips_a_worktree_changed_in_the_last_3_days() {
     let prune = Prune::new();

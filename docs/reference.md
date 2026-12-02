@@ -750,7 +750,9 @@ commit time, a worktree backup by its record's creation time, anything else by t
 of any file in it), in `manual` by section: `branches` (local branches in
 the default branch, not protected and not checked out, as `git -C <repo> branch -d <name>`), for
 the repositories under the `agt worktree` roots; this uses local ancestry, without network calls.
-A repository git cannot read adds a `warnings` entry. The rest are still listed.
+A repository git cannot read adds a `warnings` entry. The rest are still listed. So does the current
+repository when git cannot parse its config (`current repository skipped: <git's message>`), once in the
+report; outside any repository there is no such entry.
 Merged worktrees are not listed: `agt cleanup --only worktrees --all-repos --offline` plans their
 removal.
 
@@ -2210,7 +2212,7 @@ warning); the running agt version against the one `mise ls --current` pins for
 `github:brandonocasey/agt` (older: warn, `mise install`; when `mise ls` fails, the detail is its first stderr line containing `ERROR`, else its last line and the fix is
 `mise trust` or "fix the mise error above"); the global git ignore covering
 `.worktrees/`, `/.agt/` and `/.cache/agents/scratch/`; the state and config directories and both config
-files parsing; and, inside a repository, the origin, the default branch and stray agt lock
+files parsing; a `repository` warning row carrying git's message when the current directory is in a repository whose config git cannot parse (no row outside a repository); and, inside a repository, the origin, the default branch and stray agt lock
 files. Outside a repository the ignore check reads the global excludes file itself.
 A line that names a probe path or a parent directory counts. A later `!` line re-includes it.
 Patterns are compared literally, with no globs.

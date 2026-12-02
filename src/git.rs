@@ -210,7 +210,7 @@ impl Repo {
     }
 
     pub fn discover() -> Result<Self> {
-        let top = Self::at(".").find_toplevel()?.ok_or_else(|| {
+        Self::try_discover()?.ok_or_else(|| {
             // The first held directory is the one searched: where `-C` moved to, else the start.
             let dir = cwd::held()
                 .into_iter()
@@ -220,8 +220,13 @@ impl Repo {
                 "{} is not inside a git work tree; run agt in a repository or pass -C <repository>",
                 dir.display()
             ))
-        })?;
-        Ok(Self::at(top))
+        })
+    }
+
+    /// Like [`Repo::discover`], but `None` outside any work tree. A repository git cannot read
+    /// (a config it cannot parse) is an error with git's own text.
+    pub fn try_discover() -> Result<Option<Self>> {
+        Ok(Self::at(".").find_toplevel()?.map(Self::at))
     }
 
     /// The work tree root that contains this directory, or `None` outside any work tree.
