@@ -1488,7 +1488,7 @@ It also lists failed checks and failing specs, reads one job's log and retries j
 agt ci wait TARGET... [--job NAME... | --merged] [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
 agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
-agt ci retry <TARGET> [--remote NAME|HOST/REPO]
+agt ci retry <TARGET> [--failed | --all] [--remote NAME|HOST/REPO]
 ```
 
 `wait` takes one or more targets: GitHub `OWNER/REPO#PR[@SHA]`, GitLab `GROUP/PROJECT!IID[@SHA]`,
@@ -1591,8 +1591,12 @@ The target is one of:
 
 - a GitLab job URL, which starts that job again
 - a GitHub Actions job URL (`/job/M` or `/jobs/M`), which reruns that job
-- a GitHub Actions run URL, which reruns the failed jobs of that run
+- a GitHub Actions run URL, which reruns the failed jobs of that run (`--all` reruns every job)
+- a GitLab pipeline URL, which retries the failed or canceled jobs of that pipeline
 - a job id, as for `log`
+
+`--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
+GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.
 
 `retry` writes to the host.
 Before any call it is refused offline.

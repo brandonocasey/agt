@@ -415,6 +415,11 @@ impl Github {
         self.post(format!("repos/{repo}/actions/jobs/{id}/rerun"))
     }
 
+    /// Reruns every job of the Actions run `id` of `repo`.
+    pub fn rerun_run(&self, repo: &str, id: u64) -> Result<(), TransportError> {
+        self.post(format!("repos/{repo}/actions/runs/{id}/rerun"))
+    }
+
     /// Reruns the failed jobs of the Actions run `id` of `repo`.
     pub fn rerun_failed_jobs(&self, repo: &str, id: u64) -> Result<(), TransportError> {
         self.post(format!("repos/{repo}/actions/runs/{id}/rerun-failed-jobs"))
