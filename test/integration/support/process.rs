@@ -60,7 +60,7 @@ pub fn wait_for_pid(file: &Path) -> u32 {
     wait_until("no child", || read_pid(file))
 }
 
-/// The pid in `file`, or `None` while the file is missing or not yet fully written.
+/// The pid in `file`, or `None` while it is missing or not yet fully written.
 fn read_pid<T: std::str::FromStr>(file: &Path) -> Option<T> {
     fs::read_to_string(file).ok()?.trim().parse().ok()
 }
@@ -90,20 +90,20 @@ pub fn wait_for_cwd(pid: u32, dir: &Path) {
     });
 }
 
-/// Waits up to 5 seconds for the process whose pid is in `file` to exit, and fails if it runs on
-/// or `file` is never written.
+/// Waits up to 5 seconds for the process whose pid is in `file` to exit.
+/// Fails if the process still runs or `file` is never written.
 pub fn assert_gone(file: &Path) {
     assert!(wait_gone(file), "no pid was written to {}", file.display());
 }
 
-/// Like [`assert_gone`], but passes when `file` is never written: a tool killed at a sub-second
-/// deadline can die before it records its child.
+/// Like [`assert_gone`], but passes when `file` is never written.
+/// A tool killed at a sub-second deadline can die before it records its child.
 pub fn assert_gone_if_recorded(file: &Path) {
     wait_gone(file);
 }
 
-/// Waits up to 5 seconds for the process whose pid is in `file` to exit, and returns `false` when
-/// `file` stays unwritten. A process still running then is killed and the test fails.
+/// Waits up to 5 seconds for the process whose pid is in `file` to exit.
+/// Returns `false` when `file` stays unwritten, and fails the test if the process still runs.
 fn wait_gone(file: &Path) -> bool {
     let mut pid = None;
     for _ in 0..100 {
