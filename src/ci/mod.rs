@@ -2,6 +2,7 @@
 
 mod api;
 mod classify;
+mod events;
 mod failures;
 mod job;
 mod poll;
@@ -12,6 +13,7 @@ mod specs;
 mod table;
 mod target;
 mod wait;
+mod watch;
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -32,6 +34,8 @@ use table::Out;
 Examples:
   agt ci wait '#123'                  # until the checks of PR 123 finish; exit 1 on a failure
   agt ci wait '#123' --merged         # until the PR merges, whatever the checks do
+  agt ci watch '#123'                 # an event for each change of PR 123, until it merges
+  agt ci watch '#123' --on comment,review --until checks_done
   agt ci failures '#123'              # failed jobs and failing specs
   agt ci log 456 --tail 50            # the last 50 lines of job 456")]
 pub struct Cli {
@@ -132,6 +136,61 @@ enum Command {
         /// Wait until every PR or MR merged, or one closed, whatever the checks do.
         #[arg(long, conflicts_with = "jobs")]
         merged: bool,
+    },
+    /// Print an event for each change of a PR or MR, until it merges or another condition holds.
+    ///
+    /// Each TARGET is GitHub OWNER/REPO#PR, GitLab GROUP/PROJECT!IID, a PR or MR URL, or #PR or
+    /// !IID in the current repository. It takes no @SHA, commit, pipeline or Actions run. Each
+    /// poll reads the PR or MR, its checks and its comments and reviews, and compares them with
+    /// the poll before. Nothing that happened before the first poll is replayed.
+    ///
+    /// Stdout gets one JSON event per line. `initial` is where each target stands, with
+    /// `kind` snapshot. Each `change` has a `kind` and its own fields:
+    ///   comment    a new or edited comment: id, thread, url, author, body, path, edited
+    ///   review     a review submitted, changed or removed, or an approval: id, author, state, body
+    ///   checks     the checks changed or finished: the state `agt ci wait` prints
+    ///   push       the head moved: from, to, forced (true, false, or null when the host does not say)
+    ///   base       the base branch or its commit changed: from, to (each with branch and sha)
+    ///   state      change is closed, reopened, merged, draft or ready
+    ///   conflict   the PR gained or lost a merge conflict: conflicting
+    ///   labels     added, removed
+    ///   title      from, to
+    ///   body       from, to (the description)
+    ///   reviewers  added, removed (review requests)
+    /// A value the host does not report is null and never an event. `final` ends the output with
+    /// its reason and where each target ended.
+    ///
+    /// --on limits which kinds are printed (default: all). --until says when the watch ends:
+    /// merged (the default), closed (closed or merged), checks_done (the checks finished,
+    /// passed or not), or a kind, which ends it at the first event of that kind. With several
+    /// targets, each must meet it. --until looks at every event, printed or not.
+    ///
+    /// Exit codes: 0 every target met --until (or the reader closed stdout), 1 a PR or MR closed
+    /// or merged before it met --until, 2 usage or query error, 3 timeout, 130 or 143 after
+    /// SIGINT or SIGTERM.
+    #[command(verbatim_doc_comment)]
+    Watch {
+        #[arg(value_name = "TARGET", required = true)]
+        targets: Vec<String>,
+        /// Print only events of these kinds, comma separated or repeated.
+        #[arg(long, value_name = "KIND", value_delimiter = ',', value_parser = watch::parse_kind)]
+        on: Vec<events::Kind>,
+        /// End when this holds: merged, closed, checks_done or a kind. Comma separated or repeated.
+        #[arg(long, value_name = "WHEN", value_delimiter = ',', value_parser = watch::Until::parse, default_value = "merged")]
+        until: Vec<watch::Until>,
+        /// Give up after this many seconds.
+        #[arg(long, value_name = "SEC", default_value_t = 3600.0, value_parser = seconds)]
+        timeout: f64,
+        /// Seconds before the second poll; each wait doubles up to --max-interval.
+        #[arg(long, value_name = "SEC", default_value_t = 15.0, value_parser = positive)]
+        interval: f64,
+        /// The longest wait between polls, in seconds.
+        #[arg(long, value_name = "SEC", default_value_t = 120.0, value_parser = positive)]
+        max_interval: f64,
+        /// Tracker for a target that names no repository (#PR, !IID): a git remote name or
+        /// `host/repo`; default: origin's tracker, else the only one.
+        #[arg(long, value_name = "NAME|HOST/REPO")]
+        remote: Option<String>,
     },
     /// Print the end of one job's log.
     ///
@@ -271,6 +330,27 @@ fn execute(cli: Cli) -> Result<Output> {
                 merged,
             })
         }
+        Command::Watch {
+            targets,
+            on,
+            until,
+            timeout,
+            interval,
+            max_interval,
+            remote,
+        } => {
+            if interval > max_interval {
+                return fail("--interval cannot exceed --max-interval");
+            }
+            watch::run(&watch::Options {
+                targets: watch_targets(&targets, remote.as_deref())?,
+                on,
+                until,
+                timeout: Duration::from_secs_f64(timeout),
+                interval: Duration::from_secs_f64(interval),
+                max_interval: Duration::from_secs_f64(max_interval),
+            })
+        }
         Command::Log {
             job,
             job_index,
@@ -352,6 +432,25 @@ fn wait_targets(
             Ok(resolved)
         })
         .collect::<Result<Vec<_>>>()?;
+    reject_duplicates(resolved)
+}
+
+/// Resolves the targets of `agt ci watch`: only PRs and MRs, without `@SHA`.
+fn watch_targets(targets: &[String], remote: Option<&str>) -> Result<Vec<target::Resolved>> {
+    let resolved = targets
+        .iter()
+        .map(|arg| {
+            let parsed = target::parse(arg)?;
+            if parsed.pipeline || parsed.commit || parsed.sha.is_some() {
+                return fail(format!("watch takes a PR or MR without @SHA, not {arg}"));
+            }
+            target::resolve(parsed, remote)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    reject_duplicates(resolved)
+}
+
+fn reject_duplicates(resolved: Vec<target::Resolved>) -> Result<Vec<target::Resolved>> {
     let mut seen = HashSet::new();
     if let Some(duplicate) = resolved.iter().find(|target| !seen.insert(&target.key)) {
         return fail(format!("duplicate target: {}", duplicate.key));

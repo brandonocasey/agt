@@ -65,7 +65,6 @@ pub struct Checked {
     /// the previous poll.
     pub idle_since: Option<i64>,
     /// The PR or MR itself, when the read had it.
-    #[expect(dead_code, reason = "read by `agt ci watch`")]
     pub pull: Option<PullNode>,
 }
 

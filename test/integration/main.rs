@@ -7,6 +7,7 @@ mod ci;
 mod ci_job;
 mod ci_pr_failures;
 mod ci_wait;
+mod ci_watch;
 mod cleanup;
 mod closed_pipe;
 mod commands;
