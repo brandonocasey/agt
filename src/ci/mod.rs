@@ -5,6 +5,7 @@ mod classify;
 mod failures;
 mod job;
 mod poll;
+mod poller;
 mod pull_failures;
 mod specs;
 mod table;
