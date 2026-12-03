@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::classify::{
-    State, blocked, failed_checks, is_query_error, is_waiting, status, until_merged,
+    State, blocked, failed_checks, is_query_error, is_waiting, query_error, status, until_merged,
 };
 use super::poll::{Checked, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
@@ -77,9 +77,7 @@ impl Subject for Pinned {
     }
 
     fn unreadable() -> State {
-        let mut state = blocked("query_error");
-        state["detail"] = json!("the poll stopped unexpectedly");
-        state
+        query_error("the poll stopped unexpectedly")
     }
 }
 

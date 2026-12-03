@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::forge::Fetched;
 use crate::forge::service::{ApproveCap, Inline, Pagination, ReplyCap, Request, ReviewService};
 use crate::forge::transport::{Response, Transport, TransportError};
-use crate::store::model::{RemoteComment, RemoteKind};
+use crate::store::model::RemoteComment;
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -146,12 +146,6 @@ pub fn capabilities(service: &dyn ReviewService) -> Value {
         ApproveCap::Review { self_allowed } => ("review", json!(self_allowed)),
         ApproveCap::Call => ("call", Value::Null),
     };
-    let kind = |kind: RemoteKind| match kind {
-        RemoteKind::ReviewThread => "review_thread",
-        RemoteKind::Review => "review",
-        RemoteKind::General => "general",
-        RemoteKind::Discussion => "discussion",
-    };
     json!({
         "pagination": match caps.pagination {
             Pagination::GraphqlCursor => "graphql_cursor",
@@ -170,7 +164,7 @@ pub fn capabilities(service: &dyn ReviewService) -> Value {
         },
         "resolve": caps.resolve,
         "unresolve": caps.unresolve,
-        "general_kind": kind(caps.general_kind),
+        "general_kind": caps.general_kind.name(),
         "general_resolvable": caps.general_resolvable,
         "approve": approve,
         "approve_self_allowed": self_allowed,

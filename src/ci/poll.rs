@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::classify::{
-    Head, State, blocked, classify, classify_commit_pipelines, classify_gitlab, classify_pipeline,
-    latest_pipelines, present, rollup_grace_secs, select_named, status, with,
+    Head, State, blocked_detail, classify, classify_commit_pipelines, classify_gitlab,
+    classify_pipeline, latest_pipelines, present, rollup_grace_secs, select_named, status, with,
 };
 use super::target::Resolved;
 use crate::forge::PullNode;
@@ -47,8 +47,7 @@ fn failure(error: &TransportError) -> (State, bool) {
     } else {
         "query_error"
     };
-    let mut state = blocked(reason);
-    state["detail"] = json!(detail);
+    let state = blocked_detail(reason, detail);
     let retry = reason == "query_error" && transient(error);
     (state, retry)
 }

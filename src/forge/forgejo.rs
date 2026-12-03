@@ -78,7 +78,9 @@ pub fn pull_node(node: &Value) -> PullNode {
         draft: node["draft"].as_bool() == Some(true) || plain(&title) != title,
         body: forge::text_or_empty(node, "/body"),
         labels: forge::names(node, "/labels", "/name"),
-        mergeable: node["mergeable"].as_bool(),
+        // Forgejo's `mergeable` is false while the conflict check runs, after an error and for a
+        // WIP title as well as for a conflict, and the payload cannot tell them apart.
+        mergeable: None,
         base_sha: forge::text(node, "/merge_base").or_else(|| forge::text(node, "/base/sha")),
         reviewers: forge::names(node, "/requested_reviewers", "/login"),
         updated_at: forge::text(node, "/updated_at"),
@@ -564,7 +566,10 @@ fn threads(
     let listed = forgejo.items(&Request::get(format!("{path}/reviews")), &CAPS.pagination)?;
     let mut inline = Vec::new();
     let mut threads = Vec::new();
-    for review in listed.iter().filter(|review| review["state"] != "PENDING") {
+    for review in listed
+        .iter()
+        .filter(|review| !matches!(review["state"].as_str(), Some("PENDING" | "REQUEST_REVIEW")))
+    {
         threads.extend(review_body(review, reviews)?);
         if review["comments_count"].as_u64() == Some(0) {
             continue;
@@ -872,6 +877,33 @@ mod tests {
         }
     }
 
+    /// Answers each request with the next of `0`, in order.
+    struct Fixed(std::sync::Mutex<std::collections::VecDeque<Value>>);
+
+    impl Fixed {
+        fn of(replies: Vec<Value>) -> Self {
+            Self(std::sync::Mutex::new(replies.into()))
+        }
+    }
+
+    impl Transport for Fixed {
+        fn send(
+            &self,
+            _request: &Request,
+        ) -> std::result::Result<
+            crate::forge::transport::Response,
+            crate::forge::transport::TransportError,
+        > {
+            let body = self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a scripted reply");
+            Ok(crate::forge::transport::Response { body })
+        }
+    }
+
     #[test]
     fn a_pull_node_carries_what_a_watch_compares() {
         let node = pull_node(&json!({
@@ -880,7 +912,7 @@ mod tests {
             "updated_at": "2026-10-01T00:00:00Z",
         }));
         assert_eq!(node.body.as_deref(), Some("text"));
-        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.mergeable, None);
         assert_eq!(node.base_sha.as_deref(), Some("m1"));
         assert_eq!(node.labels, ["bug"]);
         assert_eq!(node.reviewers, ["ann"]);
@@ -898,6 +930,30 @@ mod tests {
         let all = review_body(&review, Reviews::All).unwrap().unwrap();
         assert!(all.info.kind == RemoteKind::Review);
         assert_eq!(all.info.review_state.as_deref(), Some("APPROVED"));
+    }
+
+    #[test]
+    fn forgejo_never_reports_a_conflict_it_cannot_tell_from_a_check_in_progress() {
+        for mergeable in [json!(false), json!(true), Value::Null] {
+            let node = pull_node(&json!({"title": "WIP: t", "mergeable": mergeable}));
+            assert_eq!(node.mergeable, None);
+        }
+    }
+
+    #[test]
+    fn a_review_request_is_not_a_review() {
+        let transport = Fixed::of(vec![
+            json!([
+                {"id": 1, "body": "", "state": "REQUEST_REVIEW", "submitted_at": "2026-10-01T00:00:00Z",
+                 "user": {"login": "ann"}, "comments_count": 0},
+                {"id": 2, "body": "", "state": "APPROVED", "submitted_at": "2026-10-01T00:00:00Z",
+                 "user": {"login": "bob"}, "comments_count": 0},
+            ]),
+            json!([]),
+        ]);
+        let found = threads(&transport, "o/r", 7, Reviews::All).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].info.review_state.as_deref(), Some("APPROVED"));
     }
 
     #[test]

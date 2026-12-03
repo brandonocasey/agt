@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::classify::{State, blocked, is_query_error, reason, status};
+use super::classify::{State, is_query_error, query_error, reason, status};
 use super::events::{Event, Kind, diff};
 use super::poll::{Checked, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
 use super::snapshot::{Conversation, Snapshot};
 use super::target::Resolved;
-use crate::forge::service::{ReviewSubject, kind as service_kind};
+use crate::forge::service::{ReviewService, ReviewSubject, kind as service_kind};
 use crate::store::model::ReviewState;
 
 /// What ends the watch of a target.
@@ -27,14 +27,17 @@ pub enum Until {
 }
 
 /// The reasons of a checks state that are final: every check ran to an end or none is left to run.
-const CHECKS_FINAL: [&str; 6] = [
+const CHECKS_FINAL: [&str; 5] = [
     "required_checks_passed",
     "check_failed",
     "check_cancelled",
     "manual_action_required",
     "unknown_check_state",
-    "no_required_checks",
 ];
+
+/// Right after a push the host may not have started any check, which reads as this: it is final
+/// only when it holds on two polls of the same head in a row.
+const NO_CHECKS: &str = "no_required_checks";
 
 impl Until {
     /// A `--until` value: `merged`, `closed`, `checks_done` or an event kind.
@@ -52,12 +55,12 @@ impl Until {
         }
     }
 
-    fn met(self, snapshot: &Snapshot, changes: &[Event]) -> bool {
+    fn met(self, snapshot: &Snapshot, prior: Option<&Snapshot>, changes: &[Event]) -> bool {
         match self {
             Self::Kind(kind) => changes.iter().any(|change| change.kind == kind),
             Self::Merged => snapshot.state() == Some(ReviewState::Merged),
             Self::Closed => is_over(snapshot),
-            Self::ChecksDone => CHECKS_FINAL.contains(&reason(&snapshot.checks)),
+            Self::ChecksDone => checks_done(snapshot, prior),
         }
     }
 
@@ -65,6 +68,16 @@ impl Until {
     fn needs_conversation(self) -> bool {
         matches!(self, Self::Kind(Kind::Comment | Kind::Review))
     }
+}
+
+/// Whether the checks of `snapshot` ended, `prior` being the poll before it.
+fn checks_done(snapshot: &Snapshot, prior: Option<&Snapshot>) -> bool {
+    let now = reason(&snapshot.checks);
+    CHECKS_FINAL.contains(&now)
+        || (now == NO_CHECKS
+            && prior.is_some_and(|prior| {
+                reason(&prior.checks) == NO_CHECKS && prior.pull.head_sha == snapshot.pull.head_sha
+            }))
 }
 
 /// An `--on` value: an event kind.
@@ -85,6 +98,16 @@ pub struct Options {
 impl Options {
     fn prints(&self, kind: Kind) -> bool {
         self.on.is_empty() || self.on.contains(&kind)
+    }
+
+    /// Whether a poll has to read the checks in full: no kind that prints or ends the watch
+    /// needs them otherwise, so a GitLab job read that the host refuses cannot end the watch.
+    fn reads_checks(&self) -> bool {
+        self.prints(Kind::Checks)
+            || self
+                .until
+                .iter()
+                .any(|until| matches!(until, Until::Kind(Kind::Checks) | Until::ChecksDone))
     }
 
     /// Whether a poll has to read comments and reviews: they are not read when no kind that
@@ -116,19 +139,19 @@ pub enum Seen {
     Failed(State),
 }
 
-fn failed(detail: &str) -> State {
-    let mut state = blocked("query_error");
-    state["detail"] = json!(detail);
-    state
-}
-
 impl Watched {
-    fn conversation(&self) -> Result<Conversation, String> {
+    /// The service of the target's forge and the PR or MR on it.
+    fn service(&self) -> (Box<dyn ReviewService>, ReviewSubject<'_>) {
         let service = (service_kind(self.target.target.platform).connect)(&self.target.host);
         let subject = ReviewSubject {
             repo: &self.target.repo,
             number: self.target.target.number,
         };
+        (service, subject)
+    }
+
+    fn conversation(&self) -> Result<Conversation, String> {
+        let (service, subject) = self.service();
         service
             .conversation(subject)
             .map(Conversation::of)
@@ -138,11 +161,7 @@ impl Watched {
     /// Whether the head moved from `from` to `to` by a force-push, when the host says. A failed
     /// lookup warns and is unknown: it does not fail the poll.
     fn forced_push(&self, from: &str, to: &str) -> Option<bool> {
-        let service = (service_kind(self.target.target.platform).connect)(&self.target.host);
-        let subject = ReviewSubject {
-            repo: &self.target.repo,
-            number: self.target.target.number,
-        };
+        let (service, subject) = self.service();
         service
             .push_forced(subject, from, to)
             .unwrap_or_else(|error| {
@@ -159,13 +178,16 @@ impl Watched {
         let conversation = if self.conversation {
             match self.conversation() {
                 Ok(conversation) => Some(conversation),
-                Err(detail) => return (Seen::Failed(failed(&detail)), true),
+                Err(detail) => return (Seen::Failed(query_error(&detail)), true),
             }
         } else {
             None
         };
         let Some(mut snapshot) = Snapshot::of(checked, conversation) else {
-            return (Seen::Failed(failed("the read had no pull request")), false);
+            return (
+                Seen::Failed(query_error("the read had no pull request")),
+                false,
+            );
         };
         let to = snapshot.pull.head_sha.as_str();
         if let Some(from) = self
@@ -204,7 +226,7 @@ impl Subject for Watched {
     }
 
     fn unreadable() -> Seen {
-        Seen::Failed(failed("the poll stopped unexpectedly"))
+        Seen::Failed(query_error("the poll stopped unexpectedly"))
     }
 }
 
@@ -260,8 +282,12 @@ impl Options {
             .all(|change| write_event(change_event(key, change)))
     }
 
-    fn verdict(&self, snapshot: &Snapshot, changes: &[Event]) -> Verdict {
-        if self.until.iter().any(|until| until.met(snapshot, changes)) {
+    fn verdict(&self, snapshot: &Snapshot, prior: Option<&Snapshot>, changes: &[Event]) -> Verdict {
+        if self
+            .until
+            .iter()
+            .any(|until| until.met(snapshot, prior, changes))
+        {
             Verdict::Done
         } else if is_over(snapshot) {
             Verdict::Blocked { query_error: false }
@@ -283,15 +309,19 @@ impl Mode for Options {
             };
         };
         let key = tracked.subject.target.key.clone();
-        let (open, changes) = match &tracked.prior {
-            Some(Seen::Read(prior)) => {
+        let prior = match &tracked.prior {
+            Some(Seen::Read(prior)) => Some(prior.as_ref()),
+            _ => None,
+        };
+        let (open, changes) = match prior {
+            Some(prior) => {
                 snapshot.keep_known(prior);
                 let changes = diff(prior, &snapshot);
                 (self.write_changes(&key, &changes), changes)
             }
-            _ => (write_event(initial_event(&key, &snapshot)), Vec::new()),
+            None => (write_event(initial_event(&key, &snapshot)), Vec::new()),
         };
-        let verdict = self.verdict(&snapshot, &changes);
+        let verdict = self.verdict(&snapshot, prior, &changes);
         tracked.prior = Some(Seen::Read(snapshot));
         Observed { open, verdict }
     }
@@ -349,11 +379,16 @@ fn final_reason(tracked: &[Tracked<Watched>], reason: &str) -> String {
 /// exit status.
 pub fn run(options: &Options) -> u8 {
     let reads_conversation = options.reads_conversation();
+    // The summary of the checks stays, from the pipeline status alone, when nothing needs more.
+    let merged = !options.reads_checks();
     let subjects = options
         .targets
         .iter()
         .map(|target| Watched {
-            target: target.clone(),
+            target: Resolved {
+                merged,
+                ..target.clone()
+            },
             idle_since: None,
             conversation: reads_conversation,
             head: None,

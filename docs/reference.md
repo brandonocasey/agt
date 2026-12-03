@@ -1580,18 +1580,22 @@ A `change` has the `target`, a `kind` and the fields of that kind:
 
 A value the host does not report is `null`, and a read that leaves a value out is not a change.
 GitHub reports `mergeable` as unknown until it has worked it out, so `conflict` comes with the first
-answer. Comments are the human ones: GitLab system notes ("added 1 commit") are not comments, and the
+answer. Forgejo's `mergeable` is false while its check runs, after an error and for a WIP title too, so a
+Forgejo PR never reports `conflict` and shows `conflicting` as `null`. A Forgejo review request is not a
+review. Comments are the human ones: GitLab system notes ("added 1 commit") are not comments, and the
 user's own GitLab draft notes are not read. Deleted comments are not reported.
-An edit is a changed body; a comment that moves from one thread to another is not tracked.
+An edit is a changed body; a GitLab note is tracked by its note id, so it stays the same comment when a reply turns it into a discussion; on GitHub and Forgejo a comment that moves from one thread to another is not tracked.
 
 `--on KIND,...` (also repeatable) limits the `change` events printed to those kinds; the default is all of
 them. `initial` and `final` always print. When no kind that prints or ends the watch needs comments or
-reviews, a poll does not read them.
+reviews, a poll does not read them. When no kind that prints or ends the watch is `checks`, and no
+`--until` is `checks_done`, a GitLab poll reads the pipeline status only, not its jobs.
 
 `--until WHEN,...` (also repeatable) says when the watch of a target ends. The default is `merged`.
 `merged` is a merge. `closed` is a close or a merge. `checks_done` is every check finished, passed or not
 (`required_checks_passed`, `check_failed`, `check_cancelled`, `manual_action_required`,
-`unknown_check_state` or `no_required_checks`). A kind (`comment`, `review`, `checks`, `push`, `base`,
+`unknown_check_state`, or `no_required_checks` on two polls of the same head in a row, since right after
+a push no check may have started). A kind (`comment`, `review`, `checks`, `push`, `base`,
 `state`, `conflict`, `labels`, `title`, `body`, `reviewers`) ends it at the first event of that kind.
 `--until` looks at every event, printed or not, and at the first poll too for `merged`, `closed` and
 `checks_done`. With several targets each must meet it; a target that did stops being polled. The
@@ -1603,8 +1607,8 @@ it met `--until` (the `final` reason is `closed` or `merged`), 2 usage or query 
 or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are those of `wait`.
 
 `push` carries `forced`: `true` when the host says the head was force-pushed, `false` when it says it was
-not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a PR that was force-pushed
-and then pushed again between two polls may read as `false`), GitLab asks whether the old head is an
+not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a force-push with a push before
+it and another after it, between two polls, may read as `false`), GitLab asks whether the old head is an
 ancestor of the new one (`null` when the old commit is not in the project, as with some forks), and Forgejo
 reads the `pull_push` entries of the PR's timeline. The read is made only when the head changed. A read
 that fails warns on stderr and leaves `forced` null; it does not stop the watch.

@@ -483,6 +483,96 @@ fn until_checks_done_is_met_by_the_first_read_when_they_already_finished() {
     assert_eq!(outcome.last()["reason"], "matched");
 }
 
+const NO_GRACE: [(&str, &str); 1] = [("AGT_ROLLUP_GRACE_SECS", "0")];
+
+/// The reads of a PR with no check: with no grace left it is `no_required_checks`, after the
+/// base's required contexts.
+fn no_checks_poll(head: &str) -> Vec<Step> {
+    vec![
+        step(
+            "PullChecks",
+            &github_pull(&json!({"headRefOid": head}), &[]),
+        ),
+        step("rules/branches/main", "[]"),
+        step("repos/owner/repo/branches/main", r#"{"protection":{}}"#),
+    ]
+}
+
+#[test]
+fn until_checks_done_does_not_take_one_read_without_checks_as_done() {
+    // Just after a push the host has started no check: the next poll finds one that fails.
+    let steps: Vec<Step> = no_checks_poll("abc123")
+        .into_iter()
+        .chain([step(
+            "PullChecks",
+            &github_pull(&json!({}), &[check_run("COMPLETED", Some("FAILURE"))]),
+        )])
+        .collect();
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--until", "checks_done", "--on", "checks"],
+        &NO_GRACE,
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.events[0]["checks"]["reason"], "no_required_checks",
+        "{:?}",
+        outcome.events
+    );
+    assert_eq!(
+        outcome.last()["results"][0]["checks"]["reason"],
+        "check_failed"
+    );
+}
+
+#[test]
+fn until_checks_done_takes_no_checks_on_two_polls_of_one_head_as_done() {
+    let steps: Vec<Step> = no_checks_poll("abc123")
+        .into_iter()
+        .chain(no_checks_poll("abc123"))
+        .collect();
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--until", "checks_done", "--on", "checks"],
+        &NO_GRACE,
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.last()["reason"], "matched");
+    assert_eq!(
+        outcome.last()["results"][0]["checks"]["reason"],
+        "no_required_checks"
+    );
+}
+
+#[test]
+fn until_checks_done_waits_on_when_no_checks_follow_a_new_head() {
+    let steps: Vec<Step> = no_checks_poll("abc123")
+        .into_iter()
+        .chain(no_checks_poll("def456"))
+        .chain([step("ForcePushes", &force_pushes(&[]))])
+        .chain([step(
+            "PullChecks",
+            &github_pull(
+                &json!({"headRefOid": "def456"}),
+                &[check_run("COMPLETED", Some("FAILURE"))],
+            ),
+        )])
+        .collect();
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--until", "checks_done", "--on", "checks"],
+        &NO_GRACE,
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.last()["results"][0]["checks"]["reason"],
+        "check_failed"
+    );
+}
+
 #[test]
 fn a_pull_request_closed_before_until_is_met_exits_1() {
     let steps = vec![
@@ -796,6 +886,27 @@ fn gitlab_reports_every_kind_within_one_poll() {
 }
 
 #[test]
+fn gitlab_reads_no_jobs_when_no_chosen_kind_needs_the_checks() {
+    // The steps hold no read of the jobs: a watch of comments does not make one, as GitLab can
+    // refuse it to a user who sees the MR.
+    let first = json!([]);
+    let second = json!([{"id": "d1", "individual_note": true, "notes": [gitlab_note(11, "hi")]}]);
+    let approvals = json!({"approved_by": []});
+    let steps: Vec<Step> = gitlab_poll(&json!({}), false, &first, &approvals)
+        .into_iter()
+        .chain(gitlab_poll(&json!({}), false, &second, &approvals))
+        .collect();
+    let outcome = watch(
+        &steps,
+        GITLAB_TARGET,
+        &["--on", "comment", "--until", "comment"],
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.kinds(), ["comment"]);
+}
+
+#[test]
 fn gitlab_without_a_readable_approvals_route_has_no_reviews() {
     let steps = vec![
         step(
@@ -953,9 +1064,12 @@ fn forgejo_reports_every_kind_within_one_poll() {
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
     let mut kinds = outcome.kinds();
     kinds.sort_unstable();
+    // Forgejo cannot tell a conflict from a check in progress, so it reports none.
     let mut expected = all_kinds();
+    expected.retain(|kind| *kind != "conflict");
     expected.sort_unstable();
     assert_eq!(kinds, expected);
+    assert!(outcome.events[0]["conflicting"].is_null());
     assert_eq!(outcome.events[0]["draft"], true);
     assert_eq!(state_changes(&outcome), ["merged", "ready"]);
     assert_eq!(outcome.change("review")["state"], "APPROVED");
@@ -964,7 +1078,6 @@ fn forgejo_reports_every_kind_within_one_poll() {
         outcome.change("base")["from"],
         json!({"branch": "main", "sha": "b1"})
     );
-    assert_eq!(outcome.change("conflict")["conflicting"], true);
     assert_eq!(outcome.change("push")["to"], "def456");
     assert_eq!(outcome.change("push")["forced"], true);
     assert_eq!(outcome.last()["results"][0]["state"], "merged");

@@ -26,7 +26,7 @@ pub struct Conversation {
 
 #[derive(Clone)]
 pub struct Comment {
-    /// The thread kind and the comment id: ids of different kinds may repeat.
+    /// Identifies the comment between polls; see [`key`].
     pub key: String,
     pub id: String,
     pub thread: &'static str,
@@ -74,12 +74,13 @@ impl Snapshot {
     }
 }
 
-fn thread_name(kind: RemoteKind) -> &'static str {
+/// The key of comment `id` in a thread of `kind`. Ids of review threads and general comments may
+/// repeat. GitLab turns a note into a discussion when it is replied to and keeps the note id, so
+/// both kinds share one key.
+fn key(kind: RemoteKind, id: &str) -> String {
     match kind {
-        RemoteKind::ReviewThread => "review_thread",
-        RemoteKind::Review => "review",
-        RemoteKind::General => "general",
-        RemoteKind::Discussion => "discussion",
+        RemoteKind::General | RemoteKind::Discussion => format!("note:{id}"),
+        other => format!("{}:{id}", other.name()),
     }
 }
 
@@ -88,7 +89,7 @@ impl Conversation {
     pub fn of(threads: Vec<ThreadData>) -> Self {
         let mut conversation = Self::default();
         for thread in threads {
-            let name = thread_name(thread.info.kind);
+            let name = thread.info.kind.name();
             for comment in thread.comments {
                 if thread.info.kind == RemoteKind::Review {
                     conversation.reviews.push(Review {
@@ -100,7 +101,7 @@ impl Conversation {
                     });
                 } else {
                     conversation.comments.push(Comment {
-                        key: format!("{name}:{}", comment.id),
+                        key: key(thread.info.kind, &comment.id),
                         id: comment.id,
                         thread: name,
                         url: comment.url,
@@ -112,5 +113,22 @@ impl Conversation {
             }
         }
         conversation
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gitlab_note_keeps_its_key_when_a_reply_makes_it_a_discussion() {
+        assert_eq!(
+            key(RemoteKind::General, "7"),
+            key(RemoteKind::Discussion, "7")
+        );
+        assert_ne!(
+            key(RemoteKind::General, "7"),
+            key(RemoteKind::ReviewThread, "7")
+        );
     }
 }

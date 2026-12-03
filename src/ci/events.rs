@@ -77,7 +77,7 @@ fn event(kind: Kind, fields: Value) -> Event {
     }
 }
 
-/// What happened between `prior` and `now`, in the order of [`Kind`].
+/// What happened between `prior` and `now`.
 pub fn diff(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
     let mut events = Vec::new();
     if let (Some(before), Some(after)) = (&prior.conversation, &now.conversation) {
