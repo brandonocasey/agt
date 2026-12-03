@@ -380,13 +380,13 @@ fn final_reason(tracked: &[Tracked<Watched>], reason: &str) -> String {
 pub fn run(options: &Options) -> u8 {
     let reads_conversation = options.reads_conversation();
     // The summary of the checks stays, from the pipeline status alone, when nothing needs more.
-    let merged = !options.reads_checks();
+    let pipeline_status_only = !options.reads_checks();
     let subjects = options
         .targets
         .iter()
         .map(|target| Watched {
             target: Resolved {
-                merged,
+                merged: pipeline_status_only,
                 ..target.clone()
             },
             idle_since: None,

@@ -125,7 +125,8 @@ pub struct Resolved {
     pub key: String,
     /// The job or check names to wait for; empty waits for every checked job.
     pub jobs: Vec<String>,
-    /// Wait for a PR or MR to merge or close, without reading GitLab jobs.
+    /// Read only a GitLab pipeline's status, not its jobs: a wait for a merge, or a watch that
+    /// reports no checks.
     pub merged: bool,
 }
 
