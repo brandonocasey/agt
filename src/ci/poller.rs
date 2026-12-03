@@ -1,5 +1,6 @@
-//! The loop behind `agt ci wait` and `agt ci watch`: reads each target on its own thread, retries
-//! transient failures, writes JSON event lines, and stops on a verdict, the deadline or a signal.
+//! The loop behind `agt ci wait` and `agt ci watch`. It reads each target on its own thread.
+//! It retries transient failures and writes JSON event lines. It stops on a verdict, the deadline
+//! or a signal.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};

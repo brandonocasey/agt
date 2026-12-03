@@ -1,5 +1,5 @@
-//! `agt ci watch`: a fake gh, glab and tea replay numbered steps (`test/fixtures/fake-steps.sh`),
-//! and the events on stdout and the exit status are checked.
+//! Tests run `agt ci watch` against a fake gh, glab and tea. Each replays numbered steps from
+//! `test/fixtures/fake-steps.sh`. They check the events on stdout and the exit status.
 
 use std::fs;
 use std::process::Command;

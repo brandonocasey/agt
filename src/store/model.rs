@@ -825,7 +825,7 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    /// The name the contract fixtures and `agt ci watch` print.
+    /// The name of this kind in output.
     pub fn name(self) -> &'static str {
         match self {
             Self::ReviewThread => "review_thread",

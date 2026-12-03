@@ -282,8 +282,8 @@ pub trait Service {
 pub trait ReviewService: Service {
     fn find_review(&self, origin: &str, branch: &str) -> Result<Option<(String, u64)>>;
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched>;
-    /// The threads of the PR/MR that others can see, for `agt ci watch`: every submitted review,
-    /// whether or not it has a body, and none of the user's own drafts.
+    /// The threads of the PR/MR that others can see: every submitted review, whether or not it has
+    /// a body, and none of the user's own drafts.
     fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>>;
     /// Whether the head of the PR/MR moved from `from` to `to` by a force-push: `None` when the
     /// host does not say. Callers ask only when the head changed.

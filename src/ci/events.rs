@@ -77,8 +77,8 @@ fn event(kind: Kind, fields: Value) -> Event {
     }
 }
 
-/// A checks state without the GitLab merge status, which moves with approvals, drafts and
-/// discussions rather than with checks.
+/// A checks state without the GitLab merge status. That status moves with approvals, drafts and
+/// discussions, not checks.
 fn without_merge_status(checks: &Value) -> Value {
     let mut checks = checks.clone();
     if let Some(fields) = checks.as_object_mut() {

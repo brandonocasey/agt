@@ -108,8 +108,8 @@ pub fn pull_node(node: &Value) -> PullNode {
 }
 
 /// The users (by login) and teams (by name) a review is requested from. The PullChecks query asks
-/// for a user's `resourcePath` (`/login`), not the login field: a failed call echoes the query, and
-/// the word `login` there would make `ci wait` read it as an authentication error.
+/// for a user's `resourcePath` (`/login`), not the login field. A failed call echoes the query, and
+/// the word `login` there makes `ci wait` read an authentication error.
 fn requested_reviewers(node: &Value) -> Vec<String> {
     node.pointer("/reviewRequests/nodes")
         .and_then(Value::as_array)

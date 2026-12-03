@@ -140,10 +140,11 @@ enum Command {
     /// Print an event for each change of a PR or MR, until it merges or another condition holds.
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR, GitLab GROUP/PROJECT!IID, a PR or MR URL, or #PR or
-    /// !IID in the current repository. It takes no @SHA, commit, pipeline or Actions run. Each
-    /// poll reads the PR or MR and its checks, and reads comments and reviews only when a kind that
-    /// prints or ends the watch needs them. It compares what it read with the poll before. Nothing
-    /// that happened before the first poll is replayed.
+    /// !IID in the current repository. It takes no @SHA, commit, pipeline or Actions run.
+    ///
+    /// Each poll reads the PR or MR and its checks. It reads comments and reviews only when a
+    /// kind that prints or ends the watch needs them. It compares what it read with the poll
+    /// before. Nothing that happened before the first poll is replayed.
     ///
     /// Stdout gets one JSON event per line. `initial` is where each target stands, with
     /// `kind` snapshot. Each `change` has a `kind` and its own fields:
@@ -162,10 +163,10 @@ enum Command {
     /// A value the host does not report is null and never an event. `final` ends the output with
     /// its reason and where each target ended.
     ///
-    /// --on limits which kinds are printed (default: all). --until says when the watch ends:
-    /// merged (the default), closed (closed or merged), checks_done (the checks finished,
-    /// passed or not), or a kind, which ends it at the first event of that kind. With several
-    /// targets, each must meet it. --until looks at every event, printed or not.
+    /// --on limits which kinds are printed (default: all). --until says when the watch ends.
+    /// The default is merged. closed is a close or a merge. checks_done is every check finished.
+    /// A kind ends it at the first event of that kind. With several targets, each must meet it.
+    /// --until looks at every event, printed or not.
     ///
     /// Exit codes: 0 every target met --until (or the reader closed stdout), 1 a PR or MR closed
     /// or merged before it met --until, 2 usage or query error, 3 timeout, 130 or 143 after

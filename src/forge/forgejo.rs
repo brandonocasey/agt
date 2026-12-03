@@ -78,8 +78,8 @@ pub fn pull_node(node: &Value) -> PullNode {
         draft: node["draft"].as_bool() == Some(true) || plain(&title) != title,
         body: forge::text_or_empty(node, "/body"),
         labels: forge::names(node, "/labels", "/name"),
-        // Forgejo's `mergeable` is false while the conflict check runs, after an error and for a
-        // WIP title as well as for a conflict, and the payload cannot tell them apart.
+        // Forgejo's `mergeable` is false for a conflict. It is also false during a check, after an
+        // error and for a WIP title. The payload cannot tell them apart.
         mergeable: None,
         base_sha: forge::text(node, "/merge_base").or_else(|| forge::text(node, "/base/sha")),
         reviewers: forge::names(node, "/requested_reviewers", "/login"),

@@ -56,8 +56,8 @@ impl Snapshot {
         })
     }
 
-    /// Keeps the value of the poll before for each one this poll could not read, so an unreadable
-    /// value is not a change, and neither is its return.
+    /// Keeps each value this poll could not read from the poll before. An unreadable value, or its
+    /// return, is not a change.
     pub fn keep_known(&mut self, prior: &Self) {
         self.pull.mergeable = self.pull.mergeable.or(prior.pull.mergeable);
         self.pull.base_sha = self
@@ -75,7 +75,7 @@ impl Snapshot {
 }
 
 /// The key of comment `id` in a thread of `kind`. Ids of review threads and general comments may
-/// repeat. GitLab turns a note into a discussion when it is replied to and keeps the note id, so
+/// repeat. GitLab turns a note into a discussion when someone replies. It keeps the note id, so
 /// both kinds share one key.
 fn key(kind: RemoteKind, id: &str) -> String {
     match kind {

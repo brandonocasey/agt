@@ -1,5 +1,5 @@
-//! `agt ci watch`: polls PRs and MRs and prints one JSON event per line for each change, then
-//! a final event once every target met an `--until` condition or one can no longer meet it.
+//! `agt ci watch` polls PRs and MRs and prints one JSON event per change. A final event ends it
+//! once each target meets `--until` or cannot.
 
 use std::time::Duration;
 
@@ -37,8 +37,8 @@ const CHECKS_FINAL: [&str; 6] = [
     "unknown_check_state",
 ];
 
-/// Right after a push the host may not have started any check, which reads as this: it is final
-/// only when it holds on two polls of the same head in a row.
+/// Right after a push, the host may not have started any check yet. This reason is final only
+/// when two polls of the same head both read it.
 const NO_CHECKS: &str = "no_required_checks";
 
 impl Until {
