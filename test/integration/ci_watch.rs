@@ -876,7 +876,18 @@ fn a_new_head_does_not_inherit_the_idle_clock_of_the_old_one() {
     let outcome = watch(
         &steps,
         GITHUB_TARGET,
-        &["--until", "checks_done", "--on", "checks"],
+        &[
+            "--until",
+            "checks_done",
+            "--on",
+            "checks",
+            "--interval",
+            "0.001",
+            "--max-interval",
+            "0.002",
+            "--timeout",
+            "60",
+        ],
         &[("AGT_ROLLUP_GRACE_SECS", "1")],
     );
     assert_eq!(outcome.status, 0, "{} {:?}", outcome.stderr, outcome.events);
