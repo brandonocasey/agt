@@ -84,7 +84,6 @@ pub fn pull_node(node: &Value) -> PullNode {
         mergeable: node["has_conflicts"].as_bool().map(|conflicts| !conflicts),
         base_sha: forge::text(node, "/diff_refs/base_sha"),
         reviewers: forge::names(node, "/reviewers", "/username"),
-        updated_at: forge::text(node, "/updated_at"),
     }
 }
 

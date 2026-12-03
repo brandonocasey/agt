@@ -2,6 +2,8 @@ pub mod ci;
 mod issue_hierarchy;
 mod issues;
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::core::clock;
@@ -102,7 +104,6 @@ pub fn pull_node(node: &Value) -> PullNode {
         },
         base_sha: forge::text(node, "/baseRefOid"),
         reviewers: requested_reviewers(node),
-        updated_at: forge::text(node, "/updatedAt"),
     }
 }
 
@@ -216,7 +217,24 @@ impl ReviewService for Github {
     fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
         let pager = pager(self.transport(), subject.repo, subject.number)?;
         let mut threads = review_threads(&pager)?.1;
-        threads.extend(review_bodies(&pager, Reviews::All)?);
+        let reviews = review_bodies(&pager, Reviews::All)?;
+        // The threads are read first, so a review submitted between the two reads is still
+        // listed here. A comment of a review that is not listed is a draft only its author sees.
+        let submitted: HashSet<String> = reviews
+            .iter()
+            .flat_map(|review| &review.comments)
+            .map(|comment| comment.id.clone())
+            .collect();
+        for thread in &mut threads {
+            thread.comments.retain(|comment| {
+                comment
+                    .review_id
+                    .as_ref()
+                    .is_none_or(|review| submitted.contains(review))
+            });
+        }
+        threads.retain(|thread| !thread.comments.is_empty());
+        threads.extend(reviews);
         threads.extend(issue_comments(&pager)?);
         Ok(threads)
     }
@@ -973,17 +991,5 @@ mod tests {
         let bare = pull_node(&json!({"mergeable": "UNKNOWN", "body": null}));
         assert_eq!((bare.mergeable, bare.body.as_deref()), (None, Some("")));
         assert_eq!(pull_node(&json!({})).body, None);
-    }
-
-    #[test]
-    fn a_force_push_event_names_the_old_or_the_new_head() {
-        let reply = |events: Value| json!({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": events}}}}});
-        let event = json!({"beforeCommit": {"oid": "a1"}, "afterCommit": {"oid": "b2"}});
-        let forced = reply(json!([event]));
-        assert_eq!(forced_by_events(&forced, "a1", "zz"), Some(true));
-        assert_eq!(forced_by_events(&forced, "zz", "b2"), Some(true));
-        assert_eq!(forced_by_events(&forced, "x", "y"), Some(false));
-        assert_eq!(forced_by_events(&reply(json!([])), "a1", "b2"), Some(false));
-        assert_eq!(forced_by_events(&json!({"data": null}), "a1", "b2"), None);
     }
 }

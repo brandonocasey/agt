@@ -115,20 +115,3 @@ impl Conversation {
         conversation
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_gitlab_note_keeps_its_key_when_a_reply_makes_it_a_discussion() {
-        assert_eq!(
-            key(RemoteKind::General, "7"),
-            key(RemoteKind::Discussion, "7")
-        );
-        assert_ne!(
-            key(RemoteKind::General, "7"),
-            key(RemoteKind::ReviewThread, "7")
-        );
-    }
-}

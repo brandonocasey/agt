@@ -350,6 +350,36 @@ fn github_reports_every_kind_within_one_poll() {
 }
 
 #[test]
+fn a_comment_of_a_review_that_is_not_submitted_is_a_draft_and_is_not_reported() {
+    let draft = overlay(
+        github_comment(501, "draft"),
+        &json!({"pullRequestReview": {"databaseId": 999}}),
+    );
+    let sent = overlay(
+        github_comment(502, "sent"),
+        &json!({"pullRequestReview": {"databaseId": 701}}),
+    );
+    let talk = Talk {
+        threads: vec![review_thread(&draft), review_thread(&sent)],
+        reviews: vec![github_review(701, "COMMENTED")],
+        comments: vec![],
+    };
+    let steps: Vec<Step> = github_poll(&json!({}), &pending(), &Talk::default())
+        .into_iter()
+        .chain(github_poll(&json!({}), &pending(), &talk))
+        .collect();
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--on", "comment", "--until", "comment"],
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.kinds(), ["comment"]);
+    assert_eq!(outcome.change("comment")["body"], "sent");
+}
+
+#[test]
 fn on_prints_only_the_chosen_kinds_and_skips_the_conversation_reads() {
     // The fake fails any call a step does not name, so a conversation read would be an error.
     let steps = vec![
@@ -724,10 +754,91 @@ fn a_failed_read_is_a_query_error() {
 #[test]
 fn a_failed_conversation_read_is_a_query_error_after_the_retries() {
     let mut steps = vec![step("PullChecks", &github_pull(&json!({}), &pending()))];
-    steps.push(failing("reviewThreads(first:50", "HTTP 403: Forbidden"));
+    steps.push(failing("reviewThreads(first:50", "HTTP 502: Bad Gateway"));
     let outcome = watch(&steps, GITHUB_TARGET, &[], &[]);
     assert_eq!(outcome.status, 2, "{}", outcome.stderr);
     assert_eq!(outcome.last()["reason"], "query_error");
+}
+
+#[test]
+fn a_refused_conversation_read_is_not_retried() {
+    let steps = vec![
+        step("PullChecks", &github_pull(&json!({}), &pending())),
+        failing("reviewThreads(first:50", "HTTP 403: Forbidden"),
+    ];
+    let outcome = watch(&steps, GITHUB_TARGET, &[], &[]);
+    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    let detail = outcome.last()["results"][0]["detail"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(detail.contains("403"), "{detail}");
+}
+
+#[test]
+fn until_checks_done_waits_for_a_running_check_after_another_failed() {
+    let other = |status: &str, conclusion: Option<&str>| {
+        overlay(check_run(status, conclusion), &json!({"name": "lint"}))
+    };
+    let steps = vec![
+        step(
+            "PullChecks",
+            &github_pull(
+                &json!({}),
+                &[
+                    check_run("COMPLETED", Some("FAILURE")),
+                    other("IN_PROGRESS", None),
+                ],
+            ),
+        ),
+        step(
+            "PullChecks",
+            &github_pull(
+                &json!({}),
+                &[
+                    check_run("COMPLETED", Some("FAILURE")),
+                    other("COMPLETED", Some("SUCCESS")),
+                ],
+            ),
+        ),
+    ];
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--until", "checks_done", "--on", "checks"],
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.kinds(), ["checks"]);
+    assert_eq!(outcome.last()["reason"], "matched");
+}
+
+#[test]
+fn until_checks_done_ends_when_a_required_check_never_reports() {
+    let rules = json!([
+        {"type": "pull_request", "parameters": {}},
+        {"type": "required_status_checks", "ruleset_id": 1,
+         "parameters": {"required_status_checks": [{"context": "test"}, {"context": "gate"}]}},
+    ])
+    .to_string();
+    let branch =
+        json!({"name": "main", "protected": false, "protection": {"enabled": false}}).to_string();
+    let poll = |checks: &[Value]| {
+        vec![
+            step("PullChecks", &github_pull(&json!({}), checks)),
+            step("rules/branches/main", &rules),
+            step("repos/owner/repo/branches/main", &branch),
+        ]
+    };
+    let passed = [check_run("COMPLETED", Some("SUCCESS"))];
+    let steps: Vec<Step> = poll(&passed).into_iter().chain(poll(&passed)).collect();
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--until", "checks_done", "--on", "checks"],
+        &NO_GRACE,
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.last()["reason"], "matched");
 }
 
 #[test]
@@ -891,6 +1002,52 @@ fn gitlab_reports_every_kind_within_one_poll() {
     assert_eq!(outcome.change("conflict")["conflicting"], true);
     assert_eq!(outcome.change("reviewers")["added"], json!(["ann"]));
     assert_eq!(outcome.last()["reason"], "matched");
+}
+
+#[test]
+fn gitlab_note_that_becomes_a_discussion_with_a_reply_is_not_a_new_comment() {
+    let approvals = json!({"approved_by": []});
+    let alone = json!([{"id": "d1", "individual_note": true, "notes": [gitlab_note(11, "hi")]}]);
+    let replied = json!([{"id": "d1", "individual_note": false,
+        "notes": [gitlab_note(11, "hi"), gitlab_note(12, "reply")]}]);
+    let steps: Vec<Step> = gitlab_poll(&json!({}), false, &alone, &approvals)
+        .into_iter()
+        .chain(gitlab_poll(&json!({}), false, &replied, &approvals))
+        .collect();
+    let outcome = watch(
+        &steps,
+        GITLAB_TARGET,
+        &["--on", "comment", "--until", "comment"],
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.kinds(), ["comment"]);
+    assert_eq!(outcome.change("comment")["id"], "12");
+}
+
+#[test]
+fn gitlab_merge_status_alone_is_not_a_change_of_the_checks() {
+    let none = json!([]);
+    let approvals = json!({"approved_by": []});
+    let merged = json!({"state": "merged", "merged_at": "2026-10-02T00:00:00Z"});
+    let steps: Vec<Step> = gitlab_poll(&json!({}), true, &none, &approvals)
+        .into_iter()
+        .chain(gitlab_poll(
+            &json!({"detailed_merge_status": "mergeable"}),
+            true,
+            &none,
+            &approvals,
+        ))
+        .chain(gitlab_poll(&merged, false, &none, &approvals))
+        .collect();
+    let outcome = watch(&steps, GITLAB_TARGET, &[], &[]);
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    let checks = outcome
+        .kinds()
+        .iter()
+        .filter(|kind| **kind == "checks")
+        .count();
+    assert_eq!(checks, 1, "{:?}", outcome.kinds());
 }
 
 #[test]

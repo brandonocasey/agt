@@ -213,7 +213,6 @@ pub struct PullNode {
     pub base_sha: Option<String>,
     /// Who or what a review is requested from.
     pub reviewers: Vec<String>,
-    pub updated_at: Option<String>,
 }
 
 pub struct PrInfo {

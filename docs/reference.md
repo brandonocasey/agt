@@ -1481,7 +1481,7 @@ cannot merge) and `already_in_target` (commits of the branch whose patch the tar
 ## CI
 
 `agt ci` waits for the checks of PRs, MRs, commits and Actions runs.
-It can also wait for PRs and MRs to merge or close, and watch a PR or MR for any change.
+It can also wait for PRs and MRs to merge or close, and watch a PR or MR for the changes listed below.
 It also lists failed checks and failing specs, reads one job's log and retries jobs.
 
 ```sh
@@ -1553,10 +1553,11 @@ The `final` event's reason is `merged` once every target merged.
 `--merged` takes only PRs and MRs without `@SHA`.
 It cannot combine with `--job` (exit 2).
 
-`watch` prints an event for each change of a PR or MR, where `wait` prints one result.
+`watch` prints an event for each change of a PR or MR that is listed below, where `wait` prints one result.
 It takes the PR and MR targets of `wait`, with no `@SHA`, commit, pipeline or Actions run (exit 2).
-Each poll reads the PR or MR, its checks (the state `wait` prints, with no `--job`), its comments and its
-reviews, and compares them with the poll before. What happened before the first poll is not replayed.
+Each poll reads the PR or MR and its checks (the state `wait` prints, with no `--job`), and reads its
+comments and reviews only when a kind that prints or ends the watch needs them. It compares what it read
+with the poll before. What happened before the first poll is not replayed.
 No head is pinned, so a push is an event, not the end of the watch.
 Stdout gets one JSON event per line: `initial` per target (`kind` `snapshot`: its state, draft flag,
 head, base, title, labels, requested reviewers, `conflicting`, checks status and reason, and the number of
@@ -1567,7 +1568,7 @@ A `change` has the `target`, a `kind` and the fields of that kind:
 | kind | reported when | fields |
 |---|---|---|
 | `comment` | a comment is new or its body was edited | `id`, `thread` (`general`, `review_thread`, `discussion`), `url`, `author`, `body`, `path`, `edited` |
-| `review` | a review is submitted, changes its state, or disappears; a review with no body counts, and on GitLab an approval is a review | `id`, `url`, `author`, `state` (the host's, `removed` once gone), `body` |
+| `review` | a review is submitted, changes its state, or disappears; a review with no body counts, and on GitLab an approval is a review | `id`, `url`, `author`, `state` (the host's, `removed` once gone), `body`; a `removed` review has only `id`, `author` and `state` |
 | `checks` | the checks changed or finished | the state `wait` prints (`status`, `reason`, `checks`, ...) |
 | `push` | the head moved | `from`, `to`, `forced` |
 | `base` | the base branch, or the base commit the host reports, changed | `from` and `to`, each with `branch` and `sha` |
@@ -1592,9 +1593,9 @@ reviews, a poll does not read them. When no kind that prints or ends the watch i
 `--until` is `checks_done`, a GitLab poll reads the pipeline status only, not its jobs.
 
 `--until WHEN,...` (also repeatable) says when the watch of a target ends. The default is `merged`.
-`merged` is a merge. `closed` is a close or a merge. `checks_done` is every check finished, passed or not
-(`required_checks_passed`, `check_failed`, `check_cancelled`, `manual_action_required`,
-`unknown_check_state`, or `no_required_checks` on two polls of the same head in a row, since right after
+`merged` is a merge. `closed` is a close or a merge. `checks_done` is every check finished, passed or not,
+with none still running (`required_checks_passed`, `required_checks_missing`, `check_failed`,
+`check_cancelled`, `manual_action_required`, `unknown_check_state`, or `no_required_checks` on two polls of the same head in a row, since right after
 a push no check may have started). A kind (`comment`, `review`, `checks`, `push`, `base`,
 `state`, `conflict`, `labels`, `title`, `body`, `reviewers`) ends it at the first event of that kind.
 `--until` looks at every event, printed or not, and at the first poll too for `merged`, `closed` and
@@ -1610,7 +1611,7 @@ or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are thos
 not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a force-push with a push before
 it and another after it, between two polls, may read as `false`), GitLab asks whether the old head is an
 ancestor of the new one (`null` when the old commit is not in the project, as with some forks), and Forgejo
-reads the `pull_push` entries of the PR's timeline. The read is made only when the head changed. A read
+reads the `pull_push` entries of the PR's timeline (`null` when no entry lists the new head). The read is made only when the head changed. A read
 that fails warns on stderr and leaves `forced` null; it does not stop the watch.
 
 A poll makes the reads of `wait` plus the conversation: on GitHub the review threads, reviews and issue

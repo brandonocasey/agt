@@ -7,11 +7,12 @@ use serde_json::{Map, Value, json};
 
 use super::classify::{State, is_query_error, query_error, reason, status};
 use super::events::{Event, Kind, diff};
-use super::poll::{Checked, snapshot};
+use super::poll::{Checked, failure, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
 use super::snapshot::{Conversation, Snapshot};
 use super::target::Resolved;
 use crate::forge::service::{ReviewService, ReviewSubject, kind as service_kind};
+use crate::forge::transport::TransportError;
 use crate::store::model::ReviewState;
 
 /// What ends the watch of a target.
@@ -27,8 +28,9 @@ pub enum Until {
 }
 
 /// The reasons of a checks state that are final: every check ran to an end or none is left to run.
-const CHECKS_FINAL: [&str; 5] = [
+const CHECKS_FINAL: [&str; 6] = [
     "required_checks_passed",
+    "required_checks_missing",
     "check_failed",
     "check_cancelled",
     "manual_action_required",
@@ -73,11 +75,19 @@ impl Until {
 /// Whether the checks of `snapshot` ended, `prior` being the poll before it.
 fn checks_done(snapshot: &Snapshot, prior: Option<&Snapshot>) -> bool {
     let now = reason(&snapshot.checks);
-    CHECKS_FINAL.contains(&now)
+    (CHECKS_FINAL.contains(&now) && !has_pending_check(&snapshot.checks))
         || (now == NO_CHECKS
             && prior.is_some_and(|prior| {
                 reason(&prior.checks) == NO_CHECKS && prior.pull.head_sha == snapshot.pull.head_sha
             }))
+}
+
+/// Whether a check is still running. A failed or cancelled check is reported as soon as it ends,
+/// while others may still run.
+fn has_pending_check(checks: &State) -> bool {
+    checks["checks"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|check| check["bucket"] == "pending"))
 }
 
 /// An `--on` value: an event kind.
@@ -178,7 +188,10 @@ impl Watched {
         let conversation = if self.conversation {
             match self.conversation() {
                 Ok(conversation) => Some(conversation),
-                Err(detail) => return (Seen::Failed(query_error(&detail)), true),
+                Err(detail) => {
+                    let (state, retry) = failure(&TransportError::new(detail));
+                    return (Seen::Failed(state), retry);
+                }
             }
         } else {
             None
@@ -386,7 +399,7 @@ pub fn run(options: &Options) -> u8 {
         .iter()
         .map(|target| Watched {
             target: Resolved {
-                merged: pipeline_status_only,
+                pipeline_status_only,
                 ..target.clone()
             },
             idle_since: None,

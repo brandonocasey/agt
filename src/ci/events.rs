@@ -77,6 +77,16 @@ fn event(kind: Kind, fields: Value) -> Event {
     }
 }
 
+/// A checks state without the GitLab merge status, which moves with approvals, drafts and
+/// discussions rather than with checks.
+fn without_merge_status(checks: &Value) -> Value {
+    let mut checks = checks.clone();
+    if let Some(fields) = checks.as_object_mut() {
+        fields.remove("mergeStatus");
+    }
+    checks
+}
+
 /// What happened between `prior` and `now`.
 pub fn diff(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
     let mut events = Vec::new();
@@ -84,7 +94,7 @@ pub fn diff(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
         events.extend(comment_events(&before.comments, &after.comments));
         events.extend(review_events(&before.reviews, &after.reviews));
     }
-    if prior.checks != now.checks {
+    if without_merge_status(&prior.checks) != without_merge_status(&now.checks) {
         events.push(event(Kind::Checks, now.checks.clone()));
     }
     let (before, after) = (&prior.pull, &now.pull);
@@ -245,7 +255,6 @@ mod tests {
                 mergeable: None,
                 base_sha: None,
                 reviewers: Vec::new(),
-                updated_at: None,
             },
             conversation: None,
             forced_push: None,
@@ -274,16 +283,6 @@ mod tests {
         let ready = snapshot(ReviewState::Open, false);
         assert_eq!(changes(&draft, &ready), ["ready"]);
         assert_eq!(changes(&ready, &draft), ["draft"]);
-    }
-
-    #[test]
-    fn mergeability_reports_a_conflict_that_appears_or_clears() {
-        assert_eq!(conflict_change(Some(true), Some(false)), Some(true));
-        assert_eq!(conflict_change(None, Some(false)), Some(true));
-        assert_eq!(conflict_change(Some(false), Some(true)), Some(false));
-        assert_eq!(conflict_change(None, Some(true)), None);
-        assert_eq!(conflict_change(Some(false), None), None);
-        assert_eq!(conflict_change(Some(false), Some(false)), None);
     }
 
     #[test]

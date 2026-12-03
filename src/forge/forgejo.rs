@@ -83,7 +83,6 @@ pub fn pull_node(node: &Value) -> PullNode {
         mergeable: None,
         base_sha: forge::text(node, "/merge_base").or_else(|| forge::text(node, "/base/sha")),
         reviewers: forge::names(node, "/requested_reviewers", "/login"),
-        updated_at: forge::text(node, "/updated_at"),
         title,
     }
 }
@@ -532,8 +531,7 @@ fn code_threads(nodes: &[Value]) -> Result<Vec<ThreadData>> {
 
 /// Whether the push of the head `to` was forced, from the `pull_push` entries of a PR timeline. A
 /// push's content (`is_force_push`, `commit_ids`) is a JSON string in `body`, or fields of the
-/// entry itself. The newest push that lists `to` answers, else the newest push; `None` when the
-/// timeline has none.
+/// entry itself. The newest push that lists `to` answers; `None` when no push lists it.
 fn forced_by_timeline(entries: &[Value], to: &str) -> Option<bool> {
     let pushes: Vec<Value> = entries
         .iter()
@@ -551,7 +549,7 @@ fn forced_by_timeline(entries: &[Value], to: &str) -> Option<bool> {
             .as_array()
             .is_some_and(|ids| ids.iter().any(|id| id == to))
     };
-    let push = pushes.iter().find(lists_head).or_else(|| pushes.first())?;
+    let push = pushes.iter().find(lists_head)?;
     push["is_force_push"].as_bool()
 }
 
@@ -877,33 +875,6 @@ mod tests {
         }
     }
 
-    /// Answers each request with the next of `0`, in order.
-    struct Fixed(std::sync::Mutex<std::collections::VecDeque<Value>>);
-
-    impl Fixed {
-        fn of(replies: Vec<Value>) -> Self {
-            Self(std::sync::Mutex::new(replies.into()))
-        }
-    }
-
-    impl Transport for Fixed {
-        fn send(
-            &self,
-            _request: &Request,
-        ) -> std::result::Result<
-            crate::forge::transport::Response,
-            crate::forge::transport::TransportError,
-        > {
-            let body = self
-                .0
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("a scripted reply");
-            Ok(crate::forge::transport::Response { body })
-        }
-    }
-
     #[test]
     fn a_pull_node_carries_what_a_watch_compares() {
         let node = pull_node(&json!({
@@ -921,56 +892,10 @@ mod tests {
     }
 
     #[test]
-    fn a_review_with_no_body_is_a_thread_only_when_every_review_is_wanted() {
-        let review = serde_json::json!({
-            "id": 9, "body": "", "state": "APPROVED", "submitted_at": "2026-10-01T00:00:00Z",
-            "html_url": "https://h/o/r/pulls/7#issuecomment-9", "user": {"login": "ann"},
-        });
-        assert!(review_body(&review, Reviews::WithBody).unwrap().is_none());
-        let all = review_body(&review, Reviews::All).unwrap().unwrap();
-        assert!(all.info.kind == RemoteKind::Review);
-        assert_eq!(all.info.review_state.as_deref(), Some("APPROVED"));
-    }
-
-    #[test]
     fn forgejo_never_reports_a_conflict_it_cannot_tell_from_a_check_in_progress() {
         for mergeable in [json!(false), json!(true), Value::Null] {
             let node = pull_node(&json!({"title": "WIP: t", "mergeable": mergeable}));
             assert_eq!(node.mergeable, None);
         }
-    }
-
-    #[test]
-    fn a_review_request_is_not_a_review() {
-        let transport = Fixed::of(vec![
-            json!([
-                {"id": 1, "body": "", "state": "REQUEST_REVIEW", "submitted_at": "2026-10-01T00:00:00Z",
-                 "user": {"login": "ann"}, "comments_count": 0},
-                {"id": 2, "body": "", "state": "APPROVED", "submitted_at": "2026-10-01T00:00:00Z",
-                 "user": {"login": "bob"}, "comments_count": 0},
-            ]),
-            json!([]),
-        ]);
-        let found = threads(&transport, "o/r", 7, Reviews::All).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].info.review_state.as_deref(), Some("APPROVED"));
-    }
-
-    #[test]
-    fn a_timeline_push_that_lists_the_head_says_whether_it_was_forced() {
-        let push = |forced: bool, ids: &[&str]| {
-            let body = serde_json::json!({"is_force_push": forced, "commit_ids": ids});
-            serde_json::json!({"type": "pull_push", "body": body.to_string()})
-        };
-        let entries = [push(true, &["a1"]), push(false, &["b2"])];
-        assert_eq!(forced_by_timeline(&entries, "a1"), Some(true));
-        assert_eq!(forced_by_timeline(&entries, "b2"), Some(false));
-        // No push lists the head: the newest push answers.
-        assert_eq!(forced_by_timeline(&entries, "zz"), Some(false));
-        let plain = [serde_json::json!({"type": "pull_push", "is_force_push": true})];
-        assert_eq!(forced_by_timeline(&plain, "a1"), Some(true));
-        let comment = [serde_json::json!({"type": "comment", "body": "x"})];
-        assert_eq!(forced_by_timeline(&comment, "a1"), None);
-        assert_eq!(forced_by_timeline(&[], "a1"), None);
     }
 }

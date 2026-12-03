@@ -26,7 +26,7 @@ fn transient(error: &TransportError) -> bool {
 
 /// A blocked state for a read that failed, named by what the host or tool said, and whether
 /// the failure is transient.
-fn failure(error: &TransportError) -> (State, bool) {
+pub(super) fn failure(error: &TransportError) -> (State, bool) {
     let detail = error.message.trim();
     let normalized = detail.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| normalized.contains(word));
@@ -186,12 +186,12 @@ fn github(
     };
     if !target.jobs.is_empty() {
         let (state, idle_since) = watch_jobs(target, &pull, &head_state, (waited_secs, idle_since));
-        return Ok(found(
-            hold_open_run(state, subject.pipeline && pull.running),
+        return Ok(Found {
+            state: hold_open_run(state, subject.pipeline && pull.running),
             head,
             idle_since,
-            pull.node,
-        ));
+            pull: pull.node,
+        });
     }
     let checks = if pull.checks.is_empty() {
         &pull.all_checks
@@ -207,26 +207,12 @@ fn github(
         state,
         (waited_secs, idle_since),
     )?;
-    Ok(found(
-        hold_open_run(state, subject.pipeline && pull.running),
+    Ok(Found {
+        state: hold_open_run(state, subject.pipeline && pull.running),
         head,
         idle_since,
-        pull.node,
-    ))
-}
-
-fn found(
-    state: State,
-    head: Option<String>,
-    idle_since: Option<i64>,
-    pull: Option<PullNode>,
-) -> Found {
-    Found {
-        state,
-        head,
-        idle_since,
-        pull,
-    }
+        pull: pull.node,
+    })
 }
 
 /// An unfinished run is pending even when its jobs so far passed.
@@ -418,7 +404,12 @@ fn forgejo(
     let rollup = pull.checks.len();
     if target.jobs.is_empty() {
         let state = classify(&head_state, &pull.view, rollup, &pull.checks);
-        return Ok(found(state, head, None, pull.node));
+        return Ok(Found {
+            state,
+            head,
+            idle_since: None,
+            pull: pull.node,
+        });
     }
     let (selected, names) = select_named(&pull.checks, &target.jobs);
     let state = classify(&head_state, &pull.view, rollup, &selected);
@@ -428,7 +419,12 @@ fn forgejo(
     };
     let idle = !pull.checks.iter().any(|check| check.bucket == "pending");
     let (state, idle_since) = hold_missing(state, missing, idle, clock);
-    Ok(found(state, head, idle_since, pull.node))
+    Ok(Found {
+        state,
+        head,
+        idle_since,
+        pull: pull.node,
+    })
 }
 
 fn pipeline(target: &Resolved) -> Result<State, TransportError> {
@@ -461,9 +457,9 @@ fn gitlab_commit(target: &Resolved, head: Option<String>, waited_secs: i64) -> P
     Ok((state, Some(full)))
 }
 
-type Merge = Result<(State, Option<String>, Option<PullNode>), TransportError>;
+type GitlabRead = Result<(State, Option<String>, Option<PullNode>), TransportError>;
 
-fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: i64) -> Merge {
+fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: i64) -> GitlabRead {
     let gitlab = gitlab::connect(&target.host);
     let base = project_path(&target.repo);
     let mr = gitlab.merge_request(&base, target.target.number)?;
@@ -499,9 +495,9 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
             node,
         ));
     }
-    // GitLab can hide an MR's jobs from a user who sees the MR. A merge wait needs only the
-    // pipeline status, so a refused job read cannot end it.
-    if target.merged {
+    // GitLab can hide an MR's jobs from a user who sees the MR. A merge wait, or a watch that
+    // reports no checks, needs only the pipeline status, so a refused job read cannot end it.
+    if target.pipeline_status_only {
         return Ok((
             classify_gitlab(&pending, &mr, Some(&[]), &target.jobs),
             head,

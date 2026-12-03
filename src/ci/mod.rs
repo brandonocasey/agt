@@ -141,13 +141,15 @@ enum Command {
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR, GitLab GROUP/PROJECT!IID, a PR or MR URL, or #PR or
     /// !IID in the current repository. It takes no @SHA, commit, pipeline or Actions run. Each
-    /// poll reads the PR or MR, its checks and its comments and reviews, and compares them with
-    /// the poll before. Nothing that happened before the first poll is replayed.
+    /// poll reads the PR or MR and its checks, and reads comments and reviews only when a kind that
+    /// prints or ends the watch needs them. It compares what it read with the poll before. Nothing
+    /// that happened before the first poll is replayed.
     ///
     /// Stdout gets one JSON event per line. `initial` is where each target stands, with
     /// `kind` snapshot. Each `change` has a `kind` and its own fields:
     ///   comment    a new or edited comment: id, thread, url, author, body, path, edited
     ///   review     a review submitted, changed or removed, or an approval: id, author, state, body
+    ///              (a removed review has only id, author and state)
     ///   checks     the checks changed or finished: the state `agt ci wait` prints
     ///   push       the head moved: from, to, forced (true, false, or null when the host does not say)
     ///   base       the base branch or its commit changed: from, to (each with branch and sha)
@@ -428,7 +430,7 @@ fn wait_targets(
             }
             let mut resolved = target::resolve(parsed, remote)?;
             resolved.jobs = jobs.to_vec();
-            resolved.merged = merged;
+            resolved.pipeline_status_only = merged;
             Ok(resolved)
         })
         .collect::<Result<Vec<_>>>()?;
