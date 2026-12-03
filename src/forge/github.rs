@@ -91,7 +91,36 @@ pub fn pull_node(node: &Value) -> PullNode {
         created_at: forge::text(node, "/createdAt"),
         author: forge::text(node, "/author/login"),
         draft: node["isDraft"].as_bool() == Some(true),
+        body: forge::text_or_empty(node, "/body"),
+        labels: forge::names(node, "/labels/nodes", "/name"),
+        mergeable: match node["mergeable"].as_str() {
+            Some("MERGEABLE") => Some(true),
+            Some("CONFLICTING") => Some(false),
+            _ => None,
+        },
+        base_sha: forge::text(node, "/baseRefOid"),
+        reviewers: requested_reviewers(node),
+        updated_at: forge::text(node, "/updatedAt"),
     }
+}
+
+/// The users (by login) and teams (by name) a review is requested from. The PullChecks query asks
+/// for a user's `resourcePath` (`/login`), not the login field: a failed call echoes the query, and
+/// the word `login` there would make `ci wait` read it as an authentication error.
+fn requested_reviewers(node: &Value) -> Vec<String> {
+    node.pointer("/reviewRequests/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|request| {
+            let reviewer = &request["requestedReviewer"];
+            reviewer["resourcePath"]
+                .as_str()
+                .map(|path| path.trim_start_matches('/'))
+                .or(reviewer["name"].as_str())
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 const CAPS: Capabilities = Capabilities {
@@ -859,5 +888,27 @@ mod tests {
         );
         assert_eq!(created(json!({})), None);
         assert_eq!(github.draft_created(&json!({ "id": 7 })), None);
+    }
+
+    #[test]
+    fn a_pull_node_carries_what_a_watch_compares() {
+        let node = pull_node(&json!({
+            "body": "text", "mergeable": "CONFLICTING", "baseRefOid": "b1",
+            "updatedAt": "2026-10-01T00:00:00Z",
+            "labels": {"nodes": [{"name": "bug"}]},
+            "reviewRequests": {"nodes": [
+                {"requestedReviewer": {"resourcePath": "/ann"}},
+                {"requestedReviewer": {"name": "core"}},
+                {"requestedReviewer": {}},
+            ]},
+        }));
+        assert_eq!(node.body.as_deref(), Some("text"));
+        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.base_sha.as_deref(), Some("b1"));
+        assert_eq!(node.labels, ["bug"]);
+        assert_eq!(node.reviewers, ["ann", "core"]);
+        let bare = pull_node(&json!({"mergeable": "UNKNOWN", "body": null}));
+        assert_eq!((bare.mergeable, bare.body.as_deref()), (None, Some("")));
+        assert_eq!(pull_node(&json!({})).body, None);
     }
 }

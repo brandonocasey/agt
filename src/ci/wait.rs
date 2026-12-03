@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::classify::{
     State, blocked, failed_checks, is_query_error, is_waiting, status, until_merged,
 };
-use super::poll::snapshot;
+use super::poll::{Checked, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
 use super::target::Resolved;
 
@@ -40,7 +40,13 @@ impl Subject for Pinned {
     type Value = State;
 
     fn read(&self, waited_secs: i64) -> Read<Self> {
-        let (state, head, transient, idle_since) = snapshot(
+        let Checked {
+            state,
+            head,
+            transient,
+            idle_since,
+            ..
+        } = snapshot(
             &self.target,
             self.head.clone(),
             self.awaiting,

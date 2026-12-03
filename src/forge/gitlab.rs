@@ -73,6 +73,18 @@ pub fn pull_node(node: &Value) -> PullNode {
         created_at: forge::text(node, "/created_at"),
         author: forge::text(node, "/author/username"),
         draft: node["draft"].as_bool() == Some(true),
+        body: forge::text_or_empty(node, "/description"),
+        labels: node["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        mergeable: node["has_conflicts"].as_bool().map(|conflicts| !conflicts),
+        base_sha: forge::text(node, "/diff_refs/base_sha"),
+        reviewers: forge::names(node, "/reviewers", "/username"),
+        updated_at: forge::text(node, "/updated_at"),
     }
 }
 
@@ -778,5 +790,20 @@ mod tests {
             gitlab.draft_created(&json!({ "id": 77 })),
             Some("77".to_owned())
         );
+    }
+
+    #[test]
+    fn a_pull_node_carries_what_a_watch_compares() {
+        let node = pull_node(&json!({
+            "description": "text", "has_conflicts": true, "labels": ["bug", "ui"],
+            "diff_refs": {"base_sha": "b1"}, "reviewers": [{"username": "ann"}],
+            "updated_at": "2026-10-01T00:00:00Z",
+        }));
+        assert_eq!(node.body.as_deref(), Some("text"));
+        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.base_sha.as_deref(), Some("b1"));
+        assert_eq!(node.labels, ["bug", "ui"]);
+        assert_eq!(node.reviewers, ["ann"]);
+        assert_eq!(pull_node(&json!({})).mergeable, None);
     }
 }

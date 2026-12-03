@@ -76,6 +76,12 @@ pub fn pull_node(node: &Value) -> PullNode {
         created_at: forge::text(node, "/created_at"),
         author: forge::text(node, "/user/login"),
         draft: node["draft"].as_bool() == Some(true) || plain(&title) != title,
+        body: forge::text_or_empty(node, "/body"),
+        labels: forge::names(node, "/labels", "/name"),
+        mergeable: node["mergeable"].as_bool(),
+        base_sha: forge::text(node, "/merge_base").or_else(|| forge::text(node, "/base/sha")),
+        reviewers: forge::names(node, "/requested_reviewers", "/login"),
+        updated_at: forge::text(node, "/updated_at"),
         title,
     }
 }
@@ -815,5 +821,21 @@ mod tests {
         > {
             unreachable!("a builder sends nothing")
         }
+    }
+
+    #[test]
+    fn a_pull_node_carries_what_a_watch_compares() {
+        let node = pull_node(&json!({
+            "body": "text", "mergeable": false, "merge_base": "m1", "base": {"sha": "b1"},
+            "labels": [{"name": "bug"}], "requested_reviewers": [{"login": "ann"}],
+            "updated_at": "2026-10-01T00:00:00Z",
+        }));
+        assert_eq!(node.body.as_deref(), Some("text"));
+        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.base_sha.as_deref(), Some("m1"));
+        assert_eq!(node.labels, ["bug"]);
+        assert_eq!(node.reviewers, ["ann"]);
+        let tip = pull_node(&json!({"base": {"sha": "b1"}}));
+        assert_eq!(tip.base_sha.as_deref(), Some("b1"));
     }
 }

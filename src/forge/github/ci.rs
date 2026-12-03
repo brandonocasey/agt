@@ -3,14 +3,15 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::Github;
+use super::{Github, pull_node};
+use crate::forge::PullNode;
 use crate::forge::checks::{Check, PullView};
 use crate::forge::service::{Method, Pagination, Request, Var};
 use crate::forge::split_repo_strict;
 use crate::forge::transport::{GraphqlPager, TransportError, parse};
 use crate::store::model::Forge;
 
-const QUERY: &str = "query PullChecks($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){number url baseRefName state mergedAt closed headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{databaseId name status conclusion title detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state description targetUrl isRequired(pullRequestNumber:$number)}}}}}}}}}}";
+const QUERY: &str = "query PullChecks($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){number url title body isDraft mergeable updatedAt baseRefName baseRefOid state mergedAt closed headRefOid labels(first:100){nodes{name}} reviewRequests(first:100){nodes{requestedReviewer{... on User{resourcePath} ... on Team{name}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{databaseId name status conclusion title detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state description targetUrl isRequired(pullRequestNumber:$number)}}}}}}}}}}";
 
 const COMMIT_QUERY: &str = "query CommitChecks($owner:String!,$name:String!,$sha:String!,$cursor:String){repository(owner:$owner,name:$name){object(expression:$sha){__typename ... on Commit{oid url statusCheckRollup{contexts(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{databaseId name status conclusion title detailsUrl checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state description targetUrl}}}}}}}}";
 
@@ -29,6 +30,8 @@ pub struct Pull {
     pub running: bool,
     /// The branch the PR merges into.
     pub base: String,
+    /// What the read of a PR found of the PR itself; `None` for a commit or an Actions run.
+    pub node: Option<PullNode>,
 }
 
 fn bucket(status: &str, conclusion: &str) -> String {
@@ -242,6 +245,8 @@ struct RollupRead<'a> {
 /// The object a rollup read found and the contexts of every page.
 struct Rollup {
     root: Root,
+    /// The PR node of the last page, or what stands for it when the root is not a PR.
+    node: PullNode,
     /// The contexts GitHub marks required, as checks.
     required: Vec<Check>,
     all: Vec<Check>,
@@ -260,6 +265,7 @@ impl Github {
         let mut pager = GraphqlPager::new(&*self.transport, Forge::Github, "cursor", vars);
         let mut rollup = Rollup {
             root: Root::default(),
+            node: pull_node(&Value::Null),
             required: Vec::new(),
             all: Vec::new(),
             count: 0,
@@ -292,6 +298,7 @@ impl Github {
                 Some(contexts) => pager.advance(contexts)?,
                 None => false,
             };
+            rollup.node = pull_node(root);
             rollup.root = parse(root, read.what)?;
             if !more {
                 return Ok(rollup);
@@ -317,6 +324,7 @@ impl Github {
             rollup: rollup.count,
             running: rollup.running,
             base: rollup.root.base_ref_name.unwrap_or_default(),
+            node: Some(rollup.node),
             checks: rollup.required,
             all_checks: rollup.all,
         })
@@ -351,6 +359,7 @@ impl Github {
             rollup: rollup.count,
             running: rollup.running,
             base: String::new(),
+            node: None,
             checks: rollup.all.clone(),
             all_checks: rollup.all,
         })
@@ -393,6 +402,7 @@ impl Github {
             rollup: checks.len(),
             running: run.status.as_deref() != Some("completed"),
             base: String::new(),
+            node: None,
             checks: checks.clone(),
             all_checks: checks,
         })

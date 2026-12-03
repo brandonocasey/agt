@@ -184,6 +184,7 @@ pub fn percent_encode(text: &str, keep: &[u8]) -> String {
 
 /// The fields of a PR/MR node that every read of one shares, as the forge wrote them. Each reader
 /// decides what a missing number, state or fork flag means.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PullNode {
     pub number: Option<u64>,
     pub url: String,
@@ -202,6 +203,17 @@ pub struct PullNode {
     pub created_at: Option<String>,
     pub author: Option<String>,
     pub draft: bool,
+    /// The description; `None` when the node carries none, so a read that omits it is not an edit.
+    pub body: Option<String>,
+    pub labels: Vec<String>,
+    /// Whether the PR merges cleanly: `Some(false)` on a conflict, `None` while the forge has not
+    /// worked it out or the node does not say.
+    pub mergeable: Option<bool>,
+    /// The commit the base branch was at, as the forge names it.
+    pub base_sha: Option<String>,
+    /// Who or what a review is requested from.
+    pub reviewers: Vec<String>,
+    pub updated_at: Option<String>,
 }
 
 pub struct PrInfo {
@@ -315,6 +327,26 @@ pub fn text(value: &Value, pointer: &str) -> Option<String> {
         .pointer(pointer)
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// The string at `pointer`, empty when the field is null; `None` when the node has no such field.
+pub fn text_or_empty(value: &Value, pointer: &str) -> Option<String> {
+    value
+        .pointer(pointer)
+        .map(|field| field.as_str().unwrap_or_default().to_owned())
+}
+
+/// The strings at `key` of each element of the array at `pointer`; elements without one are
+/// skipped.
+pub fn names(value: &Value, pointer: &str, key: &str) -> Vec<String> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.pointer(key).and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub fn number(value: &Value, pointer: &str) -> Option<u32> {
