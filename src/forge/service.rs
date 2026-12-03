@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::core::error::Result;
-use crate::forge::Fetched;
 use crate::forge::issue::{
     Changes, IssueCaps, IssueData, IssueFetched, IssueHierarchy, ListQuery, NewIssue, merge_listing,
 };
 use crate::forge::rest_issue::is_pull_request;
 use crate::forge::transport::{Response, Transport, TransportError};
+use crate::forge::{Fetched, ThreadData};
 use crate::git::Repo;
 use crate::store::model::{Anchor, Forge, RemoteComment, RemoteKind, RemoteThread, Review};
 
@@ -282,6 +282,10 @@ pub trait Service {
 pub trait ReviewService: Service {
     fn find_review(&self, origin: &str, branch: &str) -> Result<Option<(String, u64)>>;
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched>;
+    /// The threads of the PR/MR that others can see, for `agt ci watch`: every submitted review,
+    /// whether or not it has a body, and none of the user's own drafts.
+    #[cfg_attr(not(test), expect(dead_code, reason = "called by `agt ci watch`"))]
+    fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>>;
     /// The local id a thread with no agent marker gets, from the host's first comment id.
     fn imported_id(&self, kind: RemoteKind, first: &str) -> String;
 

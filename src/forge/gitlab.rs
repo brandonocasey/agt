@@ -183,6 +183,10 @@ impl ReviewService for Gitlab {
         fetch(self.transport(), subject.repo, subject.number)
     }
 
+    fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
+        conversation(self.transport(), subject.repo, subject.number)
+    }
+
     fn imported_id(&self, _kind: RemoteKind, first: &str) -> String {
         format!("gl-n{first}")
     }
@@ -572,6 +576,38 @@ fn discussions(glab: &dyn Transport, base: &str, url: &str) -> Result<Vec<Thread
     Ok(threads)
 }
 
+/// The discussions of the MR, and each approval as a review with no body. An approval carries no
+/// time on the host, so its `created_at` is empty.
+fn conversation(glab: &dyn Transport, project: &str, iid: u64) -> Result<Vec<ThreadData>> {
+    let base = format!("{}/merge_requests/{iid}", project_path(project));
+    let mr = glab.json(&Request::get(base.clone()))?;
+    let url = forge::required(&mr, "/web_url", "GitLab MR")?;
+    let mut threads = discussions(glab, &base, &url)?;
+    let approvals = match glab.json(&Request::get(format!("{base}/approvals"))) {
+        Ok(approvals) => approvals,
+        // A host that hides approvals from this token has none to report.
+        Err(error) if matches!(error.status, Some(403 | 404)) => Value::Null,
+        Err(error) => return Err(error.into()),
+    };
+    for username in forge::names(&approvals, "/approved_by", "/user/username") {
+        let approval = CommentData {
+            id: format!("approval-{username}"),
+            url: Some(url.clone()),
+            body: String::new(),
+            created_at: String::new(),
+            login: Some(username),
+            editor: None,
+            review_id: None,
+        };
+        threads.push(forge::general(
+            RemoteKind::Review,
+            approval,
+            Some("APPROVED".to_owned()),
+        ));
+    }
+    Ok(threads)
+}
+
 fn fetch(glab: &dyn Transport, project: &str, iid: u64) -> Result<Fetched> {
     let base = format!("{}/merge_requests/{iid}", project_path(project));
     let mr = glab.json(&Request::get(base.clone()))?;
@@ -805,5 +841,36 @@ mod tests {
         assert_eq!(node.labels, ["bug", "ui"]);
         assert_eq!(node.reviewers, ["ann"]);
         assert_eq!(pull_node(&json!({})).mergeable, None);
+    }
+
+    #[test]
+    fn the_conversation_lists_approvals_and_no_drafts() {
+        let replay = Replay::new(glab_args)
+            .answer(
+                &["api", "-X", "GET", MR],
+                contract::fixture("gitlab/mr.json", &VARS),
+            )
+            .answer(
+                &[
+                    "api",
+                    "-X",
+                    "GET",
+                    "--paginate",
+                    &format!("{MR}/discussions?per_page=100"),
+                ],
+                json!([]),
+            )
+            .answer(
+                &["api", "-X", "GET", &format!("{MR}/approvals")],
+                json!({"approved_by": [{"user": {"username": "ann"}}]}),
+            );
+        let threads = Gitlab::new(Box::new(replay))
+            .conversation(subject())
+            .unwrap();
+        assert_eq!(threads.len(), 1);
+        let approval = &threads[0];
+        assert!(approval.info.kind == RemoteKind::Review);
+        assert_eq!(approval.info.review_state.as_deref(), Some("APPROVED"));
+        assert_eq!(approval.comments[0].login.as_deref(), Some("ann"));
     }
 }

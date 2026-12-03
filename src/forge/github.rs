@@ -12,7 +12,7 @@ use crate::forge::service::{
     Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Var, Wanted,
 };
 use crate::forge::transport::{Cli, CliTransport, GraphqlPager, Transport};
-use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, ThreadData};
+use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData};
 use crate::git::Repo;
 use crate::store::model::{
     Anchor, Forge, RemoteComment, RemoteKind, RemoteThread, Review, ReviewState, Side,
@@ -193,6 +193,14 @@ impl ReviewService for Github {
 
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched> {
         fetch(self.transport(), subject.repo, subject.number)
+    }
+
+    fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
+        let pager = pager(self.transport(), subject.repo, subject.number)?;
+        let mut threads = review_threads(&pager)?.1;
+        threads.extend(review_bodies(&pager, Reviews::All)?);
+        threads.extend(issue_comments(&pager)?);
+        Ok(threads)
     }
 
     fn imported_id(&self, kind: RemoteKind, first: &str) -> String {
@@ -593,25 +601,89 @@ fn review_thread(pager: &Pager, node: &Value) -> Result<ThreadData> {
     })
 }
 
-fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
+fn pager<'a>(gh: &'a dyn Transport, repo: &str, number: u64) -> Result<Pager<'a>> {
     let Some((owner, name)) = forge::split_repo_strict(repo) else {
         return fail(format!("GitHub repository must be owner/name: {repo}"));
     };
-    let pager = Pager {
+    Ok(Pager {
         gh,
         root: PULL,
         owner: owner.to_owned(),
         name: name.to_owned(),
         number: number.to_string(),
-    };
-    let threads_query = subject_query(
+    })
+}
+
+/// The review threads, with the first response: it holds the fields of the PR itself.
+fn review_threads(pager: &Pager) -> Result<(Value, Vec<ThreadData>)> {
+    let query = subject_query(
         PULL,
         "PullRequest",
         &format!(
             "number url state closedAt createdAt author{{login}} headRefName headRefOid baseRefOid baseRepository{{nameWithOwner}} reviewThreads(first:50,after:$cursor){{pageInfo{{hasNextPage endCursor}} nodes{{id isResolved isOutdated path line originalLine startLine originalStartLine diffSide subjectType comments(first:50){{pageInfo{{hasNextPage endCursor}} nodes{{{COMMENT_FIELDS}}}}}}}}}"
         ),
     );
-    let (first, thread_nodes) = pager.pages(&threads_query, "reviewThreads")?;
+    let (first, nodes) = pager.pages(&query, "reviewThreads")?;
+    let threads = nodes
+        .iter()
+        .map(|node| review_thread(pager, node))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((first, threads))
+}
+
+/// The submitted reviews as threads of their own: a review with no body only when `reviews` is
+/// [`Reviews::All`].
+fn review_bodies(pager: &Pager, reviews: Reviews) -> Result<Vec<ThreadData>> {
+    let query = subject_query(
+        pager.root,
+        "PullReviews",
+        "reviews(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body state submittedAt author{login} editor{login}}}",
+    );
+    let mut threads = Vec::new();
+    for node in pager.pages(&query, "reviews")?.1 {
+        let body = forge::text(&node, "/body").unwrap_or_default();
+        let Some(submitted) = forge::text(&node, "/submittedAt") else {
+            continue;
+        };
+        if reviews == Reviews::WithBody && body.trim().is_empty() {
+            continue;
+        }
+        let review = CommentData {
+            id: forge::id(&node, "/databaseId")
+                .ok_or_else(|| Error("GitHub review has no databaseId".into()))?,
+            url: forge::text(&node, "/url"),
+            body,
+            created_at: clock::normalize(&submitted)?,
+            login: forge::text(&node, "/author/login"),
+            editor: forge::text(&node, "/editor/login"),
+            review_id: None,
+        };
+        threads.push(forge::general(
+            RemoteKind::Review,
+            review,
+            forge::text(&node, "/state"),
+        ));
+    }
+    Ok(threads)
+}
+
+fn issue_comments(pager: &Pager) -> Result<Vec<ThreadData>> {
+    let query = subject_query(
+        pager.root,
+        "PullComments",
+        "comments(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body createdAt author{login} editor{login}}}",
+    );
+    pager
+        .pages(&query, "comments")?
+        .1
+        .iter()
+        .map(|node| Ok(forge::general(RemoteKind::General, comment(node)?, None)))
+        .collect()
+}
+
+fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
+    let pager = pager(gh, repo, number)?;
+    let (first, mut threads) = review_threads(&pager)?;
     let pull = first
         .pointer(&format!("/data/repository/{}", pager.root))
         .ok_or_else(|| Error(format!("GitHub has no PR {repo}#{number}")))?;
@@ -631,49 +703,8 @@ fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
             .map(|time| clock::normalize(&time))
             .transpose()?,
     };
-    let mut threads = thread_nodes
-        .iter()
-        .map(|node| review_thread(&pager, node))
-        .collect::<Result<Vec<_>>>()?;
-
-    let reviews_query = subject_query(
-        pager.root,
-        "PullReviews",
-        "reviews(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body state submittedAt author{login} editor{login}}}",
-    );
-    for node in pager.pages(&reviews_query, "reviews")?.1 {
-        let body = forge::text(&node, "/body").unwrap_or_default();
-        let Some(submitted) = forge::text(&node, "/submittedAt") else {
-            continue;
-        };
-        if body.trim().is_empty() {
-            continue;
-        }
-        let review = CommentData {
-            id: forge::id(&node, "/databaseId")
-                .ok_or_else(|| Error("GitHub review has no databaseId".into()))?,
-            url: forge::text(&node, "/url"),
-            body,
-            created_at: clock::normalize(&submitted)?,
-            login: forge::text(&node, "/author/login"),
-            editor: forge::text(&node, "/editor/login"),
-            review_id: None,
-        };
-        threads.push(forge::general(
-            RemoteKind::Review,
-            review,
-            forge::text(&node, "/state"),
-        ));
-    }
-
-    let comments_query = subject_query(
-        pager.root,
-        "PullComments",
-        "comments(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body createdAt author{login} editor{login}}}",
-    );
-    for node in pager.pages(&comments_query, "comments")?.1 {
-        threads.push(forge::general(RemoteKind::General, comment(&node)?, None));
-    }
+    threads.extend(review_bodies(&pager, Reviews::WithBody)?);
+    threads.extend(issue_comments(&pager)?);
     Ok(Fetched {
         pr,
         threads,

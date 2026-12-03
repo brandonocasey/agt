@@ -295,6 +295,15 @@ pub fn general(kind: RemoteKind, comment: CommentData, review_state: Option<Stri
     }
 }
 
+/// Which submitted reviews a read lists as threads of their own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reviews {
+    /// Those with a body: what review sync imports.
+    WithBody,
+    /// Every one, an approval with no words included.
+    All,
+}
+
 pub struct Draft {
     pub id: String,
     pub body: String,
