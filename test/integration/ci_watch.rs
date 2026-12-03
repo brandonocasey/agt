@@ -842,6 +842,51 @@ fn until_checks_done_ends_when_a_required_check_never_reports() {
 }
 
 #[test]
+fn a_new_head_does_not_inherit_the_idle_clock_of_the_old_one() {
+    let rules = json!([
+        {"type": "pull_request", "parameters": {}},
+        {"type": "required_status_checks", "ruleset_id": 1,
+         "parameters": {"required_status_checks": [{"context": "test"}, {"context": "gate"}]}},
+    ])
+    .to_string();
+    let branch =
+        json!({"name": "main", "protected": false, "protection": {"enabled": false}}).to_string();
+    let poll = |head: &str, checks: &[Value]| {
+        vec![
+            step(
+                "PullChecks",
+                &github_pull(&json!({"headRefOid": head}), checks),
+            ),
+            step("rules/branches/main", &rules),
+            step("repos/owner/repo/branches/main", &branch),
+        ]
+    };
+    let passed = check_run("COMPLETED", Some("SUCCESS"));
+    let gate = overlay(
+        check_run("COMPLETED", Some("SUCCESS")),
+        &json!({"name": "gate"}),
+    );
+    let mut late = poll("def456", std::slice::from_ref(&passed));
+    late[0].delay = Some(1.5);
+    let mut steps = poll("abc123", std::slice::from_ref(&passed));
+    steps.extend(late);
+    steps.extend(poll("def456", std::slice::from_ref(&passed)));
+    steps.push(step("ForcePushes", &force_pushes(&[])));
+    steps.extend(poll("def456", &[passed, gate]));
+    let outcome = watch(
+        &steps,
+        GITHUB_TARGET,
+        &["--until", "checks_done", "--on", "checks"],
+        &[("AGT_ROLLUP_GRACE_SECS", "1")],
+    );
+    assert_eq!(outcome.status, 0, "{} {:?}", outcome.stderr, outcome.events);
+    assert_eq!(
+        outcome.last()["results"][0]["checks"]["reason"],
+        "required_checks_passed"
+    );
+}
+
+#[test]
 fn the_timeout_ends_the_watch_with_status_3() {
     let mut slow = step("PullChecks", &github_pull(&json!({}), &pending()));
     slow.delay = Some(2.0);
@@ -1246,6 +1291,71 @@ fn forgejo_reports_every_kind_within_one_poll() {
     assert_eq!(outcome.change("push")["to"], "def456");
     assert_eq!(outcome.change("push")["forced"], true);
     assert_eq!(outcome.last()["results"][0]["state"], "merged");
+}
+
+const FORGEJO_LOGIN: &str =
+    r#"[{"name":"codeberg","url":"https://codeberg.org","user":"me","default":true}]"#;
+
+#[test]
+fn a_forgejo_push_that_the_timeline_does_not_list_has_no_forced_flag() {
+    let listed_elsewhere = json!([{"type": "pull_push", "body":
+        json!({"is_force_push": true, "commit_ids": ["zzz999"]}).to_string()}])
+    .to_string();
+    let steps: Vec<Step> = std::iter::once(step("logins list", FORGEJO_LOGIN))
+        .chain(
+            forgejo_poll(&json!({}), "pending", &ForgejoTalk::default())
+                .into_iter()
+                .take(2),
+        )
+        .chain(
+            forgejo_poll(
+                &json!({"head": {"ref": "feat", "sha": "def456"}}),
+                "pending",
+                &ForgejoTalk::default(),
+            )
+            .into_iter()
+            .take(2),
+        )
+        .chain([step("issues/5/timeline", &listed_elsewhere)])
+        .collect();
+    let outcome = watch(
+        &steps,
+        FORGEJO_TARGET,
+        &["--on", "push", "--until", "push"],
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert!(
+        outcome.change("push")["forced"].is_null(),
+        "{:?}",
+        outcome.events
+    );
+}
+
+#[test]
+fn a_forgejo_review_request_or_pending_review_is_not_a_review() {
+    let with_id = |id: u64, state: &str| overlay(forgejo_review(state, 0), &json!({"id": id}));
+    let talk = ForgejoTalk {
+        reviews: vec![
+            with_id(1, "REQUEST_REVIEW"),
+            with_id(2, "PENDING"),
+            with_id(3, "APPROVED"),
+        ],
+        ..ForgejoTalk::default()
+    };
+    let steps: Vec<Step> = std::iter::once(step("logins list", FORGEJO_LOGIN))
+        .chain(forgejo_poll(&json!({}), "pending", &ForgejoTalk::default()))
+        .chain(forgejo_poll(&json!({}), "pending", &talk))
+        .collect();
+    let outcome = watch(
+        &steps,
+        FORGEJO_TARGET,
+        &["--on", "review", "--until", "review"],
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.kinds(), ["review"]);
+    assert_eq!(outcome.change("review")["state"], "APPROVED");
 }
 
 #[test]

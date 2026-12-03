@@ -180,6 +180,13 @@ impl Watched {
             })
     }
 
+    fn head_moved(&self, checked: &Checked) -> bool {
+        matches!(
+            (self.head.as_deref(), &checked.pull),
+            (Some(before), Some(pull)) if before != pull.head_sha
+        )
+    }
+
     /// What the poll saw, and whether repeating a failed read may succeed.
     fn seen(&self, checked: Checked) -> (Seen, bool) {
         if is_query_error(&checked.state) || checked.pull.is_none() {
@@ -219,7 +226,11 @@ impl Subject for Watched {
 
     fn read(&self, waited_secs: i64) -> Read<Self> {
         // No head is pinned: a push is an event, not a reason to stop reading.
-        let checked = snapshot(&self.target, None, false, waited_secs, self.idle_since);
+        let mut checked = snapshot(&self.target, None, false, waited_secs, self.idle_since);
+        // The idle clock of the old head says nothing about a new one: read again without it.
+        if self.idle_since.is_some() && self.head_moved(&checked) {
+            checked = snapshot(&self.target, None, false, waited_secs, None);
+        }
         let idle_since = checked.idle_since;
         let (value, transient) = self.seen(checked);
         let head = match &value {
