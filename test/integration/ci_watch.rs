@@ -758,6 +758,14 @@ fn a_target_that_is_not_a_pull_request_is_a_usage_error() {
 }
 
 #[test]
+fn waiting_for_a_conflict_on_forgejo_is_a_usage_error() {
+    let outcome = watch(&[], FORGEJO_TARGET, &["--until", "conflict"], &[]);
+    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert!(outcome.stderr.contains("Forgejo"), "{}", outcome.stderr);
+    assert!(outcome.events.is_empty());
+}
+
+#[test]
 fn an_unknown_kind_is_a_usage_error() {
     for args in [
         ["--on", "bogus"],

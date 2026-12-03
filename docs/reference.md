@@ -1581,7 +1581,7 @@ A `change` has the `target`, a `kind` and the fields of that kind:
 A value the host does not report is `null`, and a read that leaves a value out is not a change.
 GitHub reports `mergeable` as unknown until it has worked it out, so `conflict` comes with the first
 answer. Forgejo's `mergeable` is false while its check runs, after an error and for a WIP title too, so a
-Forgejo PR never reports `conflict` and shows `conflicting` as `null`. A Forgejo review request is not a
+Forgejo PR never reports `conflict` and shows `conflicting` as `null`; `--until conflict` on a Forgejo target is a usage error (exit 2). A Forgejo review request is not a
 review. Comments are the human ones: GitLab system notes ("added 1 commit") are not comments, and the
 user's own GitLab draft notes are not read. Deleted comments are not reported.
 An edit is a changed body; a GitLab note is tracked by its note id, so it stays the same comment when a reply turns it into a discussion; on GitHub and Forgejo a comment that moves from one thread to another is not tracked.

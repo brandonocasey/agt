@@ -343,7 +343,7 @@ fn execute(cli: Cli) -> Result<Output> {
                 return fail("--interval cannot exceed --max-interval");
             }
             watch::run(&watch::Options {
-                targets: watch_targets(&targets, remote.as_deref())?,
+                targets: watch_targets(&targets, &until, remote.as_deref())?,
                 on,
                 until,
                 timeout: Duration::from_secs_f64(timeout),
@@ -435,8 +435,16 @@ fn wait_targets(
     reject_duplicates(resolved)
 }
 
-/// Resolves the targets of `agt ci watch`: only PRs and MRs, without `@SHA`.
-fn watch_targets(targets: &[String], remote: Option<&str>) -> Result<Vec<target::Resolved>> {
+/// Resolves the targets of `agt ci watch`: only PRs and MRs, without `@SHA`. A Forgejo PR cannot
+/// report `conflict`, so waiting for one there is refused instead of running to the timeout.
+fn watch_targets(
+    targets: &[String],
+    until: &[watch::Until],
+    remote: Option<&str>,
+) -> Result<Vec<target::Resolved>> {
+    let until_conflict = until
+        .iter()
+        .any(|until| matches!(until, watch::Until::Kind(events::Kind::Conflict)));
     let resolved = targets
         .iter()
         .map(|arg| {
@@ -444,7 +452,13 @@ fn watch_targets(targets: &[String], remote: Option<&str>) -> Result<Vec<target:
             if parsed.pipeline || parsed.commit || parsed.sha.is_some() {
                 return fail(format!("watch takes a PR or MR without @SHA, not {arg}"));
             }
-            target::resolve(parsed, remote)
+            let resolved = target::resolve(parsed, remote)?;
+            if until_conflict && resolved.target.platform == Forge::Forgejo {
+                return fail(format!(
+                    "--until conflict is not available on Forgejo, which does not report merge conflicts: {arg}"
+                ));
+            }
+            Ok(resolved)
         })
         .collect::<Result<Vec<_>>>()?;
     reject_duplicates(resolved)
