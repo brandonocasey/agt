@@ -15,7 +15,7 @@ use crate::forge::service::{
     Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Wanted,
 };
 use crate::forge::transport::{CliTransport, Transport, TransportError, tea_login_for, tea_logins};
-use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, ThreadData, anchors};
+use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData, anchors};
 use crate::git::Repo;
 use crate::store::model::{
     Forge, RemoteComment, RemoteKind, RemoteThread, Review, ReviewState, Side,
@@ -76,6 +76,13 @@ pub fn pull_node(node: &Value) -> PullNode {
         created_at: forge::text(node, "/created_at"),
         author: forge::text(node, "/user/login"),
         draft: node["draft"].as_bool() == Some(true) || plain(&title) != title,
+        body: forge::text_or_empty(node, "/body"),
+        labels: forge::names(node, "/labels", "/name"),
+        // Forgejo's `mergeable` is false for a conflict. It is also false during a check, after an
+        // error and for a WIP title. The payload cannot tell them apart.
+        mergeable: None,
+        base_sha: forge::text(node, "/merge_base").or_else(|| forge::text(node, "/base/sha")),
+        reviewers: forge::names(node, "/requested_reviewers", "/login"),
         title,
     }
 }
@@ -179,6 +186,18 @@ impl ReviewService for Forgejo {
 
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched> {
         fetch(self.transport(), subject.repo, subject.number)
+    }
+
+    fn push_forced(&self, subject: ReviewSubject, _from: &str, to: &str) -> Result<Option<bool>> {
+        let path = format!("repos/{}/issues/{}/timeline", subject.repo, subject.number);
+        let entries = self
+            .transport()
+            .items(&Request::get(path), &CAPS.pagination)?;
+        Ok(forced_by_timeline(&entries, to))
+    }
+
+    fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
+        threads(self.transport(), subject.repo, subject.number, Reviews::All)
     }
 
     fn imported_id(&self, kind: RemoteKind, first: &str) -> String {
@@ -431,13 +450,14 @@ fn comment(node: &Value) -> Result<CommentData> {
     })
 }
 
-/// A submitted review with a body, as a thread of its own.
-fn review_body(node: &Value) -> Result<Option<ThreadData>> {
+/// A submitted review as a thread of its own: one with no body only when `reviews` is
+/// [`Reviews::All`].
+fn review_body(node: &Value, reviews: Reviews) -> Result<Option<ThreadData>> {
     let body = forge::text(node, "/body").unwrap_or_default();
     let Some(submitted) = forge::text(node, "/submitted_at") else {
         return Ok(None);
     };
-    if body.trim().is_empty() {
+    if reviews == Reviews::WithBody && body.trim().is_empty() {
         return Ok(None);
     }
     let review = CommentData {
@@ -509,9 +529,65 @@ fn code_threads(nodes: &[Value]) -> Result<Vec<ThreadData>> {
     Ok(threads)
 }
 
+/// Whether the push of the head `to` was forced, from the `pull_push` entries of a PR timeline. A
+/// push's content (`is_force_push`, `commit_ids`) is a JSON string in `body`, or fields of the
+/// entry itself. The newest push that lists `to` answers; `None` when no push lists it.
+fn forced_by_timeline(entries: &[Value], to: &str) -> Option<bool> {
+    let pushes: Vec<Value> = entries
+        .iter()
+        .rev()
+        .filter(|entry| entry["type"] == "pull_push")
+        .map(|entry| {
+            entry["body"]
+                .as_str()
+                .and_then(|body| serde_json::from_str(body).ok())
+                .unwrap_or_else(|| entry.clone())
+        })
+        .collect();
+    let lists_head = |push: &&Value| {
+        push["commit_ids"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == to))
+    };
+    let push = pushes.iter().find(lists_head)?;
+    push["is_force_push"].as_bool()
+}
+
+/// The in-diff threads, review bodies and general comments of PR `number`.
+fn threads(
+    forgejo: &dyn Transport,
+    repo: &str,
+    number: u64,
+    reviews: Reviews,
+) -> Result<Vec<ThreadData>> {
+    let path = format!("repos/{repo}/pulls/{number}");
+    let listed = forgejo.items(&Request::get(format!("{path}/reviews")), &CAPS.pagination)?;
+    let mut inline = Vec::new();
+    let mut threads = Vec::new();
+    for review in listed
+        .iter()
+        .filter(|review| !matches!(review["state"].as_str(), Some("PENDING" | "REQUEST_REVIEW")))
+    {
+        threads.extend(review_body(review, reviews)?);
+        if review["comments_count"].as_u64() == Some(0) {
+            continue;
+        }
+        let id =
+            forge::id(review, "/id").ok_or_else(|| Error("Forgejo review has no id".into()))?;
+        inline.extend(unpaged(forgejo, format!("{path}/reviews/{id}/comments"))?);
+    }
+    let mut all = code_threads(&inline)?;
+    all.append(&mut threads);
+    let notes = unpaged(forgejo, format!("repos/{repo}/issues/{number}/comments"))?;
+    for node in &notes {
+        all.push(forge::general(RemoteKind::General, comment(node)?, None));
+    }
+    Ok(all)
+}
+
 fn fetch(forgejo: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
     let path = format!("repos/{repo}/pulls/{number}");
-    let pull = forgejo.json(&Request::get(path.clone()))?;
+    let pull = forgejo.json(&Request::get(path))?;
     let normalized = |pointer: &str| {
         forge::text(&pull, pointer)
             .map(|time| clock::normalize(&time))
@@ -532,27 +608,9 @@ fn fetch(forgejo: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
         author: forge::text(&pull, "/user/login"),
         created_at: normalized("/created_at")?,
     };
-    let reviews = forgejo.items(&Request::get(format!("{path}/reviews")), &CAPS.pagination)?;
-    let mut inline = Vec::new();
-    let mut threads = Vec::new();
-    for review in reviews.iter().filter(|review| review["state"] != "PENDING") {
-        threads.extend(review_body(review)?);
-        if review["comments_count"].as_u64() == Some(0) {
-            continue;
-        }
-        let id =
-            forge::id(review, "/id").ok_or_else(|| Error("Forgejo review has no id".into()))?;
-        inline.extend(unpaged(forgejo, format!("{path}/reviews/{id}/comments"))?);
-    }
-    let mut all = code_threads(&inline)?;
-    all.append(&mut threads);
-    let notes = unpaged(forgejo, format!("repos/{repo}/issues/{number}/comments"))?;
-    for node in &notes {
-        all.push(forge::general(RemoteKind::General, comment(node)?, None));
-    }
     Ok(Fetched {
         pr,
-        threads: all,
+        threads: threads(forgejo, repo, number, Reviews::WithBody)?,
         drafts: Vec::new(),
     })
 }
@@ -814,6 +872,30 @@ mod tests {
             crate::forge::transport::TransportError,
         > {
             unreachable!("a builder sends nothing")
+        }
+    }
+
+    #[test]
+    fn a_pull_node_carries_what_a_watch_compares() {
+        let node = pull_node(&json!({
+            "body": "text", "mergeable": false, "merge_base": "m1", "base": {"sha": "b1"},
+            "labels": [{"name": "bug"}], "requested_reviewers": [{"login": "ann"}],
+            "updated_at": "2026-10-01T00:00:00Z",
+        }));
+        assert_eq!(node.body.as_deref(), Some("text"));
+        assert_eq!(node.mergeable, None);
+        assert_eq!(node.base_sha.as_deref(), Some("m1"));
+        assert_eq!(node.labels, ["bug"]);
+        assert_eq!(node.reviewers, ["ann"]);
+        let tip = pull_node(&json!({"base": {"sha": "b1"}}));
+        assert_eq!(tip.base_sha.as_deref(), Some("b1"));
+    }
+
+    #[test]
+    fn forgejo_never_reports_a_conflict_it_cannot_tell_from_a_check_in_progress() {
+        for mergeable in [json!(false), json!(true), Value::Null] {
+            let node = pull_node(&json!({"title": "WIP: t", "mergeable": mergeable}));
+            assert_eq!(node.mergeable, None);
         }
     }
 }

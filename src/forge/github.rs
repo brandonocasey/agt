@@ -2,6 +2,8 @@ pub mod ci;
 mod issue_hierarchy;
 mod issues;
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::core::clock;
@@ -12,7 +14,7 @@ use crate::forge::service::{
     Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Var, Wanted,
 };
 use crate::forge::transport::{Cli, CliTransport, GraphqlPager, Transport};
-use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, ThreadData};
+use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData};
 use crate::git::Repo;
 use crate::store::model::{
     Anchor, Forge, RemoteComment, RemoteKind, RemoteThread, Review, ReviewState, Side,
@@ -30,6 +32,8 @@ fn subject_query(root: &str, name: &str, selection: &str) -> String {
         "query {name}($owner:String!,$name:String!,$number:Int!,$cursor:String){{repository(owner:$owner,name:$name){{{root}(number:$number){{{selection}}}}}}}"
     )
 }
+
+const FORCE_PUSHES: &str = "query ForcePushes($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(last:50,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{beforeCommit{oid} afterCommit{oid}}}}}}}";
 
 const REPLY_MUTATION: &str = "mutation AddReply($threadId:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){comment{databaseId url}}}";
 const RESOLVE_MUTATION: &str = "mutation ResolveThread($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{isResolved}}}";
@@ -91,7 +95,35 @@ pub fn pull_node(node: &Value) -> PullNode {
         created_at: forge::text(node, "/createdAt"),
         author: forge::text(node, "/author/login"),
         draft: node["isDraft"].as_bool() == Some(true),
+        body: forge::text_or_empty(node, "/body"),
+        labels: forge::names(node, "/labels/nodes", "/name"),
+        mergeable: match node["mergeable"].as_str() {
+            Some("MERGEABLE") => Some(true),
+            Some("CONFLICTING") => Some(false),
+            _ => None,
+        },
+        base_sha: forge::text(node, "/baseRefOid"),
+        reviewers: requested_reviewers(node),
     }
+}
+
+/// The users (by login) and teams (by name) a review is requested from. The PullChecks query asks
+/// for a user's `resourcePath` (`/login`), not the login field. A failed call echoes the query, and
+/// the word `login` there makes `ci wait` read an authentication error.
+fn requested_reviewers(node: &Value) -> Vec<String> {
+    node.pointer("/reviewRequests/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|request| {
+            let reviewer = &request["requestedReviewer"];
+            reviewer["resourcePath"]
+                .as_str()
+                .map(|path| path.trim_start_matches('/'))
+                .or(reviewer["name"].as_str())
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 const CAPS: Capabilities = Capabilities {
@@ -164,6 +196,47 @@ impl ReviewService for Github {
 
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched> {
         fetch(self.transport(), subject.repo, subject.number)
+    }
+
+    fn push_forced(&self, subject: ReviewSubject, from: &str, to: &str) -> Result<Option<bool>> {
+        let Some((owner, name)) = forge::split_repo_strict(subject.repo) else {
+            return fail(format!(
+                "GitHub repository must be owner/name: {}",
+                subject.repo
+            ));
+        };
+        let reply = self.transport().json(&Request::graphql(vec![
+            Var::text("owner", owner),
+            Var::text("name", name),
+            Var::typed("number", subject.number.to_string()),
+            Var::text("query", FORCE_PUSHES),
+        ]))?;
+        Ok(forced_by_events(&reply, from, to))
+    }
+
+    fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
+        let pager = pager(self.transport(), subject.repo, subject.number)?;
+        let mut threads = review_threads(&pager)?.1;
+        let reviews = review_bodies(&pager, Reviews::All)?;
+        // The threads are read first, so a review submitted between the two reads is still
+        // listed here. A comment of a review that is not listed is a draft only its author sees.
+        let submitted: HashSet<String> = reviews
+            .iter()
+            .flat_map(|review| &review.comments)
+            .map(|comment| comment.id.clone())
+            .collect();
+        for thread in &mut threads {
+            thread.comments.retain(|comment| {
+                comment
+                    .review_id
+                    .as_ref()
+                    .is_none_or(|review| submitted.contains(review))
+            });
+        }
+        threads.retain(|thread| !thread.comments.is_empty());
+        threads.extend(reviews);
+        threads.extend(issue_comments(&pager)?);
+        Ok(threads)
     }
 
     fn imported_id(&self, kind: RemoteKind, first: &str) -> String {
@@ -564,25 +637,103 @@ fn review_thread(pager: &Pager, node: &Value) -> Result<ThreadData> {
     })
 }
 
-fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
+/// Whether a force-push event of the PR starts at `from` or ends at `to`; `None` when the reply
+/// has no timeline. A force-push that is followed by a plain push before the next read is found
+/// by its start; one in the middle of several pushes is not.
+fn forced_by_events(reply: &Value, from: &str, to: &str) -> Option<bool> {
+    let events = reply
+        .pointer("/data/repository/pullRequest/timelineItems/nodes")?
+        .as_array()?;
+    let oid = |event: &Value, side: &str| forge::text(event, &format!("/{side}/oid"));
+    Some(events.iter().any(|event| {
+        oid(event, "beforeCommit").as_deref() == Some(from)
+            || oid(event, "afterCommit").as_deref() == Some(to)
+    }))
+}
+
+fn pager<'a>(gh: &'a dyn Transport, repo: &str, number: u64) -> Result<Pager<'a>> {
     let Some((owner, name)) = forge::split_repo_strict(repo) else {
         return fail(format!("GitHub repository must be owner/name: {repo}"));
     };
-    let pager = Pager {
+    Ok(Pager {
         gh,
         root: PULL,
         owner: owner.to_owned(),
         name: name.to_owned(),
         number: number.to_string(),
-    };
-    let threads_query = subject_query(
+    })
+}
+
+/// The review threads, with the first response: it holds the fields of the PR itself.
+fn review_threads(pager: &Pager) -> Result<(Value, Vec<ThreadData>)> {
+    let query = subject_query(
         PULL,
         "PullRequest",
         &format!(
             "number url state closedAt createdAt author{{login}} headRefName headRefOid baseRefOid baseRepository{{nameWithOwner}} reviewThreads(first:50,after:$cursor){{pageInfo{{hasNextPage endCursor}} nodes{{id isResolved isOutdated path line originalLine startLine originalStartLine diffSide subjectType comments(first:50){{pageInfo{{hasNextPage endCursor}} nodes{{{COMMENT_FIELDS}}}}}}}}}"
         ),
     );
-    let (first, thread_nodes) = pager.pages(&threads_query, "reviewThreads")?;
+    let (first, nodes) = pager.pages(&query, "reviewThreads")?;
+    let threads = nodes
+        .iter()
+        .map(|node| review_thread(pager, node))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((first, threads))
+}
+
+/// The submitted reviews as threads of their own: a review with no body only when `reviews` is
+/// [`Reviews::All`].
+fn review_bodies(pager: &Pager, reviews: Reviews) -> Result<Vec<ThreadData>> {
+    let query = subject_query(
+        pager.root,
+        "PullReviews",
+        "reviews(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body state submittedAt author{login} editor{login}}}",
+    );
+    let mut threads = Vec::new();
+    for node in pager.pages(&query, "reviews")?.1 {
+        let body = forge::text(&node, "/body").unwrap_or_default();
+        let Some(submitted) = forge::text(&node, "/submittedAt") else {
+            continue;
+        };
+        if reviews == Reviews::WithBody && body.trim().is_empty() {
+            continue;
+        }
+        let review = CommentData {
+            id: forge::id(&node, "/databaseId")
+                .ok_or_else(|| Error("GitHub review has no databaseId".into()))?,
+            url: forge::text(&node, "/url"),
+            body,
+            created_at: clock::normalize(&submitted)?,
+            login: forge::text(&node, "/author/login"),
+            editor: forge::text(&node, "/editor/login"),
+            review_id: None,
+        };
+        threads.push(forge::general(
+            RemoteKind::Review,
+            review,
+            forge::text(&node, "/state"),
+        ));
+    }
+    Ok(threads)
+}
+
+fn issue_comments(pager: &Pager) -> Result<Vec<ThreadData>> {
+    let query = subject_query(
+        pager.root,
+        "PullComments",
+        "comments(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body createdAt author{login} editor{login}}}",
+    );
+    pager
+        .pages(&query, "comments")?
+        .1
+        .iter()
+        .map(|node| Ok(forge::general(RemoteKind::General, comment(node)?, None)))
+        .collect()
+}
+
+fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
+    let pager = pager(gh, repo, number)?;
+    let (first, mut threads) = review_threads(&pager)?;
     let pull = first
         .pointer(&format!("/data/repository/{}", pager.root))
         .ok_or_else(|| Error(format!("GitHub has no PR {repo}#{number}")))?;
@@ -602,49 +753,8 @@ fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
             .map(|time| clock::normalize(&time))
             .transpose()?,
     };
-    let mut threads = thread_nodes
-        .iter()
-        .map(|node| review_thread(&pager, node))
-        .collect::<Result<Vec<_>>>()?;
-
-    let reviews_query = subject_query(
-        pager.root,
-        "PullReviews",
-        "reviews(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body state submittedAt author{login} editor{login}}}",
-    );
-    for node in pager.pages(&reviews_query, "reviews")?.1 {
-        let body = forge::text(&node, "/body").unwrap_or_default();
-        let Some(submitted) = forge::text(&node, "/submittedAt") else {
-            continue;
-        };
-        if body.trim().is_empty() {
-            continue;
-        }
-        let review = CommentData {
-            id: forge::id(&node, "/databaseId")
-                .ok_or_else(|| Error("GitHub review has no databaseId".into()))?,
-            url: forge::text(&node, "/url"),
-            body,
-            created_at: clock::normalize(&submitted)?,
-            login: forge::text(&node, "/author/login"),
-            editor: forge::text(&node, "/editor/login"),
-            review_id: None,
-        };
-        threads.push(forge::general(
-            RemoteKind::Review,
-            review,
-            forge::text(&node, "/state"),
-        ));
-    }
-
-    let comments_query = subject_query(
-        pager.root,
-        "PullComments",
-        "comments(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{databaseId url body createdAt author{login} editor{login}}}",
-    );
-    for node in pager.pages(&comments_query, "comments")?.1 {
-        threads.push(forge::general(RemoteKind::General, comment(&node)?, None));
-    }
+    threads.extend(review_bodies(&pager, Reviews::WithBody)?);
+    threads.extend(issue_comments(&pager)?);
     Ok(Fetched {
         pr,
         threads,
@@ -859,5 +969,27 @@ mod tests {
         );
         assert_eq!(created(json!({})), None);
         assert_eq!(github.draft_created(&json!({ "id": 7 })), None);
+    }
+
+    #[test]
+    fn a_pull_node_carries_what_a_watch_compares() {
+        let node = pull_node(&json!({
+            "body": "text", "mergeable": "CONFLICTING", "baseRefOid": "b1",
+            "updatedAt": "2026-10-01T00:00:00Z",
+            "labels": {"nodes": [{"name": "bug"}]},
+            "reviewRequests": {"nodes": [
+                {"requestedReviewer": {"resourcePath": "/ann"}},
+                {"requestedReviewer": {"name": "core"}},
+                {"requestedReviewer": {}},
+            ]},
+        }));
+        assert_eq!(node.body.as_deref(), Some("text"));
+        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.base_sha.as_deref(), Some("b1"));
+        assert_eq!(node.labels, ["bug"]);
+        assert_eq!(node.reviewers, ["ann", "core"]);
+        let bare = pull_node(&json!({"mergeable": "UNKNOWN", "body": null}));
+        assert_eq!((bare.mergeable, bare.body.as_deref()), (None, Some("")));
+        assert_eq!(pull_node(&json!({})).body, None);
     }
 }

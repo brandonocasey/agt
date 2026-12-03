@@ -5,10 +5,11 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::classify::{
-    Head, State, blocked, classify, classify_commit_pipelines, classify_gitlab, classify_pipeline,
-    latest_pipelines, present, rollup_grace_secs, select_named, status, with,
+    Head, State, blocked_detail, classify, classify_commit_pipelines, classify_gitlab,
+    classify_pipeline, latest_pipelines, present, rollup_grace_secs, select_named, status, with,
 };
 use super::target::Resolved;
+use crate::forge::PullNode;
 use crate::forge::gitlab::project_path;
 use crate::forge::transport::TransportError;
 use crate::forge::{forgejo, github, gitlab};
@@ -25,7 +26,7 @@ fn transient(error: &TransportError) -> bool {
 
 /// A blocked state for a read that failed, named by what the host or tool said, and whether
 /// the failure is transient.
-fn failure(error: &TransportError) -> (State, bool) {
+pub(super) fn failure(error: &TransportError) -> (State, bool) {
     let detail = error.message.trim();
     let normalized = detail.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| normalized.contains(word));
@@ -46,40 +47,86 @@ fn failure(error: &TransportError) -> (State, bool) {
     } else {
         "query_error"
     };
-    let mut state = blocked(reason);
-    state["detail"] = json!(detail);
+    let state = blocked_detail(reason, detail);
     let retry = reason == "query_error" && transient(error);
     (state, retry)
 }
 
-/// The state of `target`, the head it is pinned to (the one it was given, expanded to the full
-/// head it abbreviates once the host shows it, or, when it had none, the head read now), whether the failure of the read is transient, and when the rollup went
-/// idle with a required context or a named job missing (`idle_since`, carried from the previous poll). While
-/// `awaiting`, a head or pipeline that has not caught up with the pinned commit is pending, not
-/// changed.
+/// What one poll of a target read.
+pub struct Checked {
+    pub state: State,
+    /// The head the target is pinned to: the one it was given, expanded to the full head it
+    /// abbreviates once the host shows it, or, when it had none, the head read now.
+    pub head: Option<String>,
+    /// Whether repeating a failed read may succeed.
+    pub transient: bool,
+    /// When the rollup went idle with a required context or a named job missing, carried from
+    /// the previous poll.
+    pub idle_since: Option<i64>,
+    /// The PR or MR itself, when the read had it.
+    pub pull: Option<PullNode>,
+}
+
+/// The state of `target` and what to carry to the next poll. While `awaiting`, a head or
+/// pipeline that has not caught up with the pinned commit is pending, not changed.
 pub fn snapshot(
     target: &Resolved,
     head: Option<String>,
     awaiting: bool,
     waited_secs: i64,
     idle_since: Option<i64>,
-) -> (State, Option<String>, bool, Option<i64>) {
+) -> Checked {
     let result = match target.target.platform {
         Forge::Github => github(target, head.clone(), awaiting, waited_secs, idle_since),
         Forge::Gitlab if target.target.pipeline => {
-            pipeline(target).map(|state| (state, head.clone(), None))
+            pipeline(target).map(|state| Found::new(state, head.clone()))
         }
         Forge::Gitlab if target.target.commit => gitlab_commit(target, head.clone(), waited_secs)
-            .map(|(state, head)| (state, head, None)),
-        Forge::Gitlab => gitlab(target, head.clone(), awaiting, waited_secs)
-            .map(|(state, head)| (state, head, None)),
+            .map(|(state, head)| Found::new(state, head)),
+        Forge::Gitlab => {
+            gitlab(target, head.clone(), awaiting, waited_secs).map(|(state, head, pull)| Found {
+                pull,
+                ..Found::new(state, head)
+            })
+        }
         Forge::Forgejo => forgejo(target, head.clone(), awaiting, (waited_secs, idle_since)),
     };
     match result {
-        Ok((state, head, idle_since)) => (state, head, false, idle_since),
+        Ok(found) => Checked {
+            state: found.state,
+            head: found.head,
+            transient: false,
+            idle_since: found.idle_since,
+            pull: found.pull,
+        },
         Err(error) => {
             let (state, retry) = failure(&error);
-            (state, head, retry, idle_since)
+            Checked {
+                state,
+                head,
+                transient: retry,
+                idle_since,
+                pull: None,
+            }
+        }
+    }
+}
+
+/// What a read that succeeded found.
+struct Found {
+    state: State,
+    head: Option<String>,
+    idle_since: Option<i64>,
+    pull: Option<PullNode>,
+}
+
+impl Found {
+    fn new(state: State, head: Option<String>) -> Self {
+        Self {
+            state,
+            head,
+            idle_since: None,
+            pull: None,
         }
     }
 }
@@ -115,7 +162,7 @@ fn github(
     awaiting: bool,
     waited_secs: i64,
     idle_since: Option<i64>,
-) -> Result<(State, Option<String>, Option<i64>), TransportError> {
+) -> Result<Found, TransportError> {
     let github = github::connect(&target.host);
     let subject = &target.target;
     let pull = if subject.commit {
@@ -139,11 +186,12 @@ fn github(
     };
     if !target.jobs.is_empty() {
         let (state, idle_since) = watch_jobs(target, &pull, &head_state, (waited_secs, idle_since));
-        return Ok((
-            hold_open_run(state, subject.pipeline && pull.running),
+        return Ok(Found {
+            state: hold_open_run(state, subject.pipeline && pull.running),
             head,
             idle_since,
-        ));
+            pull: pull.node,
+        });
     }
     let checks = if pull.checks.is_empty() {
         &pull.all_checks
@@ -159,11 +207,12 @@ fn github(
         state,
         (waited_secs, idle_since),
     )?;
-    Ok((
-        hold_open_run(state, subject.pipeline && pull.running),
+    Ok(Found {
+        state: hold_open_run(state, subject.pipeline && pull.running),
         head,
         idle_since,
-    ))
+        pull: pull.node,
+    })
 }
 
 /// An unfinished run is pending even when its jobs so far passed.
@@ -328,7 +377,7 @@ fn forgejo(
     head: Option<String>,
     awaiting: bool,
     clock: (i64, Option<i64>),
-) -> Result<(State, Option<String>, Option<i64>), TransportError> {
+) -> Result<Found, TransportError> {
     let forgejo = forgejo::connect(&target.host);
     let (pull, head) = match target
         .target
@@ -355,7 +404,12 @@ fn forgejo(
     let rollup = pull.checks.len();
     if target.jobs.is_empty() {
         let state = classify(&head_state, &pull.view, rollup, &pull.checks);
-        return Ok((state, head, None));
+        return Ok(Found {
+            state,
+            head,
+            idle_since: None,
+            pull: pull.node,
+        });
     }
     let (selected, names) = select_named(&pull.checks, &target.jobs);
     let state = classify(&head_state, &pull.view, rollup, &selected);
@@ -365,7 +419,12 @@ fn forgejo(
     };
     let idle = !pull.checks.iter().any(|check| check.bucket == "pending");
     let (state, idle_since) = hold_missing(state, missing, idle, clock);
-    Ok((state, head, idle_since))
+    Ok(Found {
+        state,
+        head,
+        idle_since,
+        pull: pull.node,
+    })
 }
 
 fn pipeline(target: &Resolved) -> Result<State, TransportError> {
@@ -398,10 +457,13 @@ fn gitlab_commit(target: &Resolved, head: Option<String>, waited_secs: i64) -> P
     Ok((state, Some(full)))
 }
 
-fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: i64) -> Polled {
+type GitlabRead = Result<(State, Option<String>, Option<PullNode>), TransportError>;
+
+fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: i64) -> GitlabRead {
     let gitlab = gitlab::connect(&target.host);
     let base = project_path(&target.repo);
     let mr = gitlab.merge_request(&base, target.target.number)?;
+    let node = Some(gitlab::pull_node(&mr));
     let head = pin(head, mr["sha"].as_str());
     let expected = head.as_deref().unwrap_or("");
     let pending = Head {
@@ -423,18 +485,23 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
                     "mergeStatus": mr["detailed_merge_status"],
                 }),
             );
-            return Ok((state, head));
+            return Ok((state, head, node));
         }
     }
     if mr["sha"] != expected || mr["state"] != "opened" || !present(id) {
-        return Ok((classify_gitlab(&pending, &mr, None, &target.jobs), head));
+        return Ok((
+            classify_gitlab(&pending, &mr, None, &target.jobs),
+            head,
+            node,
+        ));
     }
-    // GitLab can hide an MR's jobs from a user who sees the MR. A merge wait needs only the
-    // pipeline status, so a refused job read cannot end it.
-    if target.merged {
+    // GitLab can hide an MR's jobs from a user who sees the MR. A merge wait, or a watch that
+    // reports no checks, needs only the pipeline status, so a refused job read cannot end it.
+    if target.pipeline_status_only {
         return Ok((
             classify_gitlab(&pending, &mr, Some(&[]), &target.jobs),
             head,
+            node,
         ));
     }
     // A fork MR pipeline runs in the source project, so its jobs are not under the target project.
@@ -444,7 +511,7 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
     let jobs = gitlab.pipeline_jobs(&pipeline_base, id.as_u64().unwrap_or(0), false)?;
     let state = classify_gitlab(&pending, &mr, Some(&jobs), &target.jobs);
     if super::classify::status(&state) != "complete" {
-        return Ok((state, head));
+        return Ok((state, head, node));
     }
     let latest = gitlab.merge_request(&base, target.target.number)?;
     let latest_id = &latest["head_pipeline"]["id"];
@@ -458,11 +525,12 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
                 "mergeStatus": latest["detailed_merge_status"],
             }),
         );
-        return Ok((state, head));
+        return Ok((state, head, node));
     }
     Ok((
         classify_gitlab(&pending, &latest, Some(&jobs), &target.jobs),
         head,
+        Some(gitlab::pull_node(&latest)),
     ))
 }
 

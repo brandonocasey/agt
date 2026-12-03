@@ -4,7 +4,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Forgejo, PAGE_SIZE, state_of};
+use super::{Forgejo, PAGE_SIZE, pull_node, state_of};
+use crate::forge::PullNode;
 use crate::forge::checks::{Check, PullView};
 use crate::forge::service::Request;
 use crate::forge::transport::{TransportError, parse, with_page};
@@ -16,6 +17,8 @@ pub struct Pull {
     /// The status of each context of the head, as checks. `bucket` is `pass`, `fail`, `pending`
     /// or `skipping`.
     pub checks: Vec<Check>,
+    /// The PR itself; `None` for a commit.
+    pub node: Option<PullNode>,
 }
 
 /// A commit status of Forgejo's combined status.
@@ -103,7 +106,11 @@ impl Forgejo {
             .as_deref()
             .ok_or_else(|| TransportError::new(format!("{repo}#{number} has no head commit")))?;
         let checks = self.statuses(repo, head)?;
-        Ok(Pull { view, checks })
+        Ok(Pull {
+            view,
+            checks,
+            node: Some(pull_node(&pull)),
+        })
     }
 
     /// The statuses of commit `sha` of `repo`, with `sha` as the head.
@@ -118,6 +125,7 @@ impl Forgejo {
                 head_ref_oid: Some(sha.to_owned()),
             },
             checks: self.statuses(repo, sha)?,
+            node: None,
         })
     }
 

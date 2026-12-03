@@ -73,6 +73,17 @@ pub fn pull_node(node: &Value) -> PullNode {
         created_at: forge::text(node, "/created_at"),
         author: forge::text(node, "/author/username"),
         draft: node["draft"].as_bool() == Some(true),
+        body: forge::text_or_empty(node, "/description"),
+        labels: node["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        mergeable: node["has_conflicts"].as_bool().map(|conflicts| !conflicts),
+        base_sha: forge::text(node, "/diff_refs/base_sha"),
+        reviewers: forge::names(node, "/reviewers", "/username"),
     }
 }
 
@@ -169,6 +180,27 @@ impl ReviewService for Gitlab {
 
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched> {
         fetch(self.transport(), subject.repo, subject.number)
+    }
+
+    fn push_forced(&self, subject: ReviewSubject, from: &str, to: &str) -> Result<Option<bool>> {
+        // Not a force-push when the old head is the merge base of both: it is an ancestor of the
+        // new one. A commit the project does not hold (a fork's, or one a force-push dropped) is
+        // not an answer.
+        let path = format!(
+            "{}/repository/merge_base?refs%5B%5D={}&refs%5B%5D={}",
+            project_path(subject.repo),
+            forge::encode(from),
+            forge::encode(to)
+        );
+        match self.transport().json(&Request::get(path)) {
+            Ok(base) => Ok(forge::id(&base, "/id").map(|base| base != from)),
+            Err(error) if matches!(error.status, Some(400 | 403 | 404)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
+        conversation(self.transport(), subject.repo, subject.number)
     }
 
     fn imported_id(&self, _kind: RemoteKind, first: &str) -> String {
@@ -560,6 +592,38 @@ fn discussions(glab: &dyn Transport, base: &str, url: &str) -> Result<Vec<Thread
     Ok(threads)
 }
 
+/// The discussions of the MR, and each approval as a review with no body. An approval carries no
+/// time on the host, so its `created_at` is empty.
+fn conversation(glab: &dyn Transport, project: &str, iid: u64) -> Result<Vec<ThreadData>> {
+    let base = format!("{}/merge_requests/{iid}", project_path(project));
+    let mr = glab.json(&Request::get(base.clone()))?;
+    let url = forge::required(&mr, "/web_url", "GitLab MR")?;
+    let mut threads = discussions(glab, &base, &url)?;
+    let approvals = match glab.json(&Request::get(format!("{base}/approvals"))) {
+        Ok(approvals) => approvals,
+        // A host that hides approvals from this token has none to report.
+        Err(error) if matches!(error.status, Some(403 | 404)) => Value::Null,
+        Err(error) => return Err(error.into()),
+    };
+    for username in forge::names(&approvals, "/approved_by", "/user/username") {
+        let approval = CommentData {
+            id: format!("approval-{username}"),
+            url: Some(url.clone()),
+            body: String::new(),
+            created_at: String::new(),
+            login: Some(username),
+            editor: None,
+            review_id: None,
+        };
+        threads.push(forge::general(
+            RemoteKind::Review,
+            approval,
+            Some("APPROVED".to_owned()),
+        ));
+    }
+    Ok(threads)
+}
+
 fn fetch(glab: &dyn Transport, project: &str, iid: u64) -> Result<Fetched> {
     let base = format!("{}/merge_requests/{iid}", project_path(project));
     let mr = glab.json(&Request::get(base.clone()))?;
@@ -778,5 +842,51 @@ mod tests {
             gitlab.draft_created(&json!({ "id": 77 })),
             Some("77".to_owned())
         );
+    }
+
+    #[test]
+    fn a_pull_node_carries_what_a_watch_compares() {
+        let node = pull_node(&json!({
+            "description": "text", "has_conflicts": true, "labels": ["bug", "ui"],
+            "diff_refs": {"base_sha": "b1"}, "reviewers": [{"username": "ann"}],
+            "updated_at": "2026-10-01T00:00:00Z",
+        }));
+        assert_eq!(node.body.as_deref(), Some("text"));
+        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.base_sha.as_deref(), Some("b1"));
+        assert_eq!(node.labels, ["bug", "ui"]);
+        assert_eq!(node.reviewers, ["ann"]);
+        assert_eq!(pull_node(&json!({})).mergeable, None);
+    }
+
+    #[test]
+    fn the_conversation_lists_approvals_and_no_drafts() {
+        let replay = Replay::new(glab_args)
+            .answer(
+                &["api", "-X", "GET", MR],
+                contract::fixture("gitlab/mr.json", &VARS),
+            )
+            .answer(
+                &[
+                    "api",
+                    "-X",
+                    "GET",
+                    "--paginate",
+                    &format!("{MR}/discussions?per_page=100"),
+                ],
+                json!([]),
+            )
+            .answer(
+                &["api", "-X", "GET", &format!("{MR}/approvals")],
+                json!({"approved_by": [{"user": {"username": "ann"}}]}),
+            );
+        let threads = Gitlab::new(Box::new(replay))
+            .conversation(subject())
+            .unwrap();
+        assert_eq!(threads.len(), 1);
+        let approval = &threads[0];
+        assert!(approval.info.kind == RemoteKind::Review);
+        assert_eq!(approval.info.review_state.as_deref(), Some("APPROVED"));
+        assert_eq!(approval.comments[0].login.as_deref(), Some("ann"));
     }
 }

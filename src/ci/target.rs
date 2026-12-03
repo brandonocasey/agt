@@ -125,8 +125,9 @@ pub struct Resolved {
     pub key: String,
     /// The job or check names to wait for; empty waits for every checked job.
     pub jobs: Vec<String>,
-    /// Wait for a PR or MR to merge or close, without reading GitLab jobs.
-    pub merged: bool,
+    /// Read only a GitLab pipeline's status, not its jobs: a wait for a merge, or a watch that
+    /// reports no checks.
+    pub pipeline_status_only: bool,
 }
 
 fn number(text: &str) -> Result<u64> {
@@ -361,7 +362,7 @@ pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
         repo,
         key,
         jobs: Vec::new(),
-        merged: false,
+        pipeline_status_only: false,
     })
 }
 

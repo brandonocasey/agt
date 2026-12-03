@@ -1481,11 +1481,12 @@ cannot merge) and `already_in_target` (commits of the branch whose patch the tar
 ## CI
 
 `agt ci` waits for the checks of PRs, MRs, commits and Actions runs.
-It can also wait for PRs and MRs to merge or close.
+It can also wait for PRs and MRs to merge or close, and watch a PR or MR for the changes listed below.
 It also lists failed checks and failing specs, reads one job's log and retries jobs.
 
 ```sh
 agt ci wait TARGET... [--job NAME... | --merged] [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
+agt ci watch TARGET... [--on KIND,...] [--until WHEN,...] [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
 agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
 agt ci retry <TARGET> [--failed | --all] [--remote NAME|HOST/REPO]
@@ -1551,6 +1552,91 @@ GitLab can hide jobs from users who can see the MR.
 The `final` event's reason is `merged` once every target merged.
 `--merged` takes only PRs and MRs without `@SHA`.
 It cannot combine with `--job` (exit 2).
+
+`watch` prints an event for each change of a PR or MR that is listed below. `wait` prints one result.
+It takes the PR and MR targets of `wait`, with no `@SHA`, commit, pipeline or Actions run (exit 2).
+
+Each poll reads the PR or MR and its checks (the state `wait` prints, with no `--job`). It reads
+comments and reviews only when a kind that prints or ends the watch needs them. It compares what it read
+with the poll before. What happened before the first poll is not replayed.
+No head is pinned, so a push is an event, not the end of the watch.
+
+Stdout gets one JSON event per line:
+
+- `initial` gives each target's snapshot, with `kind` `snapshot`. It has the state, draft flag, head, base,
+  title, labels, requested reviewers, `conflicting`, checks status and reason, and the counts of comments
+  and reviews.
+- `change` is one difference.
+- `final` gives the reason and where each target ended: `state`, `head`, `checks`, or `detail` for a read
+  that failed.
+
+A `change` has the `target`, a `kind` and the fields of that kind:
+
+| kind | reported when | fields |
+|---|---|---|
+| `comment` | a comment is new or its body was edited | `id`, `thread` (`general`, `review_thread`, `discussion`), `url`, `author`, `body`, `path`, `edited` |
+| `review` | a review is submitted, changes its state, or disappears; a review with no body counts, and on GitLab an approval is a review | `id`, `url`, `author`, `state` (the host's, `removed` once gone), `body`; a `removed` review has only `id`, `author` and `state` |
+| `checks` | the checks changed or finished | the state `wait` prints (`status`, `reason`, `checks`, ...) |
+| `push` | the head moved | `from`, `to`, `forced` |
+| `base` | the base branch, or the base commit the host reports, changed | `from` and `to`, each with `branch` and `sha` |
+| `state` | the PR was closed, reopened, merged, marked draft or marked ready | `change` |
+| `conflict` | the PR gained or lost a merge conflict | `conflicting` |
+| `labels` | labels were added or removed | `added`, `removed` |
+| `title` | the title changed | `from`, `to` |
+| `body` | the description changed | `from`, `to` |
+| `reviewers` | review requests were added or removed | `added`, `removed` |
+
+A value the host does not report is `null`, and a read that leaves a value out is not a change.
+GitHub reports `mergeable` as unknown until it has worked it out, so `conflict` comes with the first
+answer.
+
+Forgejo's `mergeable` is false while its check runs, after an error and for a WIP title too. A Forgejo PR
+therefore never reports `conflict` and shows `conflicting` as `null`. `--until conflict` on a Forgejo
+target is a usage error (exit 2). A Forgejo review request is not a review.
+
+Comments are the human ones. GitLab system notes ("added 1 commit") are not comments. The user's own
+GitLab draft notes are not read. Deleted comments are not reported. An edit is a changed body.
+A GitLab note is tracked by its note id, so it stays the same comment when a reply turns it into a
+discussion. On GitHub and Forgejo a comment that moves to another thread is not tracked.
+
+`--on KIND,...` (also repeatable) limits the `change` events printed to those kinds; the default is all of
+them. `initial` and `final` always print. When no kind that prints or ends the watch needs comments or
+reviews, a poll does not read them. When no kind that prints or ends the watch is `checks`, and no
+`--until` is `checks_done`, a GitLab poll reads the pipeline status only, not its jobs.
+
+`--until WHEN,...` (also repeatable) says when the watch of a target ends. The default is `merged`.
+`merged` is a merge. `closed` is a close or a merge. A kind (`comment`, `review`, `checks`, `push`,
+`base`, `state`, `conflict`, `labels`, `title`, `body`, `reviewers`) ends it at the first event of that kind.
+
+`checks_done` is every check finished, passed or not, with none still running. The checks reasons that
+count are `required_checks_passed`, `required_checks_missing`, `check_failed`, `check_cancelled`,
+`manual_action_required` and `unknown_check_state`. `no_required_checks` counts on two polls of the same
+head in a row, since right after a push no check may have started.
+
+`--until` looks at every event, printed or not. For `merged`, `closed` and `checks_done` it looks at the
+first poll too. With several targets each must meet it, and a target that did stops being polled. The
+`final` event's reason is `matched` once every target did.
+
+Exit status: 0 every target met `--until` (or a reader closed stdout), 1 a PR or MR closed or merged before
+it met `--until` (the `final` reason is `closed` or `merged`), 2 usage or query error (the reason is
+`query_error`; a failed read is retried like those of `wait`, 5 in a row), 3 timeout, 130 or 143 after SIGINT
+or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are those of `wait`.
+
+`push` carries `forced`: `true` when the host says the head was force-pushed, `false` when it says it was
+not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a force-push with a push before
+it and another after it, between two polls, may read as `false`), GitLab asks whether the old head is an
+ancestor of the new one (`null` when the old commit is not in the project, as with some forks), and Forgejo
+reads the `pull_push` entries of the PR's timeline (`null` when no entry lists the new head). The read is made only when the head changed. A read
+that fails warns on stderr and leaves `forced` null; it does not stop the watch.
+
+A poll makes the reads of `wait` plus the conversation reads:
+
+- GitHub: the review threads, the reviews and the issue comments (three queries).
+- GitLab: the MR, its discussions and its approvals.
+- Forgejo: the reviews, their inline comments and the issue comments.
+
+The GitHub checks query also asks for the title, description, draft flag, mergeability, base commit,
+labels and review requests.
 
 Compared with the removed `agt watch`, query-failure events no longer carry `command`, `exitCode` or `signal` (only `detail`), a deadline exits 3 instead of 124, usage errors exit 2 instead of 64, and a target needing action exits 1 instead of 2.
 

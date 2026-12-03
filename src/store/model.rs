@@ -824,6 +824,18 @@ pub enum RemoteKind {
     Discussion,
 }
 
+impl RemoteKind {
+    /// The name of this kind in output.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ReviewThread => "review_thread",
+            Self::Review => "review",
+            Self::General => "general",
+            Self::Discussion => "discussion",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThreadType {

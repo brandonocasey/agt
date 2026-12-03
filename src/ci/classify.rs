@@ -63,6 +63,18 @@ pub fn blocked(reason: &str) -> State {
     with("blocked", reason, json!({}))
 }
 
+/// A blocked state that says why, in `detail`.
+pub fn blocked_detail(reason: &str, detail: &str) -> State {
+    let mut state = blocked(reason);
+    state["detail"] = json!(detail);
+    state
+}
+
+/// A `query_error` state for a read that could not be made.
+pub fn query_error(detail: &str) -> State {
+    blocked_detail("query_error", detail)
+}
+
 /// Whether a field is set: not null, false or an empty string.
 pub fn present(value: &Value) -> bool {
     match value {
