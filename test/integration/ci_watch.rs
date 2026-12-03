@@ -243,7 +243,21 @@ fn github_after() -> Vec<Step> {
         reviews: vec![github_review(701, "APPROVED")],
         comments: vec![github_comment(601, "general")],
     };
-    github_poll(&fields, &pending(), &talk)
+    let mut steps = github_poll(&fields, &pending(), &talk);
+    steps.push(step("ForcePushes", &force_pushes(&[("abc123", "def456")])));
+    steps
+}
+
+/// The reply to the read of a PR's force-push events: `(before, after)` of each.
+fn force_pushes(events: &[(&str, &str)]) -> String {
+    let nodes: Vec<Value> = events
+        .iter()
+        .map(|(before, after)| {
+            json!({"beforeCommit": {"oid": before}, "afterCommit": {"oid": after}})
+        })
+        .collect();
+    json!({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": nodes}}}}})
+        .to_string()
 }
 
 fn all_kinds() -> Vec<&'static str> {
@@ -347,10 +361,12 @@ fn on_prints_only_the_chosen_kinds_and_skips_the_conversation_reads() {
                 &pending(),
             ),
         ),
+        step("ForcePushes", &force_pushes(&[])),
     ];
     let outcome = watch(&steps, GITHUB_TARGET, &["--on", "push,title"], &[]);
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
     assert_eq!(outcome.kinds(), ["push", "title"]);
+    assert_eq!(outcome.change("push")["forced"], false);
     assert_eq!(outcome.events[0]["event"], "initial");
     assert!(outcome.events[0].get("comments").is_none());
 }
@@ -751,6 +767,7 @@ fn gitlab_reports_every_kind_within_one_poll() {
             &discussions,
             &json!({"approved_by": [{"user": {"username": "bob"}}]}),
         ))
+        .chain([step("repository/merge_base", r#"{"id": "b0"}"#)])
         .collect();
     let outcome = watch(&steps, GITLAB_TARGET, &[], &[]);
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
@@ -897,6 +914,12 @@ fn forgejo_poll(fields: &Value, status: &str, talk: &ForgejoTalk) -> Vec<Step> {
     steps
 }
 
+/// The timeline of the PR: one push to `def456`, forced or not.
+fn forgejo_timeline(forced: bool) -> String {
+    let body = json!({"is_force_push": forced, "commit_ids": ["def456"]}).to_string();
+    json!([{"type": "comment", "body": "hi"}, {"type": "pull_push", "body": body}]).to_string()
+}
+
 #[test]
 fn forgejo_reports_every_kind_within_one_poll() {
     let login = step(
@@ -924,6 +947,7 @@ fn forgejo_reports_every_kind_within_one_poll() {
                 })],
             },
         ))
+        .chain([step("issues/5/timeline", &forgejo_timeline(true))])
         .collect();
     let outcome = watch(&steps, FORGEJO_TARGET, &[], &[]);
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
@@ -942,6 +966,7 @@ fn forgejo_reports_every_kind_within_one_poll() {
     );
     assert_eq!(outcome.change("conflict")["conflicting"], true);
     assert_eq!(outcome.change("push")["to"], "def456");
+    assert_eq!(outcome.change("push")["forced"], true);
     assert_eq!(outcome.last()["results"][0]["state"], "merged");
 }
 
@@ -970,4 +995,76 @@ fn forgejo_until_a_comment_ends_at_the_first_new_one() {
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
     assert_eq!(outcome.kinds(), ["comment"]);
     assert_eq!(outcome.change("comment")["thread"], "general");
+}
+
+/// Two polls that move the head and then end the watch with a merge, with `lookup` answering the
+/// question whether the push was forced. `--on push` keeps the conversation unread.
+fn forced_after_a_push(lookup: Step) -> Outcome {
+    let moved = json!({"headRefOid": "def456", "state": "MERGED", "mergedAt": "x", "closed": true});
+    let steps = vec![
+        step("PullChecks", &github_pull(&json!({}), &pending())),
+        step("PullChecks", &github_pull(&moved, &pending())),
+        lookup,
+    ];
+    watch(&steps, GITHUB_TARGET, &["--on", "push"], &[])
+}
+
+#[test]
+fn a_push_that_no_force_push_event_names_is_not_forced() {
+    let outcome = forced_after_a_push(step("ForcePushes", &force_pushes(&[("other", "else")])));
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.change("push")["forced"], false);
+}
+
+#[test]
+fn a_force_push_event_that_starts_at_the_old_head_makes_the_push_forced() {
+    let outcome = forced_after_a_push(step("ForcePushes", &force_pushes(&[("abc123", "mid")])));
+    assert_eq!(outcome.change("push")["forced"], true);
+}
+
+#[test]
+fn a_push_the_host_cannot_classify_is_null_and_warns() {
+    let outcome = forced_after_a_push(failing("ForcePushes", "HTTP 502: Bad Gateway"));
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert!(outcome.change("push")["forced"].is_null());
+    assert!(
+        outcome.stderr.contains("could not tell whether the push"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+#[test]
+fn a_gitlab_commit_the_project_does_not_hold_is_a_push_of_unknown_force() {
+    let after = json!({"sha": "def456", "state": "merged", "merged_at": "x"});
+    let steps: Vec<Step> = gitlab_poll(&json!({}), true, &json!([]), &json!({"approved_by": []}))
+        .into_iter()
+        .chain(gitlab_poll(
+            &after,
+            false,
+            &json!([]),
+            &json!({"approved_by": []}),
+        ))
+        .chain([failing("repository/merge_base", "HTTP 404: Not Found")])
+        .collect();
+    let outcome = watch(&steps, GITLAB_TARGET, &[], &[]);
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert!(outcome.change("push")["forced"].is_null());
+}
+
+#[test]
+fn a_gitlab_old_head_that_is_the_merge_base_is_a_plain_push() {
+    let after = json!({"sha": "def456", "state": "merged", "merged_at": "x"});
+    let steps: Vec<Step> = gitlab_poll(&json!({}), true, &json!([]), &json!({"approved_by": []}))
+        .into_iter()
+        .chain(gitlab_poll(
+            &after,
+            false,
+            &json!([]),
+            &json!({"approved_by": []}),
+        ))
+        .chain([step("repository/merge_base", r#"{"id": "abc123"}"#)])
+        .collect();
+    let outcome = watch(&steps, GITLAB_TARGET, &[], &[]);
+    assert_eq!(outcome.change("push")["forced"], false);
 }

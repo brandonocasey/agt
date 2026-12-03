@@ -105,6 +105,8 @@ pub struct Watched {
     idle_since: Option<i64>,
     /// Whether a poll reads the conversation.
     conversation: bool,
+    /// The head the last read found.
+    head: Option<String>,
 }
 
 /// What a poll saw: the PR or MR, or the reason it could not be read.
@@ -133,6 +135,22 @@ impl Watched {
             .map_err(|error| error.to_string())
     }
 
+    /// Whether the head moved from `from` to `to` by a force-push, when the host says. A failed
+    /// lookup warns and is unknown: it does not fail the poll.
+    fn forced_push(&self, from: &str, to: &str) -> Option<bool> {
+        let service = (service_kind(self.target.target.platform).connect)(&self.target.host);
+        let subject = ReviewSubject {
+            repo: &self.target.repo,
+            number: self.target.target.number,
+        };
+        service
+            .push_forced(subject, from, to)
+            .unwrap_or_else(|error| {
+                eprintln!("agt: could not tell whether the push to {to} was forced: {error}");
+                None
+            })
+    }
+
     /// What the poll saw, and whether repeating a failed read may succeed.
     fn seen(&self, checked: Checked) -> (Seen, bool) {
         if is_query_error(&checked.state) || checked.pull.is_none() {
@@ -146,11 +164,18 @@ impl Watched {
         } else {
             None
         };
-        let snapshot = Snapshot::of(checked, conversation);
-        match snapshot {
-            Some(snapshot) => (Seen::Read(Box::new(snapshot)), false),
-            None => (Seen::Failed(failed("the read had no pull request")), false),
+        let Some(mut snapshot) = Snapshot::of(checked, conversation) else {
+            return (Seen::Failed(failed("the read had no pull request")), false);
+        };
+        let to = snapshot.pull.head_sha.as_str();
+        if let Some(from) = self
+            .head
+            .as_deref()
+            .filter(|from| !to.is_empty() && *from != to)
+        {
+            snapshot.forced_push = self.forced_push(from, to);
         }
+        (Seen::Read(Box::new(snapshot)), false)
     }
 }
 
@@ -160,11 +185,17 @@ impl Subject for Watched {
     fn read(&self, waited_secs: i64) -> Read<Self> {
         // No head is pinned: a push is an event, not a reason to stop reading.
         let checked = snapshot(&self.target, None, false, waited_secs, self.idle_since);
+        let idle_since = checked.idle_since;
+        let (value, transient) = self.seen(checked);
+        let head = match &value {
+            Seen::Read(snapshot) => Some(snapshot.pull.head_sha.clone()),
+            Seen::Failed(_) => self.head.clone(),
+        };
         let next = Self {
-            idle_since: checked.idle_since,
+            idle_since,
+            head,
             ..self.clone()
         };
-        let (value, transient) = self.seen(checked);
         Read {
             value,
             next,
@@ -325,6 +356,7 @@ pub fn run(options: &Options) -> u8 {
             target: target.clone(),
             idle_since: None,
             conversation: reads_conversation,
+            head: None,
         })
         .collect();
     let limits = Limits {

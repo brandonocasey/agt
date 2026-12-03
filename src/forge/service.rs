@@ -285,6 +285,9 @@ pub trait ReviewService: Service {
     /// The threads of the PR/MR that others can see, for `agt ci watch`: every submitted review,
     /// whether or not it has a body, and none of the user's own drafts.
     fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>>;
+    /// Whether the head of the PR/MR moved from `from` to `to` by a force-push: `None` when the
+    /// host does not say. Callers ask only when the head changed.
+    fn push_forced(&self, subject: ReviewSubject, from: &str, to: &str) -> Result<Option<bool>>;
     /// The local id a thread with no agent marker gets, from the host's first comment id.
     fn imported_id(&self, kind: RemoteKind, first: &str) -> String;
 

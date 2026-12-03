@@ -31,6 +31,8 @@ fn subject_query(root: &str, name: &str, selection: &str) -> String {
     )
 }
 
+const FORCE_PUSHES: &str = "query ForcePushes($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(last:50,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{beforeCommit{oid} afterCommit{oid}}}}}}}";
+
 const REPLY_MUTATION: &str = "mutation AddReply($threadId:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){comment{databaseId url}}}";
 const RESOLVE_MUTATION: &str = "mutation ResolveThread($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{isResolved}}}";
 const UNRESOLVE_MUTATION: &str = "mutation UnresolveThread($threadId:ID!){unresolveReviewThread(input:{threadId:$threadId}){thread{isResolved}}}";
@@ -193,6 +195,22 @@ impl ReviewService for Github {
 
     fn fetch(&self, subject: ReviewSubject) -> Result<Fetched> {
         fetch(self.transport(), subject.repo, subject.number)
+    }
+
+    fn push_forced(&self, subject: ReviewSubject, from: &str, to: &str) -> Result<Option<bool>> {
+        let Some((owner, name)) = forge::split_repo_strict(subject.repo) else {
+            return fail(format!(
+                "GitHub repository must be owner/name: {}",
+                subject.repo
+            ));
+        };
+        let reply = self.transport().json(&Request::graphql(vec![
+            Var::text("owner", owner),
+            Var::text("name", name),
+            Var::typed("number", subject.number.to_string()),
+            Var::text("query", FORCE_PUSHES),
+        ]))?;
+        Ok(forced_by_events(&reply, from, to))
     }
 
     fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
@@ -601,6 +619,20 @@ fn review_thread(pager: &Pager, node: &Value) -> Result<ThreadData> {
     })
 }
 
+/// Whether a force-push event of the PR starts at `from` or ends at `to`; `None` when the reply
+/// has no timeline. A force-push that is followed by a plain push before the next read is found
+/// by its start; one in the middle of several pushes is not.
+fn forced_by_events(reply: &Value, from: &str, to: &str) -> Option<bool> {
+    let events = reply
+        .pointer("/data/repository/pullRequest/timelineItems/nodes")?
+        .as_array()?;
+    let oid = |event: &Value, side: &str| forge::text(event, &format!("/{side}/oid"));
+    Some(events.iter().any(|event| {
+        oid(event, "beforeCommit").as_deref() == Some(from)
+            || oid(event, "afterCommit").as_deref() == Some(to)
+    }))
+}
+
 fn pager<'a>(gh: &'a dyn Transport, repo: &str, number: u64) -> Result<Pager<'a>> {
     let Some((owner, name)) = forge::split_repo_strict(repo) else {
         return fail(format!("GitHub repository must be owner/name: {repo}"));
@@ -941,5 +973,17 @@ mod tests {
         let bare = pull_node(&json!({"mergeable": "UNKNOWN", "body": null}));
         assert_eq!((bare.mergeable, bare.body.as_deref()), (None, Some("")));
         assert_eq!(pull_node(&json!({})).body, None);
+    }
+
+    #[test]
+    fn a_force_push_event_names_the_old_or_the_new_head() {
+        let reply = |events: Value| json!({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": events}}}}});
+        let event = json!({"beforeCommit": {"oid": "a1"}, "afterCommit": {"oid": "b2"}});
+        let forced = reply(json!([event]));
+        assert_eq!(forced_by_events(&forced, "a1", "zz"), Some(true));
+        assert_eq!(forced_by_events(&forced, "zz", "b2"), Some(true));
+        assert_eq!(forced_by_events(&forced, "x", "y"), Some(false));
+        assert_eq!(forced_by_events(&reply(json!([])), "a1", "b2"), Some(false));
+        assert_eq!(forced_by_events(&json!({"data": null}), "a1", "b2"), None);
     }
 }

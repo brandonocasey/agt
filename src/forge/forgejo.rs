@@ -187,6 +187,14 @@ impl ReviewService for Forgejo {
         fetch(self.transport(), subject.repo, subject.number)
     }
 
+    fn push_forced(&self, subject: ReviewSubject, _from: &str, to: &str) -> Result<Option<bool>> {
+        let path = format!("repos/{}/issues/{}/timeline", subject.repo, subject.number);
+        let entries = self
+            .transport()
+            .items(&Request::get(path), &CAPS.pagination)?;
+        Ok(forced_by_timeline(&entries, to))
+    }
+
     fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
         threads(self.transport(), subject.repo, subject.number, Reviews::All)
     }
@@ -518,6 +526,31 @@ fn code_threads(nodes: &[Value]) -> Result<Vec<ThreadData>> {
         });
     }
     Ok(threads)
+}
+
+/// Whether the push of the head `to` was forced, from the `pull_push` entries of a PR timeline. A
+/// push's content (`is_force_push`, `commit_ids`) is a JSON string in `body`, or fields of the
+/// entry itself. The newest push that lists `to` answers, else the newest push; `None` when the
+/// timeline has none.
+fn forced_by_timeline(entries: &[Value], to: &str) -> Option<bool> {
+    let pushes: Vec<Value> = entries
+        .iter()
+        .rev()
+        .filter(|entry| entry["type"] == "pull_push")
+        .map(|entry| {
+            entry["body"]
+                .as_str()
+                .and_then(|body| serde_json::from_str(body).ok())
+                .unwrap_or_else(|| entry.clone())
+        })
+        .collect();
+    let lists_head = |push: &&Value| {
+        push["commit_ids"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == to))
+    };
+    let push = pushes.iter().find(lists_head).or_else(|| pushes.first())?;
+    push["is_force_push"].as_bool()
 }
 
 /// The in-diff threads, review bodies and general comments of PR `number`.
@@ -865,5 +898,23 @@ mod tests {
         let all = review_body(&review, Reviews::All).unwrap().unwrap();
         assert!(all.info.kind == RemoteKind::Review);
         assert_eq!(all.info.review_state.as_deref(), Some("APPROVED"));
+    }
+
+    #[test]
+    fn a_timeline_push_that_lists_the_head_says_whether_it_was_forced() {
+        let push = |forced: bool, ids: &[&str]| {
+            let body = serde_json::json!({"is_force_push": forced, "commit_ids": ids});
+            serde_json::json!({"type": "pull_push", "body": body.to_string()})
+        };
+        let entries = [push(true, &["a1"]), push(false, &["b2"])];
+        assert_eq!(forced_by_timeline(&entries, "a1"), Some(true));
+        assert_eq!(forced_by_timeline(&entries, "b2"), Some(false));
+        // No push lists the head: the newest push answers.
+        assert_eq!(forced_by_timeline(&entries, "zz"), Some(false));
+        let plain = [serde_json::json!({"type": "pull_push", "is_force_push": true})];
+        assert_eq!(forced_by_timeline(&plain, "a1"), Some(true));
+        let comment = [serde_json::json!({"type": "comment", "body": "x"})];
+        assert_eq!(forced_by_timeline(&comment, "a1"), None);
+        assert_eq!(forced_by_timeline(&[], "a1"), None);
     }
 }

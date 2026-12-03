@@ -1602,7 +1602,12 @@ it met `--until` (the `final` reason is `closed` or `merged`), 2 usage or query 
 `query_error`; a failed read is retried like those of `wait`, 5 in a row), 3 timeout, 130 or 143 after SIGINT
 or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are those of `wait`.
 
-`push` carries `forced`, which is `null`: the host's answer is not read yet.
+`push` carries `forced`: `true` when the host says the head was force-pushed, `false` when it says it was
+not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a PR that was force-pushed
+and then pushed again between two polls may read as `false`), GitLab asks whether the old head is an
+ancestor of the new one (`null` when the old commit is not in the project, as with some forks), and Forgejo
+reads the `pull_push` entries of the PR's timeline. The read is made only when the head changed. A read
+that fails warns on stderr and leaves `forced` null; it does not stop the watch.
 
 A poll makes the reads of `wait` plus the conversation: on GitHub the review threads, reviews and issue
 comments (three queries), on GitLab the MR, its discussions and its approvals, on Forgejo the reviews, their

@@ -91,7 +91,7 @@ pub fn diff(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
     if before.head_sha != after.head_sha {
         events.push(event(
             Kind::Push,
-            json!({"from": before.head_sha, "to": after.head_sha, "forced": null}),
+            json!({"from": before.head_sha, "to": after.head_sha, "forced": now.forced_push}),
         ));
     }
     let base_moved = matches!((&before.base_sha, &after.base_sha), (Some(a), Some(b)) if a != b);
@@ -248,6 +248,7 @@ mod tests {
                 updated_at: None,
             },
             conversation: None,
+            forced_push: None,
         }
     }
 

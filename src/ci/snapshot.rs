@@ -12,6 +12,9 @@ pub struct Snapshot {
     pub pull: PullNode,
     /// `None` when the poll did not read the conversation.
     pub conversation: Option<Conversation>,
+    /// Whether the head moved to this one by a force-push, when it moved since the poll before
+    /// and the host says.
+    pub forced_push: Option<bool>,
 }
 
 /// The comments and reviews of a PR or MR.
@@ -49,6 +52,7 @@ impl Snapshot {
             checks: checked.state,
             pull: checked.pull?,
             conversation,
+            forced_push: None,
         })
     }
 

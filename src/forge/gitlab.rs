@@ -183,6 +183,23 @@ impl ReviewService for Gitlab {
         fetch(self.transport(), subject.repo, subject.number)
     }
 
+    fn push_forced(&self, subject: ReviewSubject, from: &str, to: &str) -> Result<Option<bool>> {
+        // Not a force-push when the old head is the merge base of both: it is an ancestor of the
+        // new one. A commit the project does not hold (a fork's, or one a force-push dropped) is
+        // not an answer.
+        let path = format!(
+            "{}/repository/merge_base?refs%5B%5D={}&refs%5B%5D={}",
+            project_path(subject.repo),
+            forge::encode(from),
+            forge::encode(to)
+        );
+        match self.transport().json(&Request::get(path)) {
+            Ok(base) => Ok(forge::id(&base, "/id").map(|base| base != from)),
+            Err(error) if matches!(error.status, Some(400 | 403 | 404)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     fn conversation(&self, subject: ReviewSubject) -> Result<Vec<ThreadData>> {
         conversation(self.transport(), subject.repo, subject.number)
     }
