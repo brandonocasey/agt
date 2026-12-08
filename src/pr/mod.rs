@@ -486,9 +486,6 @@ fn execute(
             remove_label,
             draft,
         } => {
-            let body = body
-                .map(|text| argument_or_stdin(&text, "body"))
-                .transpose()?;
             let changes = Changes {
                 title,
                 body,
@@ -563,7 +560,7 @@ fn execute(
 }
 
 /// Applies `changes` to the PR/MR `given` names and returns it as it reads afterwards.
-fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> {
+fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<Pr> {
     provider.allow_write("agt pr update")?;
     no_text(provider, "update")?;
     if changes.is_empty() {
@@ -577,6 +574,10 @@ fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> 
     if changes.base.is_some() && current.state == ReviewState::Merged {
         return fail(format!("{at} is merged; its base cannot change"));
     }
+    changes.body = changes
+        .body
+        .map(|text| argument_or_stdin(&text, "body"))
+        .transpose()?;
     provider.update(&current, &changes)?;
     provider.view(&at)
 }
