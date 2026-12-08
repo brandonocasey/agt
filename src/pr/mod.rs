@@ -27,6 +27,7 @@ use self::remote::Remote;
 use crate::core::config::Config;
 use crate::core::error::{Error, Result, fail};
 use crate::core::output::{self, Output, TIMED_OUT};
+use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
 use crate::forge::parse_pr;
 use crate::git::Repo;
@@ -118,6 +119,7 @@ enum Command {
     Create {
         #[arg(long)]
         title: String,
+        /// The body; `-` reads stdin.
         #[arg(long, default_value = "")]
         body: String,
         /// Target branch; default: the repository's default branch.
@@ -131,6 +133,7 @@ enum Command {
         number: String,
         #[arg(long)]
         title: Option<String>,
+        /// The body; `-` reads stdin.
         #[arg(long)]
         body: Option<String>,
         /// Target branch to merge into instead of the current one.
@@ -434,6 +437,7 @@ fn execute(
         } => {
             provider.allow_write("agt pr create")?;
             no_text(provider, "create")?;
+            let body = argument_or_stdin(&body, "body")?;
             let branch = branch_of(repo, None)?;
             if let Some(open) = provider
                 .list(&Filter {
@@ -556,7 +560,7 @@ fn execute(
 }
 
 /// Applies `changes` to the PR/MR `given` names and returns it as it reads afterwards.
-fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> {
+fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<Pr> {
     provider.allow_write("agt pr update")?;
     no_text(provider, "update")?;
     if changes.is_empty() {
@@ -570,6 +574,10 @@ fn update(provider: &dyn Provider, given: &str, changes: Changes) -> Result<Pr> 
     if changes.base.is_some() && current.state == ReviewState::Merged {
         return fail(format!("{at} is merged; its base cannot change"));
     }
+    changes.body = changes
+        .body
+        .map(|text| argument_or_stdin(&text, "body"))
+        .transpose()?;
     provider.update(&current, &changes)?;
     provider.view(&at)
 }

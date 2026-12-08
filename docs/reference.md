@@ -1748,12 +1748,14 @@ automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Outp
 ```sh
 agt pr [--remote R | --local] view [<n>|<url>] [--branch B]
 agt pr list [--mine] [--branch B] [--state open|merged|all]
-agt pr create --title T [--body B] [--base BRANCH] [--draft]
-agt pr update <n> [--title T] [--body B] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]]
+agt pr create --title T [--body B|-] [--base BRANCH] [--draft]
+agt pr update <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]]
 agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto]
 agt pr auto-merge off|on <n> [--sha HEAD]
 agt pr upload <file>...
 ```
+
+`--body -` on `create` and `update` reads the body from stdin.
 
 `view` without a number reads the PR/MR of `--branch` or the current branch (an open one first,
 else the newest) and prints `number`, `url`, `title`, `state` (`open`, `merged`, `closed`),
