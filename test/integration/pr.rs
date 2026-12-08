@@ -1,7 +1,8 @@
 //! `agt pr`: a fake gh/glab answers the exact calls the command makes, and the JSON on stdout,
 //! the request bodies it sent and the paused auto-merge record are checked.
 
-use std::process::Output;
+use std::io::Write;
+use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
 
@@ -31,6 +32,31 @@ fn gitlab() -> Env {
 
 fn pr(env: &Env, args: &[&str]) -> Output {
     env.bin(&env.repo).arg("pr").args(args).output().unwrap()
+}
+
+fn pr_stdin(env: &Env, args: &[&str], stdin: &str) -> Value {
+    let mut child = env
+        .bin(&env.repo)
+        .arg("pr")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "agt pr {args:?}: {}",
+        output.stderr_text()
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
 }
 
 fn ok(env: &Env, args: &[&str]) -> Value {
@@ -311,6 +337,42 @@ fn create_posts_the_branch_against_the_default_base() {
         *sent,
         json!({"title": "T", "body": "B", "head": "feat", "base": "main", "draft": true})
     );
+}
+
+#[test]
+fn create_body_dash_reads_stdin() {
+    let env = github();
+    gh_list(&env, "feat", &[]);
+    env.respond(
+        &["api", "--method", "POST", "repos/o/r/pulls", "--input", "-"],
+        r#"{"number": 9}"#,
+    );
+    gh_view(&env, 9, &json!({}));
+    pr_stdin(
+        &env,
+        &["create", "--title", "T", "--body", "-"],
+        "from stdin\n",
+    );
+    assert_eq!(inputs(&env)[0].1["body"], "from stdin\n");
+}
+
+#[test]
+fn update_body_dash_reads_stdin() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    env.respond(
+        &[
+            "api",
+            "--method",
+            "PATCH",
+            "repos/o/r/issues/7",
+            "--input",
+            "-",
+        ],
+        "{}",
+    );
+    pr_stdin(&env, &["update", "7", "--body", "-"], "from stdin\n");
+    assert_eq!(inputs(&env)[0].1, json!({"body": "from stdin\n"}));
 }
 
 #[test]
