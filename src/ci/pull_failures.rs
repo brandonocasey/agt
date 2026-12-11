@@ -152,7 +152,7 @@ fn forgejo_steps(target: &Resolved, blocking: &[&Check], out: &Out) {
     let results: Vec<std::result::Result<Vec<String>, TransportError>> =
         parallel(&jobs, LOG_THREADS, |(_, run, index)| {
             let client = forgejo::connect(&target.host);
-            let Some(job_id) = client.resolve_job_id(&target.repo, *run, *index)? else {
+            let Some((_, job_id)) = client.resolve_job_id(&target.repo, *run, *index)? else {
                 return Ok(Vec::new());
             };
             let details = client.job(&target.repo, job_id)?;

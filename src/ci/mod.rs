@@ -223,18 +223,19 @@ enum Command {
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
     },
-    /// Retry a job, the failed jobs of a GitHub run or GitLab pipeline, or every job of a GitHub run.
+    /// Retry a job, the failed jobs of a GitHub run or GitLab pipeline, every job of a GitHub run, or a Forgejo run.
     ///
     /// <TARGET> is one of:
     ///   a GitLab job URL or a job id (GitLab retries it)
     ///   a GitHub Actions job URL or a job id (GitHub reruns it)
     ///   a GitHub Actions run URL (GitHub reruns its failed jobs; --all reruns every job)
     ///   a GitLab pipeline URL (GitLab retries its failed or canceled jobs; --all is refused)
+    ///   a Forgejo/Gitea job URL, relative link or RUN/JOB_INDEX (reruns that job and its dependents)
+    ///   a Forgejo/Gitea run URL (reruns the whole run; --failed is refused)
     ///
     /// A bare id is a job in the current repository's tracker (see --remote). Prints JSON that
     /// names what was retried. It writes to the host. It is refused offline, and when the
-    /// tracker's `push` is explicitly "off". `agt pr` writes follow the same rule. agt does not
-    /// rerun jobs on Forgejo, so a Forgejo target is refused.
+    /// tracker's `push` is explicitly "off". `agt pr` writes follow the same rule.
     #[command(verbatim_doc_comment)]
     Retry {
         #[arg(value_name = "TARGET")]
@@ -242,7 +243,7 @@ enum Command {
         /// Rerun every job of a GitHub run, not only the failed ones.
         #[arg(long, conflicts_with = "failed")]
         all: bool,
-        /// Rerun only the failed jobs of a run or pipeline (the default for one).
+        /// Rerun only the failed jobs of a run or pipeline (the default). Refused for Forgejo/Gitea.
         #[arg(long)]
         failed: bool,
         /// Tracker for a job id: a git remote name or `host/repo`.

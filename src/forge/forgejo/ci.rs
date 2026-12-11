@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::{Forgejo, PAGE_SIZE, pull_node, state_of};
 use crate::forge::PullNode;
 use crate::forge::checks::{Check, PullView};
-use crate::forge::service::Request;
+use crate::forge::service::{Method, Request};
 use crate::forge::transport::{TransportError, parse, with_page};
 use crate::store::model::ReviewState;
 
@@ -134,7 +134,8 @@ impl Forgejo {
         Ok(!self.statuses(repo, sha)?.is_empty())
     }
 
-    /// The database id of the Actions run with `index_in_repo == run_number`.
+    /// The database id of the Actions run numbered `run_number`.
+    /// Forgejo keys it as `index_in_repo`, Gitea as `run_number`.
     pub fn run_id(&self, repo: &str, run_number: u64) -> Result<Option<u64>, TransportError> {
         let path = format!("repos/{repo}/actions/runs");
         for page in 1.. {
@@ -145,10 +146,12 @@ impl Forgejo {
                 .as_array()
                 .or_else(|| reply.as_array())
                 .map_or(&[][..], Vec::as_slice);
-            if let Some(found) = runs
-                .iter()
-                .find(|run| run["index_in_repo"].as_u64() == Some(run_number))
-            {
+            if let Some(found) = runs.iter().find(|run| {
+                let number = run["index_in_repo"]
+                    .as_u64()
+                    .or_else(|| run["run_number"].as_u64());
+                number == Some(run_number)
+            }) {
                 return Ok(found["id"].as_u64());
             }
             if runs.len() < PAGE_SIZE {
@@ -170,18 +173,18 @@ impl Forgejo {
             .unwrap_or_default())
     }
 
-    /// The database id of job `job_index` (0-based) in Actions run `run_number` (`index_in_repo`).
+    /// Returns the API run id and the database id of job `job_index` (0-based).
     pub fn resolve_job_id(
         &self,
         repo: &str,
         run_number: u64,
         job_index: u64,
-    ) -> Result<Option<u64>, TransportError> {
+    ) -> Result<Option<(u64, u64)>, TransportError> {
         let Some(run_id) = self.run_id(repo, run_number)? else {
             return Ok(None);
         };
         let jobs = self.run_jobs(repo, run_id)?;
-        Ok(job_at_index(&jobs, job_index))
+        Ok(job_at_index(&jobs, job_index).map(|job_id| (run_id, job_id)))
     }
 
     /// Details of Actions job `job_id`, including its `steps`.
@@ -199,6 +202,47 @@ impl Forgejo {
         match self.transport.send(&request)?.body {
             Value::String(text) => Ok(text),
             _ => Ok(String::new()),
+        }
+    }
+
+    /// Reruns Actions job `job_id` and its dependents, or returns `Ok(false)` when every route
+    /// answers 404. Gitea has no job-only route, so the run route is the fallback.
+    pub fn rerun_job(
+        &self,
+        repo: &str,
+        job_id: u64,
+        run_id: Option<u64>,
+    ) -> Result<bool, TransportError> {
+        if self.post(format!("repos/{repo}/actions/jobs/{job_id}/rerun"))? {
+            return Ok(true);
+        }
+        let run_id = match run_id {
+            Some(run_id) => run_id,
+            None => match self.job(repo, job_id)?["run_id"].as_u64() {
+                Some(run_id) => run_id,
+                None => return Ok(false),
+            },
+        };
+        self.post(format!(
+            "repos/{repo}/actions/runs/{run_id}/jobs/{job_id}/rerun"
+        ))
+    }
+
+    /// Reruns the finished Actions run `run_id` of `repo`. `Ok(false)`: the host answered 404, so
+    /// (the run being known) it has no rerun API.
+    pub fn rerun_run(&self, repo: &str, run_id: u64) -> Result<bool, TransportError> {
+        self.post(format!("repos/{repo}/actions/runs/{run_id}/rerun"))
+    }
+
+    /// POSTs `path`: `Ok(false)` for a 404.
+    fn post(&self, path: String) -> Result<bool, TransportError> {
+        match self
+            .transport
+            .send(&Request::rest(Method::Post, path, None))
+        {
+            Ok(_) => Ok(true),
+            Err(error) if error.status == Some(404) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 

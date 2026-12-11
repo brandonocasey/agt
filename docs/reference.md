@@ -1679,7 +1679,16 @@ The target is one of:
 - a GitHub Actions job URL (`/job/M` or `/jobs/M`), which reruns that job
 - a GitHub Actions run URL, which reruns the failed jobs of that run (`--all` reruns every job)
 - a GitLab pipeline URL, which retries the failed or canceled jobs of that pipeline
+- a Forgejo/Gitea Actions job URL, relative link or `RUN/JOB_INDEX`, which reruns that job and the jobs that depend on it
+- a Forgejo/Gitea Actions run URL (`.../actions/runs/N`), which reruns the whole run
 - a job id, as for `log`
+
+agt maps a Forgejo web run number to its API run id first.
+Forgejo cannot rerun only the failed jobs of a run, so `--failed` is refused there and the default reruns the run.
+A job rerun tries `POST .../actions/jobs/{job_id}/rerun` first (Forgejo).
+On a 404 it tries Gitea's `POST .../actions/runs/{run}/jobs/{job_id}/rerun`, where `{run}` is the run's API id.
+If every route answers 404, agt exits 2: the host has no rerun API.
+Forgejo and Gitea releases before the rerun API was added lack it.
 
 `--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
 GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.
@@ -1688,7 +1697,6 @@ GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refus
 Before any call it is refused offline.
 It is also refused when `push = "off"` was set explicitly for the tracker.
 The writes of `agt pr` follow the same rule.
-agt does not rerun jobs on Forgejo, so a Forgejo target is refused.
 An Actions URL with a longer path is no target. It exits 2 and sends nothing.
 
 ## Forgejo and Gitea
@@ -1720,7 +1728,7 @@ on GitHub and GitLab, with these differences:
 - `agt ci wait` reads the combined commit status of the PR head, or of a commit given as `@SHA`. Every status counts, a `warning` or `skipped` one as `skipping` (it passes); there is no
   required-check logic. Name the PR as `#<number>`; an Actions run URL is refused.
   `agt ci failures` lists the failed statuses of a PR and the failing steps of failed Actions jobs.
-  `agt ci log` reads Forgejo/Gitea job logs via `/api/v1/repos/{owner}/{repo}/actions/jobs/{job_id}/logs`. `agt ci retry` refuses a Forgejo target.
+  `agt ci log` reads Forgejo/Gitea job logs via `/api/v1/repos/{owner}/{repo}/actions/jobs/{job_id}/logs`. `agt ci retry` reruns a job through `POST .../actions/jobs/{job_id}/rerun` (Gitea: `.../actions/runs/{run}/jobs/{job_id}/rerun`) and a run through `POST .../actions/runs/{run_id}/rerun`.
 - Issues have no parent or child: `--parent` stays local and `issue push` skips it. Labels are set by name.
 - The lists the API pages (pull requests, reviews, issues, labels, commit statuses) are read page by page
   (`limit` and `page`) until a short page; the page size is 50. The comments of an issue or PR and
