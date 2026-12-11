@@ -4,7 +4,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::forge::argv::{gh_get, gh_raw, glab_get, tea_get};
+use crate::support::forge::argv::{gh_get, gh_raw, glab_get, tea_bodyless, tea_get};
 use crate::support::forge::forgejo;
 use crate::support::{Env, OutputText, args, strs};
 
@@ -587,21 +587,92 @@ fn retry_of_an_unknown_job_exits_2() {
     assert!(output.stdout_text().is_empty());
 }
 
+fn forgejo_runs(env: &Env) {
+    respond(
+        env,
+        &tea_get("repos/o/r/actions/runs"),
+        r#"{"total_count":1,"workflow_runs":[{"id":4621,"index_in_repo":4,"status":"failure"}]}"#,
+    );
+    respond(
+        env,
+        &tea_get("repos/o/r/actions/runs/4621/jobs"),
+        r#"[{"id":8070,"run_id":4621,"name":"lint","status":"success"},{"id":8071,"run_id":4621,"name":"check","status":"failure"}]"#,
+    );
+}
+
 #[test]
-fn retry_refuses_a_forgejo_target_without_calling_tea() {
+fn retry_reruns_a_forgejo_job_by_url_relative_link_run_index_and_id() {
     let env = in_repo("https://codeberg.org/o/r.git");
     forgejo::logins(&env);
-    for target in [FORGEJO_JOB, "9"] {
+    forgejo_runs(&env);
+    respond(
+        &env,
+        &tea_bodyless("POST", "repos/o/r/actions/jobs/8071/rerun"),
+        "",
+    );
+    for target in [FORGEJO_JOB, "/o/r/actions/runs/4/jobs/1", "4/1", "8071"] {
         let output = ci(&env, &["retry", target]);
-        assert_eq!(output.status.code(), Some(2), "{target}");
         assert!(
-            output
-                .stderr_text()
-                .contains("agt does not support rerunning jobs on Forgejo"),
-            "{}",
+            output.status.success(),
+            "{target}: {}",
             output.stderr_text()
         );
+        let json: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+        assert_eq!(json["forge"], "forgejo", "{target}");
+        assert_eq!(json["retried"], "job", "{target}");
+        assert_eq!(json["id"], 8071, "{target}");
     }
+    assert_eq!(posts(&env).len(), 4);
+}
+
+#[test]
+fn retry_reruns_a_forgejo_run_by_its_url_and_refuses_failed() {
+    let env = in_repo("https://codeberg.org/o/r.git");
+    forgejo::logins(&env);
+    forgejo_runs(&env);
+    respond(
+        &env,
+        &tea_bodyless("POST", "repos/o/r/actions/runs/4621/rerun"),
+        "",
+    );
+    for flags in [vec![], vec!["--all"]] {
+        let mut argv = vec!["retry", "https://codeberg.org/o/r/actions/runs/4"];
+        argv.extend(flags);
+        let output = ci(&env, &argv);
+        assert!(output.status.success(), "{}", output.stderr_text());
+        let json: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+        assert_eq!(json["retried"], "run");
+        assert_eq!(json["run"], 4);
+        assert_eq!(json["id"], 4621);
+    }
+    assert_eq!(posts(&env).len(), 2);
+    let output = ci(
+        &env,
+        &[
+            "retry",
+            "https://codeberg.org/o/r/actions/runs/4",
+            "--failed",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr_text().contains("Forgejo reruns a whole run"));
+    assert_eq!(posts(&env).len(), 2);
+}
+
+#[test]
+fn retry_of_an_unknown_forgejo_run_exits_2_and_posts_nothing() {
+    let env = in_repo("https://codeberg.org/o/r.git");
+    forgejo::logins(&env);
+    forgejo_runs(&env);
+    let output = ci(&env, &["retry", "99/0"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        output
+            .stderr_text()
+            .contains("run 99 job 0 was not found in codeberg.org/o/r"),
+        "{}",
+        output.stderr_text()
+    );
     assert!(posts(&env).is_empty());
 }
 

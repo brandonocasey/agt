@@ -1,5 +1,5 @@
 //! `agt ci log` prints one job's log. `agt ci retry` retries a job, the failed jobs of a GitHub run
-//! or GitLab pipeline, or every job of a GitHub run.
+//! or GitLab pipeline, every job of a GitHub run, or a Forgejo job or run.
 
 use std::sync::LazyLock;
 
@@ -180,11 +180,14 @@ fn id(text: &str) -> Result<u64> {
     }
 }
 
-fn forgejo_refusal(what: &str, at: &Located) -> Error {
-    Error(format!(
-        "agt does not support {what} on Forgejo; {}/{} is a Forgejo repository",
-        at.host, at.repo
-    ))
+/// The error for a Forgejo run or job whose run number the host does not list.
+fn explain_missing(at: &Located) -> Error {
+    let what = match at.subject {
+        Subject::RunJob { run, job_index } => format!("run {run} job {job_index}"),
+        Subject::Run(run) => format!("run {run}"),
+        Subject::Job(job) => format!("job {job}"),
+    };
+    Error(format!("{what} was not found in {}/{}", at.host, at.repo))
 }
 
 /// Names a job or run a host does not know, not the tool's raw error. `detail` follows the name.
@@ -269,8 +272,10 @@ fn allow_write(what: &str, at: &Located) -> Result<()> {
 
 /// Retries the job `at` names, or the jobs of the run or pipeline it names that `scope` picks.
 pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
-    if at.forge == Forge::Forgejo {
-        return Err(forgejo_refusal("rerunning jobs", at));
+    if at.forge == Forge::Forgejo && scope == Scope::Failed {
+        return fail(
+            "Forgejo reruns a whole run, not only its failed jobs; drop --failed, or retry one job",
+        );
     }
     if scope != Scope::Default && !matches!(at.subject, Subject::Run(_)) {
         return fail("--all and --failed apply to a run or pipeline, not a job");
@@ -297,6 +302,40 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
                 .map_err(|error| explain(error, at, ""))?;
             done["retried"] = json!("failed_jobs");
             done["pipeline"] = json!(pipeline);
+        }
+        (Forge::Forgejo, Subject::Job(job)) => {
+            forgejo::connect(&at.host)
+                .rerun_job(&at.repo, job)
+                .map_err(|error| explain(error, at, ""))?;
+            done["retried"] = json!("job");
+            done["id"] = json!(job);
+        }
+        (Forge::Forgejo, Subject::RunJob { run, job_index }) => {
+            let client = forgejo::connect(&at.host);
+            let job = client
+                .resolve_job_id(&at.repo, run, job_index)
+                .map_err(|error| explain(error, at, ""))?
+                .ok_or_else(|| explain_missing(at))?;
+            client
+                .rerun_job(&at.repo, job)
+                .map_err(|error| explain(error, at, ""))?;
+            done["retried"] = json!("job");
+            done["id"] = json!(job);
+            done["run"] = json!(run);
+            done["job_index"] = json!(job_index);
+        }
+        (Forge::Forgejo, Subject::Run(run)) => {
+            let client = forgejo::connect(&at.host);
+            let id = client
+                .run_id(&at.repo, run)
+                .map_err(|error| explain(error, at, ""))?
+                .ok_or_else(|| explain_missing(at))?;
+            client
+                .rerun_run(&at.repo, id)
+                .map_err(|error| explain(error, at, ""))?;
+            done["retried"] = json!("run");
+            done["run"] = json!(run);
+            done["id"] = json!(id);
         }
         (_, Subject::Job(job)) => {
             github::connect(&at.host)

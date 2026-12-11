@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::{Forgejo, PAGE_SIZE, pull_node, state_of};
 use crate::forge::PullNode;
 use crate::forge::checks::{Check, PullView};
-use crate::forge::service::Request;
+use crate::forge::service::{Method, Request};
 use crate::forge::transport::{TransportError, parse, with_page};
 use crate::store::model::ReviewState;
 
@@ -200,6 +200,22 @@ impl Forgejo {
             Value::String(text) => Ok(text),
             _ => Ok(String::new()),
         }
+    }
+
+    /// Reruns the completed Actions job `job_id` of `repo` and the jobs that depend on it.
+    pub fn rerun_job(&self, repo: &str, job_id: u64) -> Result<(), TransportError> {
+        self.post(format!("repos/{repo}/actions/jobs/{job_id}/rerun"))
+    }
+
+    /// Reruns the finished Actions run `run_id` of `repo`.
+    pub fn rerun_run(&self, repo: &str, run_id: u64) -> Result<(), TransportError> {
+        self.post(format!("repos/{repo}/actions/runs/{run_id}/rerun"))
+    }
+
+    fn post(&self, path: String) -> Result<(), TransportError> {
+        self.transport
+            .send(&Request::rest(Method::Post, path, None))
+            .map(drop)
     }
 
     /// The latest status of each context of `sha`, every page: the combined status is one
