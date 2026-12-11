@@ -134,8 +134,8 @@ impl Forgejo {
         Ok(!self.statuses(repo, sha)?.is_empty())
     }
 
-    /// The database id of the Actions run numbered `run_number`: Forgejo reports the number as
-    /// `index_in_repo`, Gitea as `run_number`.
+    /// The database id of the Actions run numbered `run_number`.
+    /// Forgejo keys it as `index_in_repo`, Gitea as `run_number`.
     pub fn run_id(&self, repo: &str, run_number: u64) -> Result<Option<u64>, TransportError> {
         let path = format!("repos/{repo}/actions/runs");
         for page in 1.. {
@@ -173,8 +173,7 @@ impl Forgejo {
             .unwrap_or_default())
     }
 
-    /// The API id of the run and the database id of job `job_index` (0-based) in Actions run
-    /// `run_number` (`index_in_repo` or `run_number`).
+    /// Returns the API run id and the database id of job `job_index` (0-based).
     pub fn resolve_job_id(
         &self,
         repo: &str,
@@ -206,11 +205,8 @@ impl Forgejo {
         }
     }
 
-    /// Reruns the completed Actions job `job_id` of `repo` and the jobs that depend on it.
-    /// Forgejo has `actions/jobs/{job_id}/rerun`; Gitea has only
-    /// `actions/runs/{run}/jobs/{job_id}/rerun`, so a 404 on the first falls back to the second,
-    /// with `run_id` (the API id of the run) or else the one the job reports. `Ok(false)`: the job
-    /// exists but every route answered 404, so the host has no rerun API.
+    /// Reruns Actions job `job_id` and its dependents, or returns `Ok(false)` when every route
+    /// answers 404. Gitea has no job-only route, so the run route is the fallback.
     pub fn rerun_job(
         &self,
         repo: &str,

@@ -1,5 +1,5 @@
-//! `agt ci log` prints one job's log. `agt ci retry` retries a job, the failed jobs of a GitHub run
-//! or GitLab pipeline, every job of a GitHub run, or a Forgejo job or run.
+//! `agt ci log` prints one job's log. `agt ci retry` retries a job or the failed jobs of a run or
+//! pipeline. It also retries every job of a GitHub run or a Forgejo job or run.
 
 use std::sync::LazyLock;
 
@@ -45,7 +45,7 @@ pub enum Subject {
     Job(u64),
     /// A GitHub Actions run (or Forgejo Actions run), or a GitLab pipeline.
     Run(u64),
-    /// A Forgejo Actions job by run number (`index_in_repo` on Forgejo, `run_number` on Gitea) and 0-based job index.
+    /// A Forgejo Actions job by run number (`index_in_repo` or Gitea's `run_number`) and 0-based job index.
     RunJob {
         run: u64,
         job_index: u64,
@@ -200,8 +200,7 @@ fn explain_missing(at: &Located, detail: &str) -> Error {
     ))
 }
 
-/// Fails when every rerun route answered 404 for a run or job that was just found: the host
-/// lacks the rerun API, as Forgejo and Gitea releases before it was added do.
+/// Fails when every rerun route answers 404, so the host has no rerun API.
 fn ensure_rerun_sent(sent: bool, at: &Located) -> Result<()> {
     if sent {
         return Ok(());
