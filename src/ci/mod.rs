@@ -243,7 +243,7 @@ enum Command {
         /// Rerun every job of a GitHub run, not only the failed ones.
         #[arg(long, conflicts_with = "failed")]
         all: bool,
-        /// Rerun only the failed jobs of a run or pipeline (the default for one).
+        /// Rerun only the failed jobs of a GitHub run or GitLab pipeline (the default for one; refused for Forgejo/Gitea).
         #[arg(long)]
         failed: bool,
         /// Tracker for a job id: a git remote name or `host/repo`.

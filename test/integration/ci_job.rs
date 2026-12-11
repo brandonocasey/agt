@@ -677,6 +677,76 @@ fn retry_of_an_unknown_forgejo_run_exits_2_and_posts_nothing() {
 }
 
 #[test]
+fn retry_of_a_forgejo_job_falls_back_to_the_gitea_nested_route_after_a_404() {
+    let env = in_repo("https://codeberg.org/o/r.git");
+    forgejo::logins(&env);
+    forgejo_runs(&env);
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/jobs/8071"),
+        r#"{"id":8071,"run_id":4621}"#,
+    );
+    let forgejo_route = tea_bodyless("POST", "repos/o/r/actions/jobs/8071/rerun");
+    respond(&env, &forgejo_route, "");
+    env.respond_status(&strs(&forgejo_route), "404 Not Found");
+    respond(
+        &env,
+        &tea_bodyless("POST", "repos/o/r/actions/runs/4621/jobs/8071/rerun"),
+        "",
+    );
+    for target in ["4/1", "8071"] {
+        let output = ci(&env, &["retry", target]);
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            output.stderr_text()
+        );
+        let json: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+        assert_eq!(json["id"], 8071, "{target}");
+    }
+    let sent = posts(&env);
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(
+        sent.iter()
+            .filter(|call| call.contains("runs/4621/jobs/8071/rerun"))
+            .count(),
+        2,
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn retry_names_a_missing_rerun_api_when_every_forgejo_route_answers_404() {
+    let env = in_repo("https://codeberg.org/o/r.git");
+    forgejo::logins(&env);
+    forgejo_runs(&env);
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/jobs/8071"),
+        r#"{"id":8071,"run_id":4621}"#,
+    );
+    for path in [
+        "repos/o/r/actions/jobs/8071/rerun",
+        "repos/o/r/actions/runs/4621/jobs/8071/rerun",
+        "repos/o/r/actions/runs/4621/rerun",
+    ] {
+        let call = tea_bodyless("POST", path);
+        respond(&env, &call, "");
+        env.respond_status(&strs(&call), "404 Not Found");
+    }
+    for target in ["4/1", "8071", "https://codeberg.org/o/r/actions/runs/4"] {
+        let output = ci(&env, &["retry", target]);
+        assert_eq!(output.status.code(), Some(2), "{target}");
+        let stderr = output.stderr_text();
+        assert!(
+            stderr.contains("has no API to rerun") && stderr.contains("Forgejo 17+"),
+            "{target}: {stderr}"
+        );
+        assert!(!stderr.contains("not found"), "{target}: {stderr}");
+    }
+}
+
+#[test]
 fn retry_all_reruns_every_job_of_a_github_run_and_failed_names_the_default() {
     let env = Env::new();
     respond(

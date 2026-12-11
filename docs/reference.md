@@ -1685,6 +1685,10 @@ The target is one of:
 
 On Forgejo the run number is the one in web URLs; agt looks up the API id of the run first.
 Forgejo cannot rerun only the failed jobs of a run, so `--failed` is refused there and the default reruns the run.
+A job rerun tries Forgejo's `POST .../actions/jobs/{job_id}/rerun` first and, on a 404, Gitea's
+`POST .../actions/runs/{run}/jobs/{job_id}/rerun` (`{run}` is the run's API id). When the run or job was found
+but every route answers 404, the host has no rerun API and agt says so (exit 2); Forgejo 17 or a recent Gitea
+is the minimum (older Forgejo and Gitea releases have none).
 
 `--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
 GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.
@@ -1724,7 +1728,7 @@ on GitHub and GitLab, with these differences:
 - `agt ci wait` reads the combined commit status of the PR head, or of a commit given as `@SHA`. Every status counts, a `warning` or `skipped` one as `skipping` (it passes); there is no
   required-check logic. Name the PR as `#<number>`; an Actions run URL is refused.
   `agt ci failures` lists the failed statuses of a PR and the failing steps of failed Actions jobs.
-  `agt ci log` reads Forgejo/Gitea job logs via `/api/v1/repos/{owner}/{repo}/actions/jobs/{job_id}/logs`. `agt ci retry` reruns a job through `POST .../actions/jobs/{job_id}/rerun` and a run through `POST .../actions/runs/{run_id}/rerun`.
+  `agt ci log` reads Forgejo/Gitea job logs via `/api/v1/repos/{owner}/{repo}/actions/jobs/{job_id}/logs`. `agt ci retry` reruns a job through `POST .../actions/jobs/{job_id}/rerun` (Gitea: `.../actions/runs/{run}/jobs/{job_id}/rerun`) and a run through `POST .../actions/runs/{run_id}/rerun`.
 - Issues have no parent or child: `--parent` stays local and `issue push` skips it. Labels are set by name.
 - The lists the API pages (pull requests, reviews, issues, labels, commit statuses) are read page by page
   (`limit` and `page`) until a short page; the page size is 50. The comments of an issue or PR and

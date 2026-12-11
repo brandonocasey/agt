@@ -170,18 +170,19 @@ impl Forgejo {
             .unwrap_or_default())
     }
 
-    /// The database id of job `job_index` (0-based) in Actions run `run_number` (`index_in_repo`).
+    /// The API id of the run and the database id of job `job_index` (0-based) in Actions run
+    /// `run_number` (`index_in_repo`).
     pub fn resolve_job_id(
         &self,
         repo: &str,
         run_number: u64,
         job_index: u64,
-    ) -> Result<Option<u64>, TransportError> {
+    ) -> Result<Option<(u64, u64)>, TransportError> {
         let Some(run_id) = self.run_id(repo, run_number)? else {
             return Ok(None);
         };
         let jobs = self.run_jobs(repo, run_id)?;
-        Ok(job_at_index(&jobs, job_index))
+        Ok(job_at_index(&jobs, job_index).map(|job_id| (run_id, job_id)))
     }
 
     /// Details of Actions job `job_id`, including its `steps`.
@@ -203,19 +204,47 @@ impl Forgejo {
     }
 
     /// Reruns the completed Actions job `job_id` of `repo` and the jobs that depend on it.
-    pub fn rerun_job(&self, repo: &str, job_id: u64) -> Result<(), TransportError> {
-        self.post(format!("repos/{repo}/actions/jobs/{job_id}/rerun"))
+    /// Forgejo 17 has `actions/jobs/{job_id}/rerun`; Gitea has only
+    /// `actions/runs/{run}/jobs/{job_id}/rerun`, so a 404 on the first falls back to the second,
+    /// with `run_id` (the API id of the run) or else the one the job reports. `Ok(false)`: the job
+    /// exists but every route answered 404, so the host has no rerun API.
+    pub fn rerun_job(
+        &self,
+        repo: &str,
+        job_id: u64,
+        run_id: Option<u64>,
+    ) -> Result<bool, TransportError> {
+        if self.post(format!("repos/{repo}/actions/jobs/{job_id}/rerun"))? {
+            return Ok(true);
+        }
+        let run_id = match run_id {
+            Some(run_id) => run_id,
+            None => match self.job(repo, job_id)?["run_id"].as_u64() {
+                Some(run_id) => run_id,
+                None => return Ok(false),
+            },
+        };
+        self.post(format!(
+            "repos/{repo}/actions/runs/{run_id}/jobs/{job_id}/rerun"
+        ))
     }
 
-    /// Reruns the finished Actions run `run_id` of `repo`.
-    pub fn rerun_run(&self, repo: &str, run_id: u64) -> Result<(), TransportError> {
+    /// Reruns the finished Actions run `run_id` of `repo`. `Ok(false)`: the host answered 404, so
+    /// (the run being known) it has no rerun API.
+    pub fn rerun_run(&self, repo: &str, run_id: u64) -> Result<bool, TransportError> {
         self.post(format!("repos/{repo}/actions/runs/{run_id}/rerun"))
     }
 
-    fn post(&self, path: String) -> Result<(), TransportError> {
-        self.transport
+    /// POSTs `path`: `Ok(false)` for a 404.
+    fn post(&self, path: String) -> Result<bool, TransportError> {
+        match self
+            .transport
             .send(&Request::rest(Method::Post, path, None))
-            .map(drop)
+        {
+            Ok(_) => Ok(true),
+            Err(error) if error.status == Some(404) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// The latest status of each context of `sha`, every page: the combined status is one

@@ -180,29 +180,41 @@ fn id(text: &str) -> Result<u64> {
     }
 }
 
-/// The error for a Forgejo run or job whose run number the host does not list.
-fn explain_missing(at: &Located) -> Error {
-    let what = match at.subject {
+/// What `at` names, for an error: `job 9`, `pipeline 5`, `run 4` or `run 4 job 1`.
+fn subject_name(at: &Located) -> String {
+    match at.subject {
+        Subject::Job(id) => format!("job {id}"),
+        Subject::Run(id) if at.forge == Forge::Gitlab => format!("pipeline {id}"),
+        Subject::Run(id) => format!("run {id}"),
         Subject::RunJob { run, job_index } => format!("run {run} job {job_index}"),
-        Subject::Run(run) => format!("run {run}"),
-        Subject::Job(job) => format!("job {job}"),
-    };
-    Error(format!("{what} was not found in {}/{}", at.host, at.repo))
+    }
+}
+
+/// The error for a run or job the host does not know. `detail` follows the name.
+fn explain_missing(at: &Located, detail: &str) -> Error {
+    Error(format!(
+        "{} was not found in {}/{}{detail}",
+        subject_name(at),
+        at.host,
+        at.repo
+    ))
+}
+
+/// The error for a rerun every route of which answered 404 for a run or job that was just found:
+/// the host lacks the rerun API.
+fn no_rerun_api(at: &Located) -> Error {
+    Error(format!(
+        "{}/{} has no API to rerun {} (Forgejo 17+ or a recent Gitea has one)",
+        at.host,
+        at.repo,
+        subject_name(at)
+    ))
 }
 
 /// Names a job or run a host does not know, not the tool's raw error. `detail` follows the name.
 fn explain(error: TransportError, at: &Located, detail: &str) -> Error {
     if error.status == Some(404) {
-        let what = match at.subject {
-            Subject::Job(id) => format!("job {id}"),
-            Subject::Run(id) if at.forge == Forge::Gitlab => format!("pipeline {id}"),
-            Subject::Run(id) => format!("run {id}"),
-            Subject::RunJob { run, job_index } => format!("run {run} job {job_index}"),
-        };
-        return Error(format!(
-            "{what} was not found in {}/{}{detail}",
-            at.host, at.repo
-        ));
+        return explain_missing(at, detail);
     }
     error.into()
 }
@@ -224,15 +236,10 @@ pub fn log(at: &Located, tail: usize) -> Result<String> {
             .map_err(|error| explain(error, at, NO_LOG))?,
         (Forge::Forgejo, Subject::RunJob { run, job_index }) => {
             let client = forgejo::connect(&at.host);
-            let job_id = client
+            let (_, job_id) = client
                 .resolve_job_id(&at.repo, run, job_index)
                 .map_err(|error| explain(error, at, NO_LOG))?
-                .ok_or_else(|| {
-                    Error(format!(
-                        "run {run} job {job_index} was not found in {}/{}{NO_LOG}",
-                        at.host, at.repo
-                    ))
-                })?;
+                .ok_or_else(|| explain_missing(at, NO_LOG))?;
             client
                 .job_log(&at.repo, job_id)
                 .map_err(|error| explain(error, at, NO_LOG))?
@@ -304,21 +311,27 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
             done["pipeline"] = json!(pipeline);
         }
         (Forge::Forgejo, Subject::Job(job)) => {
-            forgejo::connect(&at.host)
-                .rerun_job(&at.repo, job)
+            let sent = forgejo::connect(&at.host)
+                .rerun_job(&at.repo, job, None)
                 .map_err(|error| explain(error, at, ""))?;
+            if !sent {
+                return Err(no_rerun_api(at));
+            }
             done["retried"] = json!("job");
             done["id"] = json!(job);
         }
         (Forge::Forgejo, Subject::RunJob { run, job_index }) => {
             let client = forgejo::connect(&at.host);
-            let job = client
+            let (run_id, job) = client
                 .resolve_job_id(&at.repo, run, job_index)
                 .map_err(|error| explain(error, at, ""))?
-                .ok_or_else(|| explain_missing(at))?;
-            client
-                .rerun_job(&at.repo, job)
+                .ok_or_else(|| explain_missing(at, ""))?;
+            let sent = client
+                .rerun_job(&at.repo, job, Some(run_id))
                 .map_err(|error| explain(error, at, ""))?;
+            if !sent {
+                return Err(no_rerun_api(at));
+            }
             done["retried"] = json!("job");
             done["id"] = json!(job);
             done["run"] = json!(run);
@@ -329,10 +342,13 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
             let id = client
                 .run_id(&at.repo, run)
                 .map_err(|error| explain(error, at, ""))?
-                .ok_or_else(|| explain_missing(at))?;
-            client
+                .ok_or_else(|| explain_missing(at, ""))?;
+            let sent = client
                 .rerun_run(&at.repo, id)
                 .map_err(|error| explain(error, at, ""))?;
+            if !sent {
+                return Err(no_rerun_api(at));
+            }
             done["retried"] = json!("run");
             done["run"] = json!(run);
             done["id"] = json!(id);
