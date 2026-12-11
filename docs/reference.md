@@ -1687,8 +1687,8 @@ On Forgejo the run number is the one in web URLs; agt looks up the API id of the
 Forgejo cannot rerun only the failed jobs of a run, so `--failed` is refused there and the default reruns the run.
 A job rerun tries Forgejo's `POST .../actions/jobs/{job_id}/rerun` first and, on a 404, Gitea's
 `POST .../actions/runs/{run}/jobs/{job_id}/rerun` (`{run}` is the run's API id). When the run or job was found
-but every route answers 404, the host has no rerun API and agt says so (exit 2); Forgejo 17 or a recent Gitea
-is the minimum (older Forgejo and Gitea releases have none).
+but every route answers 404, the host has no rerun API and agt says so (exit 2); Forgejo and Gitea releases
+before the rerun API was added lack it.
 
 `--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
 GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.

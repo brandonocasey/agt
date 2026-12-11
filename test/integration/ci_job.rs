@@ -660,6 +660,41 @@ fn retry_reruns_a_forgejo_run_by_its_url_and_refuses_failed() {
 }
 
 #[test]
+fn retry_finds_a_gitea_run_that_carries_run_number_only() {
+    let env = in_repo("https://codeberg.org/o/r.git");
+    forgejo::logins(&env);
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/runs"),
+        r#"{"total_count":1,"workflow_runs":[{"id":4621,"run_number":4,"status":"failure"}]}"#,
+    );
+    respond(
+        &env,
+        &tea_get("repos/o/r/actions/runs/4621/jobs"),
+        r#"[{"id":8070,"run_id":4621,"name":"lint","status":"success"},{"id":8071,"run_id":4621,"name":"check","status":"failure"}]"#,
+    );
+    respond(
+        &env,
+        &tea_bodyless("POST", "repos/o/r/actions/jobs/8071/rerun"),
+        "",
+    );
+    respond(
+        &env,
+        &tea_bodyless("POST", "repos/o/r/actions/runs/4621/rerun"),
+        "",
+    );
+    let job = ci(&env, &["retry", "4/1"]);
+    assert!(job.status.success(), "{}", job.stderr_text());
+    let json: Value = serde_json::from_str(&job.stdout_text()).unwrap();
+    assert_eq!(json["id"], 8071);
+    let run = ci(&env, &["retry", "https://codeberg.org/o/r/actions/runs/4"]);
+    assert!(run.status.success(), "{}", run.stderr_text());
+    let json: Value = serde_json::from_str(&run.stdout_text()).unwrap();
+    assert_eq!(json["id"], 4621);
+    assert_eq!(posts(&env).len(), 2);
+}
+
+#[test]
 fn retry_of_an_unknown_forgejo_run_exits_2_and_posts_nothing() {
     let env = in_repo("https://codeberg.org/o/r.git");
     forgejo::logins(&env);
@@ -739,7 +774,8 @@ fn retry_names_a_missing_rerun_api_when_every_forgejo_route_answers_404() {
         assert_eq!(output.status.code(), Some(2), "{target}");
         let stderr = output.stderr_text();
         assert!(
-            stderr.contains("has no API to rerun") && stderr.contains("Forgejo 17+"),
+            stderr.contains("has no API to rerun")
+                && stderr.contains("releases before the rerun API lack it"),
             "{target}: {stderr}"
         );
         assert!(!stderr.contains("not found"), "{target}: {stderr}");

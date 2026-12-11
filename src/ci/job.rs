@@ -45,7 +45,7 @@ pub enum Subject {
     Job(u64),
     /// A GitHub Actions run (or Forgejo Actions run), or a GitLab pipeline.
     Run(u64),
-    /// A Forgejo Actions job by run number (`index_in_repo`) and 0-based job index.
+    /// A Forgejo Actions job by run number (`index_in_repo` on Forgejo, `run_number` on Gitea) and 0-based job index.
     RunJob {
         run: u64,
         job_index: u64,
@@ -200,15 +200,18 @@ fn explain_missing(at: &Located, detail: &str) -> Error {
     ))
 }
 
-/// The error for a rerun every route of which answered 404 for a run or job that was just found:
-/// the host lacks the rerun API.
-fn no_rerun_api(at: &Located) -> Error {
-    Error(format!(
-        "{}/{} has no API to rerun {} (Forgejo 17+ or a recent Gitea has one)",
+/// Fails when every rerun route answered 404 for a run or job that was just found: the host
+/// lacks the rerun API, as Forgejo and Gitea releases before it was added do.
+fn ensure_rerun_sent(sent: bool, at: &Located) -> Result<()> {
+    if sent {
+        return Ok(());
+    }
+    Err(Error(format!(
+        "{}/{} has no API to rerun {} (Forgejo and Gitea releases before the rerun API lack it)",
         at.host,
         at.repo,
         subject_name(at)
-    ))
+    )))
 }
 
 /// Names a job or run a host does not know, not the tool's raw error. `detail` follows the name.
@@ -314,9 +317,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
             let sent = forgejo::connect(&at.host)
                 .rerun_job(&at.repo, job, None)
                 .map_err(|error| explain(error, at, ""))?;
-            if !sent {
-                return Err(no_rerun_api(at));
-            }
+            ensure_rerun_sent(sent, at)?;
             done["retried"] = json!("job");
             done["id"] = json!(job);
         }
@@ -329,9 +330,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
             let sent = client
                 .rerun_job(&at.repo, job, Some(run_id))
                 .map_err(|error| explain(error, at, ""))?;
-            if !sent {
-                return Err(no_rerun_api(at));
-            }
+            ensure_rerun_sent(sent, at)?;
             done["retried"] = json!("job");
             done["id"] = json!(job);
             done["run"] = json!(run);
@@ -346,9 +345,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
             let sent = client
                 .rerun_run(&at.repo, id)
                 .map_err(|error| explain(error, at, ""))?;
-            if !sent {
-                return Err(no_rerun_api(at));
-            }
+            ensure_rerun_sent(sent, at)?;
             done["retried"] = json!("run");
             done["run"] = json!(run);
             done["id"] = json!(id);
