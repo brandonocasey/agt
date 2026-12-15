@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The macOS runner needs about eight times as long as Linux for the same tests, so
+        # The macOS runner needs about seven times as long as Linux for the same tests, so
         # three jobs share them. Together the slices run every test once.
         include:
           - { os: ubuntu-latest }

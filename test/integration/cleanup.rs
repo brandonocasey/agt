@@ -1572,6 +1572,40 @@ fn a_bad_roots_config_skips_only_checkout_scratch() {
     );
 }
 
+#[test]
+fn checkout_scratch_that_cannot_be_read_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let prune = Prune::new();
+    let checkout = prune.env.path("home/Projects/me/locked");
+    fs::create_dir_all(checkout.join(".cache")).unwrap();
+    let status = prune
+        .env
+        .command("git", &checkout)
+        .args(["init", "-q", "-b", "main"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let cache = checkout.join(".cache");
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads any directory, so there is nothing to report.
+    let readable = fs::read_dir(&cache).is_ok();
+
+    let report = prune.run(&["--only", "files"]);
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        return;
+    }
+    let scratch = cache.join("agents/scratch");
+    assert!(
+        report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains(scratch.to_str().unwrap())),
+        "{report}"
+    );
+}
+
 /// The warnings of a report that name the current repository's unreadable config.
 fn config_warnings(report: &Value) -> Vec<String> {
     report["warnings"]

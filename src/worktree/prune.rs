@@ -209,8 +209,14 @@ pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec
         .flatten()
         .filter(|worktree| !worktree.bare && !worktree.prunable)
         .filter_map(|worktree| std::fs::canonicalize(worktree.path).ok())
-        // Without the path there is nothing to ask git about.
-        .filter(|checkout| checkout.join(path).symlink_metadata().is_ok())
+        // Without the path there is nothing to ask git about. One that cannot be read stays, so
+        // the caller reports why.
+        .filter(|checkout| {
+            !matches!(
+                checkout.join(path).symlink_metadata(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            )
+        })
         .collect();
     found.sort();
     found.dedup();
