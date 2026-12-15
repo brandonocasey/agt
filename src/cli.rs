@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 
 use crate::branch;
 use crate::check;
@@ -74,6 +75,14 @@ enum Command {
     Doctor(doctor::Cli),
     /// Wait for a path, file text, process or check, up to `--timeout` seconds (exit 3). With no condition, sleep `--timeout` seconds.
     Wait(wait::Cli),
+    /// Print a completion script for a shell (bash, zsh, fish, elvish or powershell) to stdout.
+    ///
+    /// Needs no repository and no network. Load it from the shell's startup file, such as
+    /// `source <(agt completions zsh)` in zsh.
+    Completions {
+        /// The shell to generate the script for.
+        shell: Shell,
+    },
 }
 
 /// What the local auto-merge asks of the check and review domains. `pr` MUST NOT import them.
@@ -109,6 +118,15 @@ pub fn run(cli: Cli) -> Result<Output> {
     })
 }
 
+/// The completion script of every command `agt` has, for `shell`.
+fn completions(shell: Shell) -> Result<Output> {
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "agt", &mut script);
+    Ok(Output::Text(
+        String::from_utf8(script).map_err(ctx("read the completion script"))?,
+    ))
+}
+
 fn dispatch(command: Command) -> Result<Output> {
     match command {
         Command::Review(args) => review::commands::run(*args),
@@ -133,5 +151,6 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Secrets(args) => secrets::run(args),
         Command::Doctor(args) => doctor::run(args),
         Command::Wait(args) => wait::run(args),
+        Command::Completions { shell } => completions(shell),
     }
 }

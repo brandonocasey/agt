@@ -2322,6 +2322,15 @@ a bad expression).
 The deadline includes checks and pauses between checks. An overdue check and its children
 are terminated; a check finishing after the deadline cannot report success.
 
+## Completions
+
+`agt completions SHELL` prints a completion script for `bash`, `zsh`, `fish`, `elvish` or
+`powershell` to stdout and exits 0. It is generated from the command definitions, so it lists every
+command, subcommand and flag of the installed version. It needs no repository and no network. An
+unknown shell exits 2 with the accepted names. Load it from the shell's startup file, for example
+`source <(agt completions zsh)` in zsh, or write it where the shell looks for completions and
+regenerate it after upgrading agt.
+
 ## Doctor
 
 `agt doctor [--json]` reports whether this host and repository are set up for agt, one row per
