@@ -489,42 +489,41 @@ impl Plan {
 
     /// Long-output copies untouched for a week.
     pub fn output(&mut self, now: i64) -> Result<()> {
-        for stale in files::output(now, &mut self.warnings)? {
-            let reason = files::reason(&stale, now, OUTPUT_DAYS);
-            self.add(
-                "output",
-                stale.path,
-                stale.key,
-                reason,
-                stale.bytes,
-                Action::Files {
-                    root: stale.root,
-                    days: OUTPUT_DAYS,
-                    harness: false,
-                },
-            );
-        }
+        let stale = files::output(now, &mut self.warnings)?;
+        self.add_stale_files("output", stale, now, OUTPUT_DAYS);
         Ok(())
     }
 
     /// Transcript cost cache entries untouched for 30 days, listed as `scratch`.
     pub fn transcript_costs(&mut self, now: i64) -> Result<()> {
-        for stale in files::transcript_costs(now, &mut self.warnings)? {
-            let reason = files::reason(&stale, now, SCRATCH_DAYS);
+        let stale = files::transcript_costs(now, &mut self.warnings)?;
+        self.add_stale_files("scratch", stale, now, SCRATCH_DAYS);
+        Ok(())
+    }
+
+    /// Adds each of `stale` under `category`, to be deleted once nothing in it changed for `days`.
+    fn add_stale_files(
+        &mut self,
+        category: &'static str,
+        stale: Vec<files::Stale>,
+        now: i64,
+        days: i64,
+    ) {
+        for stale in stale {
+            let reason = files::reason(&stale, now, days);
             self.add(
-                "scratch",
+                category,
                 stale.path,
                 stale.key,
                 reason,
                 stale.bytes,
                 Action::Files {
                     root: stale.root,
-                    days: SCRATCH_DAYS,
+                    days,
                     harness: false,
                 },
             );
         }
-        Ok(())
     }
 
     /// Scratch, checkout scratch and harness session directories untouched for 30 days.

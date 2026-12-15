@@ -108,10 +108,7 @@ impl Transcript {
         let now = Identity::of(&file.metadata().map_err(ctx("stat transcript"))?);
         let entry = entry_path(dir, &self.path);
         let stored = load(&entry, &self.path);
-        let reusable = match stored {
-            Some(stored) if self.continues(&stored, now, &mut file) => Some(stored),
-            _ => None,
-        };
+        let reusable = stored.filter(|stored| self.continues(stored, now, &mut file));
         let (mut responses, start) = match &reusable {
             Some(stored) => (
                 Responses::restored(stored.anonymous, stored.calls.iter().cloned()),
@@ -122,61 +119,45 @@ impl Transcript {
         file.seek(SeekFrom::Start(start))
             .map_err(ctx("seek transcript"))?;
         let mut reader = BufReader::new(file);
-        let mut line = Vec::new();
-        let mut complete_end = start;
-        let mut read = 0;
-        let mut fragment = Vec::new();
-        loop {
-            line.clear();
-            let Ok(count) = reader.read_until(b'\n', &mut line) else {
-                break;
-            };
-            if count == 0 {
-                break;
-            }
-            read += count as u64;
-            if line.ends_with(b"\n") {
-                complete_end += count as u64;
-                take_line(&mut responses, &line);
-            } else {
-                fragment = line.clone();
-                break;
-            }
-        }
+        let tail = read_lines(&mut reader, &mut responses, start);
         let unchanged = reusable
             .as_ref()
-            .is_some_and(|stored| stored.offset == complete_end && stored.file == now);
+            .is_some_and(|stored| stored.offset == tail.complete_end && stored.file == now);
         if !unchanged {
-            let end = start + read;
-            let file = Identity { size: end, ..now };
-            self.save(&entry, &responses, file, complete_end, reader.get_mut());
+            let file = Identity {
+                size: start + tail.read,
+                ..now
+            };
+            let parsed = Parsed {
+                responses: &responses,
+                file,
+                offset: tail.complete_end,
+            };
+            self.save(&entry, &parsed, reader.get_mut());
         }
         // An unterminated last line counts for this run but is not kept: its writer may not be done.
-        take_line(&mut responses, &fragment);
-        Ok((responses, read))
+        take_line(&mut responses, &tail.fragment);
+        Ok((responses, tail.read))
     }
 
     /// Whether `stored` is this transcript's own parse of a prefix of `file`, which is `now`.
     fn continues(&self, stored: &Stored, now: Identity, file: &mut File) -> bool {
-        stored.version == VERSION
-            && Path::new(&stored.path) == self.path
+        let is_same_file = Path::new(&stored.path) == self.path
             && stored.file.dev == now.dev
-            && stored.file.ino == now.ino
-            && stored.offset <= now.size
-            && (stored.file == now
-                || tail_hash(file, stored.offset).is_ok_and(|hash| hash == stored.tail))
+            && stored.file.ino == now.ino;
+        let prefix_is_intact = stored.file == now
+            || tail_hash(file, stored.offset).is_ok_and(|hash| hash == stored.tail);
+        stored.version == VERSION && is_same_file && stored.offset <= now.size && prefix_is_intact
     }
 
     /// Writes the entry for `responses` as parsed through `offset`. A failure warns: the next run
     /// parses more, and the result stays right.
-    fn save(
-        &self,
-        entry: &Path,
-        responses: &Responses,
-        file: Identity,
-        offset: u64,
-        from: &mut File,
-    ) {
+    fn save(&self, entry: &Path, parsed: &Parsed, from: &mut File) {
+        let Parsed {
+            responses,
+            file,
+            offset,
+        } = *parsed;
         let (anonymous, calls) = responses.parts();
         let result = tail_hash(from, offset)
             .map_err(ctx("read transcript tail"))
@@ -199,6 +180,51 @@ impl Transcript {
             eprintln!("warning: transcript cache not saved: {error}");
         }
     }
+}
+
+/// What [`read_lines`] saw: the bytes through the last complete line, all the bytes read, and the
+/// unterminated line after them, if any.
+struct Tail {
+    complete_end: u64,
+    read: u64,
+    fragment: Vec<u8>,
+}
+
+/// Feeds each complete line of `reader`, which sits at `start`, to `responses`. A read error ends
+/// the parse there, as the end of the file does.
+fn read_lines(reader: &mut impl BufRead, responses: &mut Responses, start: u64) -> Tail {
+    let mut tail = Tail {
+        complete_end: start,
+        read: 0,
+        fragment: Vec::new(),
+    };
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let Ok(count) = reader.read_until(b'\n', &mut line) else {
+            break;
+        };
+        if count == 0 {
+            break;
+        }
+        tail.read += count as u64;
+        if line.ends_with(b"\n") {
+            tail.complete_end += count as u64;
+            take_line(responses, &line);
+        } else {
+            tail.fragment = line;
+            break;
+        }
+    }
+    tail
+}
+
+/// A transcript's responses as parsed through `offset`, which is `file`'s state when parsed.
+#[derive(Clone, Copy)]
+struct Parsed<'a> {
+    responses: &'a Responses,
+    file: Identity,
+    offset: u64,
 }
 
 fn take_line(responses: &mut Responses, line: &[u8]) {

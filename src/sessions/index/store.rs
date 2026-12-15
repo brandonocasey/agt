@@ -36,7 +36,7 @@ pub struct Index {
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     version: u64,
-    /// The sources in index order; each has a shard named after its path.
+    /// The sources in index order; each has a shard named by the SHA-1 of its path.
     files: Vec<String>,
     #[serde(default)]
     coverage: Value,
