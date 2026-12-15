@@ -15,6 +15,7 @@ mod comment_edit;
 mod directory;
 mod docs_flags;
 mod doctor;
+mod git_calls;
 mod graphql_queries;
 mod issue_discard;
 mod issue_hierarchy;

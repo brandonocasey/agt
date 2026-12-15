@@ -29,6 +29,39 @@ const NO_WORK_TREE: [&str; 2] = [
     "this operation must be run in a work tree",
 ];
 
+/// What `git rev-parse` tells about where a repository keeps its files, read in one call.
+struct Paths {
+    common_dir: String,
+    bare: bool,
+    objects: String,
+    index: String,
+}
+
+/// The `rev-parse` arguments that print a [`Paths`], one line each.
+const PATH_ARGS: [&str; 7] = [
+    "--path-format=absolute",
+    "--git-common-dir",
+    "--is-bare-repository",
+    "--git-path",
+    "objects",
+    "--git-path",
+    "index",
+];
+
+impl Paths {
+    fn parse(lines: &[&str]) -> Result<Self> {
+        let [common_dir, bare, objects, index] = lines else {
+            return fail(format!("git rev-parse printed {}", lines.join("\n")));
+        };
+        Ok(Self {
+            common_dir: (*common_dir).to_owned(),
+            bare: *bare == "true",
+            objects: (*objects).to_owned(),
+            index: (*index).to_owned(),
+        })
+    }
+}
+
 pub struct CommitInfo {
     pub sha: String,
     pub tree: String,
@@ -94,9 +127,9 @@ impl Worktree {
 pub struct Repo {
     root: PathBuf,
     main_checkout: OnceLock<PathBuf>,
-    // Nothing in one agt process moves the common dir, so it is read from git once per `Repo`;
-    // a failed read is not kept.
-    common_dir: OnceLock<String>,
+    // Nothing in one agt process moves these paths, so they are read from git once per `Repo`
+    // (by `Repo::discover` or the first call that needs one); a failed read is not kept.
+    paths: OnceLock<Paths>,
     // Answers about refs, HEAD and config, kept when [`Repo::remembering_refs`] asked for it.
     refs: Option<Mutex<HashMap<String, Option<String>>>>,
     env: Vec<(OsString, OsString)>,
@@ -110,7 +143,7 @@ impl Repo {
         Self {
             root: root.into(),
             main_checkout: OnceLock::new(),
-            common_dir: OnceLock::new(),
+            paths: OnceLock::new(),
             refs: None,
             env: Vec::new(),
             _scratch: None,
@@ -211,7 +244,7 @@ impl Repo {
     }
 
     pub fn discover() -> Result<Self> {
-        let top = Self::at(".").find_toplevel()?.ok_or_else(|| {
+        let top = Self::located(Self::at(".").show_toplevel_and_paths()?)?.ok_or_else(|| {
             // The first held directory is the one searched: where `-C` moved to, else the start.
             let dir = cwd::held()
                 .into_iter()
@@ -222,16 +255,16 @@ impl Repo {
                 dir.display()
             ))
         })?;
-        Ok(Self::at(top))
+        Ok(top)
     }
 
     /// Like [`Repo::discover`], but `None` outside any work tree or when git cannot run.
     /// A repository git rejects, such as an unparsable config, returns git's own error.
     pub fn try_discover() -> Result<Option<Self>> {
-        let Ok(output) = Self::at(".").show_toplevel() else {
+        let Ok(output) = Self::at(".").show_toplevel_and_paths() else {
             return Ok(None);
         };
-        Ok(Self::toplevel_from(output)?.map(Self::at))
+        Self::located(output)
     }
 
     /// The work tree root that contains this directory, or `None` outside any work tree.
@@ -247,6 +280,29 @@ impl Repo {
             None,
             &[("LC_ALL", Path::new("C"))],
         )
+    }
+
+    /// Like [`Repo::show_toplevel`], and prints the [`PATH_ARGS`] lines after the work tree root.
+    fn show_toplevel_and_paths(&self) -> Result<Output> {
+        let mut args = vec!["rev-parse", "--show-toplevel"];
+        args.extend(PATH_ARGS);
+        self.exec(&args, None, &[("LC_ALL", Path::new("C"))])
+    }
+
+    /// The repository of a `show_toplevel_and_paths` answer, already knowing its paths; `None`
+    /// outside a work tree.
+    fn located(output: Output) -> Result<Option<Self>> {
+        if !output.status.success() {
+            return Self::toplevel_from(output).map(|_| None);
+        }
+        let printed = text(output.stdout)?;
+        let lines: Vec<&str> = printed.lines().collect();
+        let Some((top, rest)) = lines.split_first() else {
+            return fail("git rev-parse printed nothing");
+        };
+        let repo = Self::at(*top);
+        let _ = repo.paths.set(Paths::parse(rest)?);
+        Ok(Some(repo))
     }
 
     fn toplevel_from(output: Output) -> Result<Option<PathBuf>> {
@@ -272,12 +328,7 @@ impl Repo {
     /// Sends object writes to a throwaway directory while existing objects stay readable, so a
     /// read-only command never modifies the repository.
     pub fn read_only(mut self) -> Result<Self> {
-        let objects = self.git(&[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ])?;
+        let objects = self.paths()?.objects.clone();
         let scratch = tempfile::tempdir().map_err(ctx("create temporary object directory"))?;
         self.env.push((
             "GIT_OBJECT_DIRECTORY".into(),
@@ -296,28 +347,23 @@ impl Repo {
 
     /// The absolute git common dir, which names a `local/` repository.
     pub fn common_dir(&self) -> Result<String> {
-        if let Some(dir) = self.common_dir.get() {
-            return Ok(dir.clone());
-        }
-        let dir = self.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        Ok(self.common_dir.get_or_init(|| dir).clone())
+        Ok(self.paths()?.common_dir.clone())
     }
 
-    /// Whether the repository is bare, and its absolute common dir, from one git call.
-    fn bare_and_common_dir(&self) -> Result<(bool, String)> {
-        let printed = self.git(&[
-            "rev-parse",
-            "--is-bare-repository",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ])?;
-        let (bare, dir) = printed
-            .split_once('\n')
-            .ok_or_else(|| Error(format!("git rev-parse printed {printed}")))?;
-        Ok((
-            bare == "true",
-            self.common_dir.get_or_init(|| dir.to_owned()).clone(),
-        ))
+    fn is_bare(&self) -> Result<bool> {
+        Ok(self.paths()?.bare)
+    }
+
+    fn paths(&self) -> Result<&Paths> {
+        if let Some(paths) = self.paths.get() {
+            return Ok(paths);
+        }
+        let mut args = vec!["rev-parse"];
+        args.extend(PATH_ARGS);
+        let printed = self.git(&args)?;
+        let lines: Vec<&str> = printed.lines().collect();
+        let paths = Paths::parse(&lines)?;
+        Ok(self.paths.get_or_init(|| paths))
     }
 
     /// Every worktree of the repository; the first is the main checkout.
@@ -333,8 +379,7 @@ impl Repo {
         if let Some(root) = self.main_checkout.get() {
             return Ok(root.clone());
         }
-        let (bare, common) = self.bare_and_common_dir()?;
-        if bare {
+        if self.is_bare()? {
             return fail("repository-local state requires a non-bare main checkout");
         }
         let first = self
@@ -343,20 +388,27 @@ impl Repo {
             .next()
             .ok_or_else(|| Error("git did not report its main checkout".into()))?;
         let root = fs::canonicalize(first.path).map_err(ctx("main checkout is unavailable"))?;
-        // Asked from the main checkout itself, git has already answered for it.
-        let is_main =
-            self.env.is_empty() && fs::canonicalize(&self.root).is_ok_and(|own| own == root);
-        if !is_main {
-            let (main_bare, main_common) = Self::at(&root).bare_and_common_dir()?;
-            if main_bare
-                || fs::canonicalize(main_common).map_err(ctx("resolve main git directory"))?
-                    != fs::canonicalize(common).map_err(ctx("resolve git directory"))?
-            {
-                return fail("main checkout does not belong to this repository");
-            }
+        if !self.owns_main_checkout(&root)? {
+            return fail("main checkout does not belong to this repository");
         }
         let _ = self.main_checkout.set(root.clone());
         Ok(root)
+    }
+
+    /// Whether the work tree at `root` is the main checkout of this repository: not bare, and its
+    /// git directory is this one's common dir. A `.git` directory answers that without asking git;
+    /// otherwise git is asked from `root`. Bare is a setting the checkouts share.
+    fn owns_main_checkout(&self, root: &Path) -> Result<bool> {
+        let git_dir = root.join(".git");
+        let (bare, main_common) = if git_dir.is_dir() {
+            (self.is_bare()?, git_dir)
+        } else {
+            let main = Self::at(root);
+            (main.is_bare()?, PathBuf::from(main.common_dir()?))
+        };
+        Ok(!bare
+            && fs::canonicalize(main_common).map_err(ctx("resolve main git directory"))?
+                == fs::canonicalize(self.common_dir()?).map_err(ctx("resolve git directory"))?)
     }
 
     pub fn repo_key(&self) -> Result<String> {

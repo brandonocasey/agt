@@ -10,7 +10,7 @@ use crate::core::error::{Result, ctx, fail};
 impl Repo {
     /// A copy of the index in a scratch directory, to run index-changing commands against.
     fn scratch_index(&self) -> Result<(tempfile::TempDir, PathBuf)> {
-        let index = self.git(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+        let index = self.paths()?.index.clone();
         let scratch = tempfile::tempdir().map_err(ctx("create temporary index directory"))?;
         let temp_index = scratch.path().join("index");
         // Keep the index's mtime on the copy: git trusts cached stat data only for entries
