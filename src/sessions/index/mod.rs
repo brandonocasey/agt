@@ -1,5 +1,5 @@
-//! The private session index (`agents/tasks/session-index/index.json`, version 5) and the
-//! `search` command built on it.
+//! The private session index (`agents/tasks/session-index/`: `manifest.json` and one shard per
+//! source file under `shards/`, version 6) and the `search` command built on it.
 
 use std::collections::HashMap;
 use std::fs;
@@ -7,14 +7,12 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::clock;
 use crate::core::error::{Result, ctx, fail};
 use crate::core::json_keys::snake_case_keys;
-use crate::core::local::{error_code, lock_file_or_busy, private_dir, tasks_dir, write_atomic};
+use crate::core::local::{error_code, lock_file_or_busy};
 use crate::core::output::Output;
 use crate::core::text::bounded;
 use crate::core::transcripts::Turn;
@@ -23,41 +21,20 @@ use crate::core::transcripts::json::head;
 mod args;
 mod discover;
 mod scan;
+mod store;
 
 pub use self::args::SearchArgs;
 
 use self::discover::{Coverage, Unreadable, discover, unique};
-use self::scan::{FileState, Stat, scan_file, visible_turns};
+use self::scan::{Stat, scan_file, visible_turns};
+use self::store::{Index, ensure_index_root, read_index, write_index};
 
-const INDEX_VERSION: u64 = 5;
 /// Numbers from here up are Unix milliseconds, below it Unix seconds.
 const EPOCH_MILLIS_FLOOR: f64 = 1e12;
 const CONTEXT_TURNS: usize = 2;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The longest session id or query accepted.
 const MAX_ARGUMENT: usize = 16_384;
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Index {
-    version: u64,
-    files: IndexMap<String, FileState>,
-    #[serde(default)]
-    coverage: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    updated_at: Option<String>,
-}
-
-impl Index {
-    fn empty() -> Self {
-        Self {
-            version: INDEX_VERSION,
-            files: IndexMap::new(),
-            coverage: json!({}),
-            updated_at: None,
-        }
-    }
-}
 
 /// A turn after duplicates across files are merged, with every file that holds it.
 struct Merged {
@@ -71,63 +48,11 @@ struct Indexed {
     turns: Vec<Merged>,
 }
 
-/// The index sits in the tasks directory, which agt creates private.
-fn index_root() -> Result<PathBuf> {
-    Ok(tasks_dir()?.join("session-index"))
-}
-
-fn index_file() -> Result<PathBuf> {
-    Ok(index_root()?.join("index.json"))
-}
-
 /// A required argument: not empty and not longer than [`MAX_ARGUMENT`] bytes.
 fn required<'a>(value: Option<&'a str>, name: &str) -> Result<&'a str> {
     let value = value.unwrap_or_default();
     bounded(value, name, MAX_ARGUMENT, false)?;
     Ok(value)
-}
-
-fn read_index() -> Result<Index> {
-    let file = index_file()?;
-    let raw = match fs::symlink_metadata(&file) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return fail("session index must not be a symbolic link");
-        }
-        Ok(_) => match fs::read_to_string(&file) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Index::empty()),
-            Err(error) => return fail(format!("read {}: {error}", file.display())),
-        },
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Index::empty()),
-        Err(error) => return fail(format!("read {}: {error}", file.display())),
-    };
-    // An index that is not valid, or is from another version, is rebuilt from the sources.
-    Ok(serde_json::from_str::<Index>(&raw)
-        .ok()
-        .filter(|index| index.version == INDEX_VERSION)
-        .unwrap_or_else(Index::empty))
-}
-
-fn ensure_index_root() -> Result<PathBuf> {
-    private_dir(&tasks_dir()?)?;
-    let directory = index_root()?;
-    if fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        return fail("session index directory must not be a symbolic link");
-    }
-    private_dir(&directory)?;
-    Ok(directory)
-}
-
-fn write_index(index: &Index) -> Result<()> {
-    let directory = ensure_index_root()?;
-    let mut data = serde_json::to_string(index).map_err(ctx("serialize session index"))?;
-    data.push('\n');
-    write_atomic(
-        &directory.join("index.json"),
-        data.as_bytes(),
-        false,
-        || Ok(()),
-    )
 }
 
 /// The absolute form of `path`, with `.` and `..` folded away and no symbolic links followed.
@@ -286,7 +211,7 @@ fn index_sessions(options: &SearchArgs, session: Option<&str>) -> Result<Indexed
     let mut index = if options.rebuild {
         Index::empty()
     } else {
-        read_index()?
+        read_index(&directory)?
     };
     let discovered = discover(session)?;
     let mut coverage = discovered.coverage;
@@ -340,7 +265,7 @@ fn index_sessions(options: &SearchArgs, session: Option<&str>) -> Result<Indexed
         match scan_file(file, &stat, previous) {
             Ok(scanned) => {
                 coverage.scanned_bytes += scanned.bytes;
-                index.files.insert(file.clone(), scanned.state);
+                index.set(file.clone(), scanned.state);
             }
             Err(error) => {
                 coverage.unreadable.push(Unreadable {
@@ -371,7 +296,7 @@ fn index_sessions(options: &SearchArgs, session: Option<&str>) -> Result<Indexed
     let updated_at = clock::now_iso_millis()?;
     index.coverage = serde_json::to_value(&coverage).map_err(ctx("serialize coverage"))?;
     index.updated_at = Some(updated_at.clone());
-    write_index(&index)?;
+    write_index(&directory, &index)?;
     Ok(Indexed {
         updated_at,
         coverage,

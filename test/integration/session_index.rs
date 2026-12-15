@@ -8,6 +8,32 @@ use serde_json::{Value, json};
 use crate::support::OutputText;
 use crate::task::{Task, assert_snake_case_keys, lines, mode, sources, texts, user};
 
+/// The index manifest.
+fn manifest(task: &Task) -> Value {
+    let text = fs::read_to_string(task.tasks().join("session-index/manifest.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Every stored shard, found by the source path it records.
+fn shards(task: &Task) -> Vec<Value> {
+    fs::read_dir(task.tasks().join("session-index/shards"))
+        .unwrap()
+        .map(|entry| {
+            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+            serde_json::from_str(&text).unwrap()
+        })
+        .collect()
+}
+
+/// The stored state of `source`.
+fn stored(task: &Task, source: &str) -> Value {
+    shards(task)
+        .into_iter()
+        .find(|shard| shard["path"] == source)
+        .unwrap_or_else(|| panic!("no shard for {source}"))["state"]
+        .clone()
+}
+
 #[test]
 fn indexes_metadata_ids_and_searches_human_turns_with_bounded_context() {
     let task = Task::sessions();
@@ -133,11 +159,7 @@ fn printed_timestamps_are_one_rfc_3339_format_and_the_index_keeps_the_original()
             "2026-01-01T00:00:04.000Z"
         ]
     );
-    let index: Value = serde_json::from_str(
-        &fs::read_to_string(task.tasks().join("session-index/index.json")).unwrap(),
-    )
-    .unwrap();
-    let stored = &index["files"][file]["turns"];
+    let stored = &stored(&task, file)["turns"];
     assert_eq!(stored[0]["timestamp"], 1_767_225_600);
     assert_eq!(stored[2]["timestamp"], "2026-01-01T02:00:02+02:00");
 }
@@ -360,9 +382,14 @@ fn incrementally_handles_append_truncation_malformed_lines_and_private_modes() {
     let replaced = task.run(&["search", "--query", "needle", "--file", file]);
     assert_eq!(replaced[0]["session_id"], "two");
     assert_eq!(replaced.as_array().unwrap().len(), 1);
-    let index = task.tasks().join("session-index/index.json");
+    let index = task.tasks().join("session-index/manifest.json");
     assert_eq!(mode(index.parent().unwrap()), 0o700);
     assert_eq!(mode(&index), 0o600);
+    let shard_dir = task.tasks().join("session-index/shards");
+    assert_eq!(mode(&shard_dir), 0o700);
+    for shard in fs::read_dir(&shard_dir).unwrap() {
+        assert_eq!(mode(&shard.unwrap().path()), 0o600);
+    }
     assert_eq!(task.run(&["search", "--file", file])["indexed_turns"], 1);
 }
 
@@ -470,9 +497,9 @@ fn every_search_form_prints_compact_snake_case_while_the_index_stays_camel_case(
     let found = task.run(&["search", "--file", file, "--query", "needle"]);
     assert_eq!(found[0]["session_id"], "shape");
     assert!(found[0]["source_type"].is_string());
-    let index = fs::read_to_string(task.tasks().join("session-index/index.json")).unwrap();
-    assert!(index.contains("\"sessionId\""), "{index}");
-    assert!(!index.contains("\"session_id\""), "{index}");
+    let index = format!("{}{:?}", manifest(&task), shards(&task));
+    assert!(index.contains("sessionId"), "{index}");
+    assert!(!index.contains("session_id"), "{index}");
 }
 
 #[test]
@@ -546,6 +573,39 @@ fn refuses_a_symbolic_link_session_index_directory() {
     symlink(&target, task.tasks().join("session-index")).unwrap();
     let error = task.fail(&["search"]);
     assert!(error.contains("must not be a symbolic link"), "{error}");
+}
+
+#[test]
+fn refuses_a_symbolic_link_manifest_or_shard() {
+    let task = Task::sessions();
+    let source = task.file("linked.jsonl");
+    task.write(&source, &lines(&[user("one", "needle")]));
+    task.run(&["search", "--file", source.to_str().unwrap()]);
+    let root = task.tasks().join("session-index");
+    let target = task.file("elsewhere.json");
+    fs::write(&target, "{}").unwrap();
+    for name in ["manifest.json", "shards/*"] {
+        let path = if name == "manifest.json" {
+            root.join(name)
+        } else {
+            fs::read_dir(root.join("shards"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path()
+        };
+        let kept = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(&target, &path).unwrap();
+        let error = task.fail(&["search", "--file", source.to_str().unwrap()]);
+        assert!(
+            error.contains("must not be a symbolic link"),
+            "{name}: {error}"
+        );
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, kept).unwrap();
+    }
 }
 
 #[test]
@@ -672,12 +732,10 @@ fn the_index_file_keeps_its_format() {
     let source = task.file("format.jsonl");
     task.write(&source, &lines(&[user("fmt", "needle")]));
     task.run(&["search", "--file", source.to_str().unwrap()]);
-    let index: Value = serde_json::from_str(
-        &fs::read_to_string(task.tasks().join("session-index/index.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(index["version"], 5);
-    let entry = &index["files"][source.to_str().unwrap()];
+    let index = manifest(&task);
+    assert_eq!(index["version"], 6);
+    assert_eq!(index["files"], json!([source.to_str().unwrap()]));
+    let entry = &stored(&task, source.to_str().unwrap());
     for key in [
         "dev",
         "ino",
@@ -717,6 +775,78 @@ fn the_index_file_keeps_its_format() {
     }
     assert!(index["coverage"]["indexedTurns"].is_number());
     assert!(index["updatedAt"].is_string());
+}
+
+/// The inode and modification time of every file in `directory`, by name.
+fn stamps(directory: &std::path::Path) -> std::collections::BTreeMap<String, (u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                (meta.ino(), meta.mtime(), meta.mtime_nsec()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn changing_one_transcript_rewrites_its_shard_and_the_manifest_only() {
+    let task = Task::sessions();
+    let directory = task.home().join(".codex/sessions");
+    let (first, second) = (directory.join("a.jsonl"), directory.join("b.jsonl"));
+    task.write(&first, &lines(&[user("one", "needle one")]));
+    task.write(&second, &lines(&[user("two", "needle two")]));
+    task.run(&["search", "--query", "needle"]);
+    let root = task.tasks().join("session-index");
+    let (shards_before, root_before) = (stamps(&root.join("shards")), stamps(&root));
+    assert_eq!(shards_before.len(), 2);
+
+    task.write(
+        &first,
+        &lines(&[user("one", "needle one"), user("one", "needle more")]),
+    );
+    let found = task.run(&["search", "--query", "needle"]);
+    assert_eq!(found.as_array().unwrap().len(), 3);
+    let shards_after = stamps(&root.join("shards"));
+    let rewritten: Vec<&String> = shards_after
+        .iter()
+        .filter(|(name, stamp)| shards_before.get(*name) != Some(*stamp))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(rewritten.len(), 1, "{rewritten:?}");
+    let shard: Value =
+        serde_json::from_str(&fs::read_to_string(root.join("shards").join(rewritten[0])).unwrap())
+            .unwrap();
+    assert_eq!(shard["path"], first.to_str().unwrap());
+    let root_after = stamps(&root);
+    assert_ne!(root_before["manifest.json"], root_after["manifest.json"]);
+}
+
+#[test]
+fn a_deleted_source_loses_its_shard_and_the_old_single_file_index_is_removed() {
+    let task = Task::sessions();
+    let directory = task.home().join(".codex/sessions");
+    let (first, second) = (directory.join("a.jsonl"), directory.join("b.jsonl"));
+    task.write(&first, &lines(&[user("one", "needle one")]));
+    task.write(&second, &lines(&[user("two", "needle two")]));
+    let root = task.tasks().join("session-index");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("index.json"), "{\"version\":5,\"files\":{}}").unwrap();
+    task.run(&["search", "--query", "needle"]);
+    assert!(!root.join("index.json").exists());
+    assert_eq!(shards(&task).len(), 2);
+
+    fs::remove_file(&second).unwrap();
+    let found = task.run(&["search", "--query", "needle"]);
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    let left = shards(&task);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["path"], first.to_str().unwrap());
+    assert_eq!(manifest(&task)["files"], json!([first.to_str().unwrap()]));
 }
 
 #[test]

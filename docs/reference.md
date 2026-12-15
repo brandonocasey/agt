@@ -1990,7 +1990,9 @@ harness is read off each file's first line; `search` additionally reads the prom
 
 `search` finds sessions and what was typed in them, with a private index
 of the human turns in Codex and Claude transcripts, prompt history files and
-`--file` in `agents/tasks/session-index/index.json` (version 5). Every run first updates the
+`--file` in `agents/tasks/session-index/` (version 6): `manifest.json` and one file per source under
+`shards/`, so a run rewrites only the shards of the sources that changed (an older `index.json` is
+removed and its sources are scanned again). Every run first updates the
 index incrementally; `--rebuild`, a rewritten file or another index version scans again. Without
 a query and `--session` it prints the coverage as JSON (`updated_at`, the counts of files,
 turns and unreadable sources). With `--session ID` and no query it prints the session's
