@@ -118,10 +118,10 @@ pub fn poll_until<T, E>(
     }
 }
 
-/// The first pause between checks that a child exited; it doubles up to [`LONGEST_POLL`], so a
-/// command that ends at once is noticed at once and a long one costs few wakeups.
+/// The first pause between checks that a child exited; it doubles up to [`LONGEST_POLL`], 5 ms,
+/// so a command that ends at once is noticed at once.
 const FIRST_POLL: Duration = Duration::from_micros(50);
-const LONGEST_POLL: Duration = Duration::from_millis(1);
+const LONGEST_POLL: Duration = Duration::from_millis(5);
 
 fn wait(child: &mut Child, deadline: Option<Instant>) -> io::Result<ExitStatus> {
     let Some(end) = deadline else {
