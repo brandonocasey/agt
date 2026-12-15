@@ -118,10 +118,16 @@ pub fn poll_until<T, E>(
     }
 }
 
+/// The first pause between checks that a child exited; it doubles up to [`LONGEST_POLL`], so a
+/// command that ends at once is noticed at once and a long one costs few wakeups.
+const FIRST_POLL: Duration = Duration::from_micros(50);
+const LONGEST_POLL: Duration = Duration::from_millis(1);
+
 fn wait(child: &mut Child, deadline: Option<Instant>) -> io::Result<ExitStatus> {
     let Some(end) = deadline else {
         return child.wait();
     };
+    let mut pause = FIRST_POLL;
     loop {
         let remaining = end.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -130,7 +136,8 @@ fn wait(child: &mut Child, deadline: Option<Instant>) -> io::Result<ExitStatus> 
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        std::thread::sleep(Duration::from_millis(5).min(remaining));
+        std::thread::sleep(pause.min(remaining));
+        pause = (pause * 2).min(LONGEST_POLL);
     }
 }
 
@@ -141,12 +148,17 @@ fn collect(
     stderr: Receiver<io::Result<Vec<u8>>>,
     deadline: Option<Instant>,
 ) -> io::Result<Captured> {
+    // A command's streams end when it exits, so waiting for them first costs no polling; the
+    // wait for the exit status that follows is short. A child that closes them and runs on, or a
+    // descendant that holds them open, still ends at the deadline.
+    let stdout = receive(stdout, deadline)??;
+    let stderr = receive(stderr, deadline)??;
     let status = wait(child, deadline)?;
     Ok(Captured {
         output: Output {
             status,
-            stdout: receive(stdout, deadline)??,
-            stderr: receive(stderr, deadline)??,
+            stdout,
+            stderr,
         },
         input: input
             .map(|input| receive(input, deadline))
@@ -223,6 +235,28 @@ mod tests {
         captured.input.unwrap();
         assert_eq!(captured.output.status.code(), Some(7));
         assert_eq!(captured.output.stderr, b"refused");
+    }
+
+    #[test]
+    fn a_fast_command_under_a_deadline_adds_no_polling_delay() {
+        let root = Sandbox::with_repo();
+        let mut added = Vec::new();
+        for _ in 0..30 {
+            let mut command = root.command("true");
+            let started = Instant::now();
+            output(&mut command, None, None).unwrap();
+            let plain = started.elapsed();
+            let mut command = root.command("true");
+            let started = Instant::now();
+            output(&mut command, None, Some(started + Duration::from_secs(30))).unwrap();
+            added.push(started.elapsed().saturating_sub(plain));
+        }
+        added.sort();
+        // The median, so one slow scheduling slice on a busy machine does not decide.
+        assert!(
+            added[added.len() / 2] < Duration::from_millis(2),
+            "{added:?}"
+        );
     }
 
     #[test]
