@@ -181,6 +181,33 @@ fn each_repo_keeps_the_layout_of_its_own_root() {
 }
 
 #[test]
+fn a_bare_main_root_is_refused_from_a_linked_worktree() {
+    let sandbox = Sandbox::with_repo();
+    let linked = sandbox.path().join("linked");
+    sandbox.git(
+        &sandbox.repo(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "topic",
+            &linked.to_string_lossy(),
+        ],
+    );
+    sandbox.git(&sandbox.repo(), &["config", "core.bare", "true"]);
+    let refusal = sandboxed_at(&sandbox, &linked)
+        .main_checkout_root()
+        .unwrap_err();
+    assert!(
+        refusal
+            .to_string()
+            .contains("main checkout does not belong to this repository"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn a_failed_layout_read_is_not_kept() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo();

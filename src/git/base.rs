@@ -3,9 +3,10 @@
 
 use crate::core::error::{Error, Result, fail};
 use crate::forge::auto::Offline;
-use crate::git::Repo;
+use crate::git::{Repo, symref_default_branch};
 
 /// The default branch of one remote (fetched just now) or of this repository.
+#[derive(Clone)]
 pub struct Candidate {
     pub remote: Option<String>,
     pub branch: String,
@@ -13,8 +14,9 @@ pub struct Candidate {
 }
 
 /// Every remote's live default branch, fetched (unless `--offline`), then the local default branch. `flag` names the
-/// option the caller offers to name the base itself, for the error when none is found.
-pub fn candidates(repo: &Repo, flag: &str) -> Result<Vec<Candidate>> {
+/// option the caller offers to name the base itself, for the error when none is found. `known`
+/// is a remote's default branch, already fetched. That remote is not asked again.
+pub fn candidates(repo: &Repo, flag: &str, known: Option<&Candidate>) -> Result<Vec<Candidate>> {
     let mut found = Vec::new();
     // Offline, the remotes' tips are not refreshed: the local default branch alone is weighed.
     let remotes = if Offline::current().is_set() {
@@ -23,13 +25,15 @@ pub fn candidates(repo: &Repo, flag: &str) -> Result<Vec<Candidate>> {
         repo.git(&["remote"])?
     };
     for remote in remotes.lines() {
+        if let Some(known) = known.filter(|known| known.remote.as_deref() == Some(remote)) {
+            found.push(known.clone());
+            continue;
+        }
         let named = |error: Error| Error(format!("remote {remote}: {error}"));
         let heads = repo
             .git(&["ls-remote", "--symref", remote, "HEAD"])
             .map_err(named)?;
-        let branch = heads
-            .lines()
-            .find_map(|line| line.strip_prefix("ref: refs/heads/")?.split('\t').next())
+        let branch = symref_default_branch(&heads)
             .ok_or_else(|| Error(format!("remote {remote}: no default branch advertised")))?;
         let commit = repo
             .fetch_commit(remote, &format!("refs/heads/{branch}"))

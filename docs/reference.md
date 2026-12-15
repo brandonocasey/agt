@@ -729,6 +729,9 @@ for the whole period, so a task that is still writing keeps all of its files:
   left out when git tracks a file under that path. Anyone can commit a link, so here
   `.cache`, `.cache/agents` and `scratch` must be real directories of this user too; a link
   is skipped with a warning.
+- `scratch` category, transcript cost cache: entries of `$XDG_CACHE_HOME/agents/transcript-calls`
+  untouched for 30 days. `agt ps` keeps one entry per Claude Code transcript. It parses only the
+  bytes appended since its last run. A transcript read again rebuilds its entry.
 - `scratch` category, browser temp directories: `puppeteer_dev_chrome_profile-*` and the
   `playwright_{chromium,firefox,webkit}dev_profile-*` profiles untouched for 1 day, and
   `playwright-artifacts-*` and `playwright-tracing-*` untouched for 7 days, in `/tmp` (and
@@ -1987,7 +1990,9 @@ harness is read off each file's first line; `search` additionally reads the prom
 
 `search` finds sessions and what was typed in them, with a private index
 of the human turns in Codex and Claude transcripts, prompt history files and
-`--file` in `agents/tasks/session-index/index.json` (version 5). Every run first updates the
+`--file` in `agents/tasks/session-index/` (version 6): `manifest.json` and one file per source under
+`shards/`. A run rewrites only the shards of changed sources. An older `index.json` is removed,
+and its sources are scanned again. Every run first updates the
 index incrementally; `--rebuild`, a rewritten file or another index version scans again. Without
 a query and `--session` it prints the coverage as JSON (`updated_at`, the counts of files,
 turns and unreadable sources). With `--session ID` and no query it prints the session's
@@ -2022,7 +2027,9 @@ pid is not listed. A row has `pid`, `name`, `kind`, `status` as Claude Code wrot
 records with `waiting`, such as `dialog open`), `cwd`, `repository` (the main checkout), `branch`,
 `worktree` (the linked worktree holding `cwd`, else `null`), `session`, and from the session's
 transcripts `model` and `context_tokens` of the last call of the main agent and `usd` spent so far,
-subagents included. `usd` is `null` when neither price source lists any of the
+subagents included. Their transcripts are read through a private cache under
+`$XDG_CACHE_HOME/agents/transcript-calls`, so a run parses only new bytes.
+`agt cleanup --only files` deletes entries untouched for 30 days. `usd` is `null` when neither price source lists any of the
 session's models. It is also `null` when the file cannot be read. One warning goes to stderr, and the
 agents are still listed. `unpriced_calls` counts calls to models neither source lists. The table shows `unpriced` then, and `12.34+` for a
 partial sum. `--json` prints `{"agents": [...]}`.
@@ -2314,6 +2321,15 @@ Exit status: 0 the condition held (`agt wait: done after Ns`), 3 `--timeout` pas
 a bad expression).
 The deadline includes checks and pauses between checks. An overdue check and its children
 are terminated; a check finishing after the deadline cannot report success.
+
+## Completions
+
+`agt completions SHELL` prints a completion script to stdout and exits 0. It supports `bash`,
+`zsh`, `fish`, `elvish` or `powershell`. It is generated from the command definitions. It lists
+every command, subcommand and flag of the installed version. It needs no repository and no
+network. An unknown shell exits 2 with the accepted names. Load it from the shell's startup file,
+for example `source <(agt completions zsh)` in zsh. Or write it where the shell looks for
+completions. Regenerate it after upgrading agt.
 
 ## Doctor
 

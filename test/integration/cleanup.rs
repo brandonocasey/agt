@@ -2335,3 +2335,23 @@ fn a_local_child_keeps_its_published_parent_after_an_interrupted_tracker_move() 
     assert!(parent.exists());
     assert!(dir.join("2.json").exists());
 }
+
+#[test]
+fn transcript_cost_cache_entries_go_by_age_one_by_one() {
+    let prune = Prune::new();
+    let cache = prune
+        .env
+        .path("cache")
+        .join("agents")
+        .join("transcript-calls");
+    old_file(&cache.join("old.json"), 31);
+    old_file(&cache.join("young.json"), 29);
+
+    let report = prune.run(&["--only", "files"]);
+    assert_eq!(keys(&report, "scratch"), ["transcript-calls/old.json"]);
+    assert!(cache.join("old.json").exists());
+
+    let report = prune.run(&["--only", "files", "--yes"]);
+    assert_eq!(report["deleted"].as_array().unwrap().len(), 1, "{report}");
+    assert!(!cache.join("old.json").exists() && cache.join("young.json").exists());
+}

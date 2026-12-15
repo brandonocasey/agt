@@ -94,6 +94,7 @@ These reports help you find earlier decisions and understand where agent time an
 - `agt secrets` scans repository files for credential patterns without printing matched values.
 - `agt doctor` checks host tools and repository setup, with hints for problems it finds.
 - `agt check run` skips a test or lint command that already passed on the same git tree, recording a pass only if the code did not change during the run.
+- `agt completions <bash|zsh|fish|elvish|powershell>` prints a shell completion script for every command and flag.
 - `agt wait` waits up to a timeout for one condition:
   - a path exists, or a file is non-empty or matches a regex
   - a process is gone, or no running process of this user matches a command-line regex

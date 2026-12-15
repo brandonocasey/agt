@@ -1,6 +1,7 @@
 //! Claude Code and Codex transcripts: where the files are, whose they are, and the records and
 //! turns inside them. `agt sessions` reads them through here for its reports and its index.
 
+pub mod cache;
 mod codex;
 pub mod json;
 mod locate;

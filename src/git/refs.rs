@@ -26,6 +26,7 @@ impl Repo {
     }
 
     pub fn head(&self) -> Result<String> {
+        self.remember_head()?;
         self.ref_fact(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?
             .ok_or_else(|| Error("repository has no commits".into()))
     }
@@ -57,6 +58,7 @@ impl Repo {
     }
 
     pub fn current_branch(&self) -> Result<Option<String>> {
+        self.remember_head()?;
         // Not `--short`: it prints `heads/<name>` when a tag or remote ref has the same name.
         Ok(self
             .ref_fact(&["symbolic-ref", "--quiet", "HEAD"])?

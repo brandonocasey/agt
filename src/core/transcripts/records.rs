@@ -77,42 +77,60 @@ impl Transcript {
         read: impl FnOnce(&mut dyn FnMut(&Value)),
         seen: &mut HashSet<String>,
     ) -> Vec<Call> {
-        let mut calls: IndexMap<String, Call> = IndexMap::new();
-        let mut tools: IndexMap<String, HashSet<String>> = IndexMap::new();
-        let mut anonymous = 0usize;
-        read(&mut |record| {
-            let message = object(record, "message");
-            if text(record, "type") != "assistant"
-                || !truthy(get(message, "usage"))
-                || text(message, "model") == "<synthetic>"
-            {
-                return;
-            }
-            let id = get(message, "id");
-            let name = if truthy(id) {
-                key(id)
-            } else {
-                anonymous += 1;
-                format!("a{anonymous}")
-            };
-            let model = message.get("model").map_or_else(|| "?".into(), display);
-            calls.insert(
-                name.clone(),
-                Call {
-                    usage: get(message, "usage").clone(),
-                    model,
-                    tools: 0,
-                },
-            );
-            let used = tools.entry(name).or_default();
-            if let Some(blocks) = get(message, "content").as_array() {
-                for block in blocks {
-                    if text(block, "type") == "tool_use" {
-                        used.insert(key(get(block, "id")));
-                    }
+        let mut responses = Responses::default();
+        read(&mut |record| responses.take(record));
+        responses.into_calls(seen)
+    }
+}
+
+/// The API responses of the records taken so far, one per response id.
+#[derive(Default)]
+pub struct Responses {
+    calls: IndexMap<String, Call>,
+    tools: IndexMap<String, HashSet<String>>,
+    anonymous: usize,
+}
+
+impl Responses {
+    /// Takes one record. A later record of the same response replaces its usage and model.
+    pub fn take(&mut self, record: &Value) {
+        let message = object(record, "message");
+        if text(record, "type") != "assistant"
+            || !truthy(get(message, "usage"))
+            || text(message, "model") == "<synthetic>"
+        {
+            return;
+        }
+        let id = get(message, "id");
+        let name = if truthy(id) {
+            key(id)
+        } else {
+            self.anonymous += 1;
+            format!("a{}", self.anonymous)
+        };
+        let model = message.get("model").map_or_else(|| "?".into(), display);
+        self.calls.insert(
+            name.clone(),
+            Call {
+                usage: get(message, "usage").clone(),
+                model,
+                tools: 0,
+            },
+        );
+        let used = self.tools.entry(name).or_default();
+        if let Some(blocks) = get(message, "content").as_array() {
+            for block in blocks {
+                if text(block, "type") == "tool_use" {
+                    used.insert(key(get(block, "id")));
                 }
             }
-        });
+        }
+    }
+
+    /// Responses already in `seen` were counted from an earlier file and are left out. The others
+    /// join `seen`.
+    pub fn into_calls(self, seen: &mut HashSet<String>) -> Vec<Call> {
+        let Self { calls, tools, .. } = self;
         calls
             .into_iter()
             .filter(|(name, _)| {
@@ -124,5 +142,38 @@ impl Transcript {
                 call
             })
             .collect()
+    }
+
+    /// The count of records taken without a response id. Each response's id, model and usage.
+    /// Tool counts are not kept.
+    pub fn parts(&self) -> (usize, impl Iterator<Item = (&str, &str, &Value)>) {
+        let calls = self
+            .calls
+            .iter()
+            .map(|(name, call)| (name.as_str(), call.model.as_str(), &call.usage));
+        (self.anonymous, calls)
+    }
+
+    /// Responses continuing from [`Responses::parts`]; their tool counts are zero.
+    pub fn restored(
+        anonymous: usize,
+        calls: impl Iterator<Item = (String, String, Value)>,
+    ) -> Self {
+        let mut responses = Self {
+            anonymous,
+            ..Self::default()
+        };
+        for (name, model, usage) in calls {
+            responses.tools.insert(name.clone(), HashSet::new());
+            responses.calls.insert(
+                name,
+                Call {
+                    usage,
+                    model,
+                    tools: 0,
+                },
+            );
+        }
+        responses
     }
 }

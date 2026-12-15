@@ -2,17 +2,20 @@
 
 use serde_json::{Value, json};
 
-use super::{CONFLICTS, tip};
+use super::{CONFLICTS, Request, tip};
 use crate::core::error::Result;
 use crate::git::Repo;
 use crate::git::base::{candidates, choose};
 
-pub fn run(repo: &Repo, branch: &str, base: Option<&str>) -> Result<(Value, u8)> {
+pub fn run(request: &Request) -> Result<(Value, u8)> {
+    let Request {
+        repo, branch, base, ..
+    } = *request;
     let tip = tip(repo, branch)?;
     let (name, base) = match base {
         Some(base) => (base.to_owned(), repo.commit(base)?),
         None => {
-            let found = candidates(repo, "--base")?;
+            let found = candidates(repo, "--base", request.fetched_default.as_ref())?;
             let (chosen, _) = choose(repo, &found)?;
             let chosen = &found[chosen];
             let name = match &chosen.remote {

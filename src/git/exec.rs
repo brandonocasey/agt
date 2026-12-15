@@ -196,6 +196,49 @@ impl Repo {
         Ok(value)
     }
 
+    /// When this `Repo` remembers refs, it reads HEAD's commit and branch in one call. It keeps
+    /// both, so [`Repo::head`] and [`Repo::current_branch`] cost one git call together. An
+    /// unborn HEAD keeps nothing: each of them then asks as usual.
+    pub(super) fn remember_head(&self) -> Result<()> {
+        let Some(refs) = &self.refs else {
+            return Ok(());
+        };
+        let branch_args = ["symbolic-ref", "--quiet", "HEAD"];
+        let commit_args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+        let branch_key = branch_args.join("\0");
+        let commit_key = commit_args.join("\0");
+        let kept = |key: &str| {
+            refs.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(key)
+        };
+        if kept(&branch_key) || kept(&commit_key) {
+            return Ok(());
+        }
+        let output = self.exec(
+            &["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+            None,
+            &[],
+        )?;
+        if !output.status.success() {
+            return Ok(());
+        }
+        let printed = text(output.stdout)?;
+        let mut lines = printed.lines();
+        if let (Some(commit), Some(symbolic), None) = (lines.next(), lines.next(), lines.next()) {
+            let branch = Some(symbolic)
+                .filter(|name| name.starts_with("refs/heads/"))
+                .map(str::to_owned);
+            // Git prints `HEAD` for the name of a detached HEAD, which has no branch.
+            if branch.is_some() || symbolic == "HEAD" {
+                let mut known = refs.lock().unwrap_or_else(PoisonError::into_inner);
+                known.insert(branch_key, branch);
+                known.insert(commit_key, Some(commit.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
     /// The exit code of `git <args>` (`None` when a signal ended it) and its stderr, for the
     /// commands whose codes mean more than failure.
     pub fn probe(&self, args: &[&str]) -> Result<(Option<i32>, String)> {

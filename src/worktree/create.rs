@@ -236,7 +236,7 @@ fn add_new(
     let (commit, mut info, found) = match base {
         Some(base) => (repo.commit(base)?, json!({"ref": base}), Vec::new()),
         None => {
-            let found = candidates(repo, "--base")?;
+            let found = candidates(repo, "--base", None)?;
             let (chosen, diverged) = choose(repo, &found)?;
             let listed: Vec<Value> = found
                 .iter()
