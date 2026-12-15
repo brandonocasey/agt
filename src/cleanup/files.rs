@@ -75,23 +75,15 @@ fn mtime(meta: &fs::Metadata) -> i64 {
 /// The newest modification time in a tree and its total size. Links count as themselves and
 /// are never followed.
 pub fn measure(path: &Path) -> io::Result<(i64, u64)> {
-    let meta = fs::symlink_metadata(path)?;
-    let (mut newest, mut bytes) = (mtime(&meta), meta.len());
-    if meta.is_dir() {
-        for entry in fs::read_dir(path)? {
-            let (entry_newest, entry_bytes) = measure(&entry?.path())?;
-            newest = newest.max(entry_newest);
-            bytes += entry_bytes;
-        }
-    }
-    Ok((newest, bytes))
+    // Without a cutoff the walk always ends with a measure.
+    Ok(measure_stale(path, None)?.unwrap_or_default())
 }
 
 /// Like [`measure`], but `None` as soon as anything is modified at or after `cutoff`.
-fn measure_stale(path: &Path, cutoff: i64) -> io::Result<Option<(i64, u64)>> {
+fn measure_stale(path: &Path, cutoff: Option<i64>) -> io::Result<Option<(i64, u64)>> {
     let meta = fs::symlink_metadata(path)?;
     let (mut newest, mut bytes) = (mtime(&meta), meta.len());
-    if newest >= cutoff {
+    if cutoff.is_some_and(|cutoff| newest >= cutoff) {
         return Ok(None);
     }
     if meta.is_dir() {
@@ -184,7 +176,9 @@ fn stale_in(
             .collect();
         let cutoff = now - days * clock::SECS_PER_DAY;
         // Big trees take long to read, so the entries are read on several threads.
-        let measured = parallel(&entries, workers(), |path| measure_stale(path, cutoff));
+        let measured = parallel(&entries, workers(), |path| {
+            measure_stale(path, Some(cutoff))
+        });
         for (path, measured) in entries.into_iter().zip(measured) {
             match measured {
                 Ok(Some((newest, bytes))) => found.push(Stale {
