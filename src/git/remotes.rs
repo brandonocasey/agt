@@ -1,5 +1,7 @@
 use super::Repo;
-use crate::core::error::{Error, Result};
+use std::fs;
+
+use crate::core::error::{Error, Result, ctx};
 
 /// A git remote whose URL names a repository on a host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +11,14 @@ pub struct RemoteLocation {
     pub host: String,
     /// `owner/repo`, or a GitLab project path.
     pub repo: String,
+}
+
+/// What `remote` advertised for HEAD and one branch, and the commits one fetch brought in.
+pub struct RemoteTips {
+    /// The default branch HEAD points at, with its commit; `None` when HEAD advertises no symref.
+    pub default: Option<(String, String)>,
+    /// The commit of the asked branch; `None` when the remote lacks it.
+    pub branch: Option<String>,
 }
 
 /// Splits a remote URL into its lowercase host and its `owner/repo` path (GitLab subgroups kept).
@@ -75,6 +85,80 @@ impl Repo {
             refspec,
         ])?;
         self.git(&["rev-parse", "FETCH_HEAD"])
+    }
+
+    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`, then
+    /// fetches both refs with one `fetch`. The commits are the ones the fetch brought in, read
+    /// from FETCH_HEAD before another fetch can replace it.
+    pub fn remote_tips(&self, remote: &str, branch: &str) -> Result<RemoteTips> {
+        let heads = format!("refs/heads/{branch}");
+        let listing = self.git(&[
+            "ls-remote",
+            "--symref",
+            "--end-of-options",
+            remote,
+            "HEAD",
+            &heads,
+        ])?;
+        let default_branch = listing
+            .lines()
+            .find_map(|line| line.strip_prefix("ref: refs/heads/")?.split('\t').next())
+            .map(str::to_owned);
+        let has_branch = listing
+            .lines()
+            .any(|line| line.split_once('\t').is_some_and(|(_, name)| name == heads));
+        let mut wanted: Vec<&str> = Vec::new();
+        if has_branch {
+            wanted.push(branch);
+        }
+        if let Some(default) = &default_branch
+            && !wanted.contains(&default.as_str())
+        {
+            wanted.push(default);
+        }
+        if wanted.is_empty() {
+            return Ok(RemoteTips {
+                default: None,
+                branch: None,
+            });
+        }
+        let refspecs: Vec<String> = wanted
+            .iter()
+            .map(|name| format!("refs/heads/{name}"))
+            .collect();
+        let mut args = vec!["fetch", "--no-tags", "--quiet", "--refmap=", remote];
+        args.extend(refspecs.iter().map(String::as_str));
+        self.git(&args)?;
+        let fetched = fs::read_to_string(self.git_dir()?.join("FETCH_HEAD"))
+            .map_err(ctx("read FETCH_HEAD"))?;
+        let commit_of = |name: &str| {
+            fetched.lines().find_map(|line| {
+                let (commit, rest) = line.split_once('\t')?;
+                let described = rest.split_once('\t')?.1.strip_prefix("branch '")?;
+                (described.split_once("' of ")?.0 == name).then(|| commit.to_owned())
+            })
+        };
+        let missing = |name: &str| {
+            Error(format!(
+                "fetch of {name} from {remote} left no FETCH_HEAD line for it"
+            ))
+        };
+        let branch_commit = if has_branch {
+            Some(commit_of(branch).ok_or_else(|| missing(branch))?)
+        } else {
+            None
+        };
+        let default = match default_branch {
+            Some(name) => {
+                let commit = commit_of(&name).ok_or_else(|| missing(&name))?;
+                Some((name, commit))
+            }
+            None => None,
+        };
+        Ok(RemoteTips {
+            default,
+            branch: branch_commit,
+        })
     }
 
     /// Whether the repository has a remote called `name`, whatever its URL.

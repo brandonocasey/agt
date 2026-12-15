@@ -2,20 +2,32 @@
 
 use serde_json::{Value, json};
 
-use super::{NOT_PUSHED, tip};
+use super::{NOT_PUSHED, Request, tip};
 use crate::core::config::{Config, Kind, RemoteSet};
 use crate::core::error::{Result, fail};
 use crate::forge;
 use crate::forge::landed::Source;
 use crate::forge::select::{Selected, select_tracker};
 use crate::git::Repo;
+use crate::git::base::Candidate;
 use crate::store::model::ReviewState;
 
-pub fn run(repo: &Repo, branch: &str, remote: Option<&str>) -> Result<(Value, u8)> {
+pub fn run(request: &mut Request) -> Result<(Value, u8)> {
+    let Request {
+        repo,
+        branch,
+        remote,
+        wants_default,
+        ..
+    } = *request;
     let (remote, selected) = choose(repo, remote)?;
     let remote = remote.as_str();
     let local = tip(repo, branch)?;
-    let remote_commit = fetch(repo, remote, branch)?;
+    let remote_commit = if wants_default {
+        fetch_with_default(request, remote)?
+    } else {
+        fetch(repo, remote, branch)?
+    };
     let (state, ahead, behind) = match &remote_commit {
         None => ("missing", None, None),
         Some(commit) => {
@@ -97,6 +109,20 @@ fn fetch(repo: &Repo, remote: &str, branch: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     Ok(Some(repo.fetch_commit(remote, &heads)?))
+}
+
+/// Like [`fetch`], and keeps the remote's default branch for `landable` from the same round trips.
+fn fetch_with_default(request: &mut Request, remote: &str) -> Result<Option<String>> {
+    let tips = request
+        .repo
+        .remote_tips(remote, request.branch)
+        .or_else(|error| fail(format!("cannot read {remote}: {error}")))?;
+    request.fetched_default = tips.default.map(|(branch, commit)| Candidate {
+        remote: Some(remote.to_owned()),
+        branch,
+        commit,
+    });
+    Ok(tips.branch)
 }
 
 /// Changed paths in the worktree that has `branch` checked out, else `None`.

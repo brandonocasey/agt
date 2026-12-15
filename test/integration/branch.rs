@@ -499,6 +499,65 @@ fn check_defaults_to_both_and_matches_each_selected_alone() {
     );
 }
 
+/// The `git ls-remote` and `git fetch` calls one `agt branch check <args>` made.
+fn remote_calls(site: &Site, args: &[&str]) -> Vec<String> {
+    let log = site.env.path("remote-calls.log");
+    let path = site.env.git_wrapper(
+        "count-bin",
+        &format!(
+            "case \" $* \" in\n*\" ls-remote \"*) echo ls-remote >> '{0}';;\n*\" fetch \"*) echo fetch >> '{0}';;\nesac\n",
+            log.display()
+        ),
+    );
+    let output = site
+        .env
+        .bin(&site.env.repo)
+        .env("PATH", path)
+        .arg("branch")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output
+            .status
+            .code()
+            .is_some_and(|code| code == 0 || code > 3)
+    );
+    let calls = std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let _ = std::fs::remove_file(log);
+    calls
+}
+
+#[test]
+fn check_makes_one_ls_remote_and_one_fetch_for_both_checks() {
+    let site = Site::new();
+    site.pulls(&[]);
+    site.commit("a");
+    site.env.git(&["push", "-q", "origin", "topic"]);
+    assert_eq!(remote_calls(&site, &["check"]), ["ls-remote", "fetch"]);
+    // A branch the remote lacks costs no more.
+    site.env.git(&["checkout", "-q", "-b", "local-only"]);
+    assert_eq!(remote_calls(&site, &["check"]), ["ls-remote", "fetch"]);
+}
+
+#[test]
+fn check_run_alone_makes_no_more_remote_calls_than_before() {
+    let site = Site::new();
+    site.pulls(&[]);
+    site.env.git(&["push", "-q", "origin", "topic"]);
+    for check in ["pushed", "landable"] {
+        assert_eq!(
+            remote_calls(&site, &["check", "--checks", check]),
+            ["ls-remote", "fetch"],
+            "{check}"
+        );
+    }
+}
+
 /// Adds the remote `name` for the GitHub repository `acme/<repo>`, backed by a bare repository
 /// that has `topic`.
 fn add_tracker_remote(site: &Site, name: &str, repo: &str) {

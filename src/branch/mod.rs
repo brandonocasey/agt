@@ -11,6 +11,7 @@ use crate::core::error::{Result, fail};
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
 use crate::git::Repo;
+use crate::git::base::Candidate;
 
 /// Exit status of `pushed` when the remote branch is not equal to the local one, or its PR/MR
 /// head differs.
@@ -65,18 +66,25 @@ impl Check {
         }
     }
 
-    fn run(
-        self,
-        repo: &Repo,
-        branch: &str,
-        remote: Option<&str>,
-        base: Option<&str>,
-    ) -> Result<(Value, u8)> {
+    fn run(self, request: &mut Request) -> Result<(Value, u8)> {
         match self {
-            Self::Pushed => pushed::run(repo, branch, remote),
-            Self::Landable => landable::run(repo, branch, base),
+            Self::Pushed => pushed::run(request),
+            Self::Landable => landable::run(request),
         }
     }
+}
+
+/// What the checks of one `agt branch check` run share.
+struct Request<'a> {
+    repo: &'a Repo,
+    branch: &'a str,
+    remote: Option<&'a str>,
+    base: Option<&'a str>,
+    /// Set when `landable` will weigh remotes' default branches, so `pushed` reads its own remote
+    /// for them in the same round trips.
+    wants_default: bool,
+    /// The default branch `pushed` fetched from its remote.
+    fetched_default: Option<Candidate>,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
@@ -96,11 +104,19 @@ pub fn run(cli: Cli) -> Result<Output> {
     let branch = branch_of(&repo, branch)?;
     let mut reports = serde_json::Map::new();
     let mut status = 0;
+    let mut request = Request {
+        repo: &repo,
+        branch: &branch,
+        remote: remote.as_deref(),
+        base: base.as_deref(),
+        wants_default: checks.contains(&Check::Landable) && base.is_none(),
+        fetched_default: None,
+    };
     for check in [Check::Pushed, Check::Landable] {
         if !checks.contains(&check) {
             continue;
         }
-        let result = check.run(&repo, &branch, remote.as_deref(), base.as_deref());
+        let result = check.run(&mut request);
         let (report, code) = match result {
             Ok((value, code)) => (json!({"status": code, "report": value}), code),
             Err(error) => (json!({"status": 1, "error": error.to_string()}), 1),
