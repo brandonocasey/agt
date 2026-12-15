@@ -1,5 +1,5 @@
-//! `agt completions <shell>`: a script for each shell, from anywhere, and clap's error for an
-//! unknown one.
+//! `agt completions <shell>` prints a script for each shell, from anywhere. An unknown shell gets
+//! clap's error.
 
 use crate::support::{Env, OutputText};
 

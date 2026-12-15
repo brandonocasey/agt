@@ -1,7 +1,6 @@
-//! A private cache of the API responses in each Claude Code transcript, so a command that prices
-//! a session parses only the bytes appended since its last run. An entry holds what was parsed up
-//! to the last complete line, and is rebuilt whole when the file shrank, was replaced, or no
-//! longer matches the bytes the entry ends at.
+//! A private cache of the API responses in each Claude Code transcript. A command parses only the
+//! bytes appended since the last run. An entry holds what was parsed up to the last complete line.
+//! It is rebuilt whole if the file shrank, was replaced, or the bytes before its offset changed.
 
 use std::collections::HashSet;
 use std::fs::{self, File, Metadata};
@@ -22,7 +21,7 @@ use crate::core::local;
 const VERSION: u32 = 1;
 /// The directory of entries under the agents cache; `agt cleanup` sweeps it.
 pub const DIR: &str = "transcript-calls";
-/// Bytes before an entry's offset that must still match for the file to count as appended to.
+/// Bytes before an entry's offset MUST still match for the file to count as appended.
 const TAIL_BYTES: u64 = 256;
 
 /// What identifies one state of a file.
@@ -81,10 +80,9 @@ fn tail_hash(file: &mut File, end: u64) -> std::io::Result<String> {
 }
 
 impl Transcript {
-    /// The API responses of this transcript for pricing, as `api_calls("", seen)` returns them
-    /// except that tool counts are zero. A Claude Code transcript is read through the cache
-    /// under the agents cache directory; when the cache cannot be used a warning says so and the
-    /// whole file is read.
+    /// The API responses of this transcript, as `api_calls("", seen)` returns them. Tool counts
+    /// are zero. Claude Code transcripts are read through the cache under the agents cache
+    /// directory. If the cache is unusable, a warning says so and the whole file is read.
     pub fn cost_calls(&self, seen: &mut HashSet<String>) -> Vec<Call> {
         if self.harness != Harness::Claude {
             return self.api_calls("", seen);
@@ -100,7 +98,7 @@ impl Transcript {
         }
     }
 
-    /// The responses of this transcript and how many of its bytes were parsed to get them.
+    /// The responses of this transcript and the number of bytes parsed to get them.
     fn cached_responses(&self, dir: &Path) -> Result<(Responses, u64)> {
         let Ok(mut file) = File::open(&self.path) else {
             return Ok((Responses::default(), 0));
@@ -135,7 +133,8 @@ impl Transcript {
             };
             self.save(&entry, &parsed, reader.get_mut());
         }
-        // An unterminated last line counts for this run but is not kept: its writer may not be done.
+        // An unterminated last line counts for this run but is not kept. Its writer may not be
+        // done.
         take_line(&mut responses, &tail.fragment);
         Ok((responses, tail.read))
     }
@@ -182,8 +181,8 @@ impl Transcript {
     }
 }
 
-/// What [`read_lines`] saw: the bytes through the last complete line, all the bytes read, and the
-/// unterminated line after them, if any.
+/// What [`read_lines`] saw: the bytes through the last complete line, and all bytes read. It also
+/// gives any unterminated line after them.
 struct Tail {
     complete_end: u64,
     read: u64,
@@ -240,7 +239,7 @@ fn entry_path(dir: &Path, transcript: &Path) -> PathBuf {
     dir.join(format!("{name}.json"))
 }
 
-/// The entry at `path` when it is a readable regular file of this version for `transcript`.
+/// The entry at `path`, if readable, regular and of this version for `transcript`.
 fn load(path: &Path, transcript: &Path) -> Option<Stored> {
     if !fs::symlink_metadata(path).ok()?.is_file() {
         return None;

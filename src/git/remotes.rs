@@ -87,17 +87,17 @@ impl Repo {
         self.git(&["rev-parse", "FETCH_HEAD"])
     }
 
-    /// Fetches `refspecs` from `remote` into FETCH_HEAD only: no tags, and an empty refmap keeps
-    /// remote-tracking branches where they are.
+    /// Fetches `refspecs` from `remote` into FETCH_HEAD only. It sets no tags. An empty refmap
+    /// keeps remote-tracking branches where they are.
     fn fetch_without_tracking(&self, remote: &str, refspecs: &[&str]) -> Result<()> {
         let mut args = vec!["fetch", "--no-tags", "--quiet", "--refmap=", remote];
         args.extend(refspecs);
         self.git(&args).map(drop)
     }
 
-    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`, then
-    /// fetches both refs with one `fetch`. The commits are the ones the fetch brought in, read
-    /// from FETCH_HEAD before another fetch can replace it.
+    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`. Then
+    /// fetches both refs with one `fetch`. Their commits are read from FETCH_HEAD at once, before
+    /// another fetch replaces it.
     pub fn remote_tips(&self, remote: &str, branch: &str) -> Result<RemoteTips> {
         let heads = format!("refs/heads/{branch}");
         let listing = self.git(&[

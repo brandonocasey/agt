@@ -1,5 +1,5 @@
-//! How many `git` processes the everyday read commands start, counted by a `git` in front of the
-//! real one. Run from a linked worktree, where discovery costs the most.
+//! How many `git` processes the everyday read commands start. A wrapper named `git` in front of
+//! the real one counts them. Run from a linked worktree, where discovery costs the most.
 
 use std::collections::HashSet;
 use std::fs;
@@ -7,7 +7,7 @@ use std::process::Output;
 
 use crate::support::Env;
 
-/// The arguments of every `git` call that `agt <args>` made in a linked worktree on a branch.
+/// The `git` calls that `agt <args>` made from a linked worktree on a branch.
 fn git_calls(args: &[&str]) -> Vec<String> {
     let (output, calls) = run_counted(args, false);
     assert!(
@@ -18,8 +18,8 @@ fn git_calls(args: &[&str]) -> Vec<String> {
     calls
 }
 
-/// Runs `agt <args>` in a linked worktree, on a detached HEAD when `detached`, and returns its
-/// output with the arguments of each `git` call it made.
+/// Runs `agt <args>` in a linked worktree. The worktree is on a detached HEAD when `detached`.
+/// Returns its output and the arguments of each `git` call it made.
 fn run_counted(args: &[&str], detached: bool) -> (Output, Vec<String>) {
     let env = Env::new();
     env.bare_origin("git@github.com:acme/app.git");

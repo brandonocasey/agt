@@ -196,8 +196,8 @@ impl Repo {
         Ok(value)
     }
 
-    /// When this `Repo` remembers refs, reads HEAD's commit and branch in one call and keeps both
-    /// answers, so [`Repo::head`] and [`Repo::current_branch`] cost one git call together. An
+    /// When this `Repo` remembers refs, it reads HEAD's commit and branch in one call. It keeps
+    /// both, so [`Repo::head`] and [`Repo::current_branch`] cost one git call together. An
     /// unborn HEAD keeps nothing: each of them then asks as usual.
     pub(super) fn remember_head(&self) -> Result<()> {
         let Some(refs) = &self.refs else {

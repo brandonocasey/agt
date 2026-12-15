@@ -80,7 +80,7 @@ struct Request<'a> {
     branch: &'a str,
     remote: Option<&'a str>,
     base: Option<&'a str>,
-    /// Set when `landable` will weigh remotes' default branches, so `pushed` reads its own remote
+    /// Set when `landable` needs remotes' default branches. `pushed` then reads its own remote
     /// for them in the same round trips.
     wants_default: bool,
     /// The default branch `pushed` fetched from its remote.

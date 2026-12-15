@@ -1,5 +1,5 @@
-//! How the session index sits on disk: a small manifest, and one shard file per source file, so
-//! a run rewrites only the shards of the sources that changed.
+//! How the session index sits on disk: a manifest, and one shard file per source. A run rewrites
+//! only the shards of changed sources.
 
 use std::collections::HashSet;
 use std::fs;
@@ -23,8 +23,8 @@ const SHARDS: &str = "shards";
 /// The single-document index of older versions, removed once a manifest is written.
 const OLD_INDEX: &str = "index.json";
 
-/// What the index knows: each source file's state in the order the sources were first indexed,
-/// the coverage of the last run, and which states changed since they were read.
+/// What the index knows: each source file's state in the order first indexed. It also records the
+/// coverage of the last run and which states changed.
 pub struct Index {
     pub files: IndexMap<String, FileState>,
     pub coverage: Value,
@@ -115,7 +115,7 @@ fn read_plain(file: &Path, what: &str) -> Result<Option<String>> {
 }
 
 /// The stored index. A manifest that is missing, not valid or from another version gives an empty
-/// index, and a shard that is missing or not valid leaves its source out: both are rebuilt from the
+/// index. A shard that is missing or not valid leaves its source out. Both are rebuilt from the
 /// sources.
 pub fn read_index(directory: &Path) -> Result<Index> {
     let Some(raw) = read_plain(&directory.join(MANIFEST), "session index")? else {
@@ -139,8 +139,8 @@ pub fn read_index(directory: &Path) -> Result<Index> {
     Ok(index)
 }
 
-/// The state stored for each of `sources`, in order, read by several threads: a shard is a file of
-/// its own, and parsing them is most of a run.
+/// The state stored for each of `sources`, in order. Several threads read them. Parsing the shards
+/// is most of a run.
 fn read_shards(directory: &Path, sources: &[String]) -> Result<Vec<Option<FileState>>> {
     let threads = thread::available_parallelism().map_or(1, usize::from);
     let part = sources.len().div_ceil(threads).max(1);
@@ -171,7 +171,7 @@ fn read_shards(directory: &Path, sources: &[String]) -> Result<Vec<Option<FileSt
     Ok(states)
 }
 
-/// The state in the shard of `source`; `None` when the shard is missing or not valid.
+/// The state in `source`'s shard; `None` when it is missing or not valid.
 fn read_shard(directory: &Path, source: &str) -> Result<Option<FileState>> {
     let Some(raw) = read_plain(&shard_path(directory, source), "session index shard")? else {
         return Ok(None);
@@ -182,8 +182,8 @@ fn read_shard(directory: &Path, source: &str) -> Result<Option<FileState>> {
         .map(|shard| shard.state))
 }
 
-/// Writes the shards of the changed sources, then the manifest, and drops the shards of sources
-/// no longer indexed and the old single-document index. A failed cleanup only warns.
+/// Writes the shards of the changed sources, then the manifest. Deletes the shards of sources not
+/// indexed, and the single-document index of older versions. A failed cleanup only warns.
 pub fn write_index(directory: &Path, index: &Index) -> Result<()> {
     let shards = directory.join(SHARDS);
     refuse_link(&shards, "session index shard directory")?;

@@ -69,10 +69,10 @@ enum Only {
     Checks,
     /// agt's own pre-migration backups and unfinished backup copies.
     Backups,
-    /// Long-output copies in `agents/output` untouched for 7 days, and `agents/scratch`, each
+    /// Long-output copies in `agents/output` untouched for 7 days. `agents/scratch`, each
     /// checkout's `.cache/agents/scratch` and Claude Code session scratchpads untouched for 30
-    /// days, and `agents/transcript-calls` entries untouched for 30 days; browser temp profiles in `/tmp`
-    /// untouched for a day (Playwright artifacts and traces: 7 days).
+    /// days. `agents/transcript-calls` entries untouched for 30 days. Browser temp profiles in
+    /// `/tmp` untouched for a day (Playwright artifacts and traces: 7 days).
     Files,
     /// Processes a gone Claude Code session started, a day or more old; browser servers and
     /// pipe-mode browsers after 5 minutes once their parent is gone (adopted by init), with or

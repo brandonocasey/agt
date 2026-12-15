@@ -127,8 +127,8 @@ impl Worktree {
 pub struct Repo {
     root: PathBuf,
     main_checkout: OnceLock<PathBuf>,
-    // Nothing in one agt process moves these paths, so they are read from git once per `Repo`
-    // (by `Repo::discover` or the first call that needs one); a failed read is not kept.
+    // Nothing in one agt process moves these paths. Each `Repo` reads them from git once, on
+    // first use. A failed read is not kept.
     paths: OnceLock<Paths>,
     // Answers about refs, HEAD and config, kept when [`Repo::remembering_refs`] asked for it.
     refs: Option<Mutex<HashMap<String, Option<String>>>>,
@@ -388,9 +388,9 @@ impl Repo {
             .next()
             .ok_or_else(|| Error("git did not report its main checkout".into()))?;
         let root = fs::canonicalize(first.path).map_err(ctx("main checkout is unavailable"))?;
-        // Bare is judged at the main root. From a linked worktree `rev-parse --is-bare-repository`
-        // says `false` even when the main root is bare, so the main entry of the worktree list
-        // tells; from the main checkout itself, `self.is_bare()` above already did.
+        // Bare is judged at the main root. From a linked worktree, `rev-parse --is-bare-repository`
+        // says `false` even when the main root is bare. The main entry of the worktree list tells
+        // instead. From the main checkout, `self.is_bare()` above already did.
         let is_main =
             self.env.is_empty() && fs::canonicalize(&self.root).is_ok_and(|own| own == root);
         if !is_main && (first.bare || !self.owns_main_checkout(&root)?) {

@@ -92,7 +92,7 @@ pub struct Responses {
 }
 
 impl Responses {
-    /// Takes one record; a later record of the same response replaces the earlier usage and model.
+    /// Takes one record. A later record of the same response replaces its usage and model.
     pub fn take(&mut self, record: &Value) {
         let message = object(record, "message");
         if text(record, "type") != "assistant"
@@ -127,8 +127,8 @@ impl Responses {
         }
     }
 
-    /// Responses whose id is in `seen` were counted from an earlier file and are left out; the
-    /// others join `seen`.
+    /// Responses already in `seen` were counted from an earlier file and are left out. The others
+    /// join `seen`.
     pub fn into_calls(self, seen: &mut HashSet<String>) -> Vec<Call> {
         let Self { calls, tools, .. } = self;
         calls
@@ -144,8 +144,8 @@ impl Responses {
             .collect()
     }
 
-    /// The count of records taken without a response id, and each response's id, model and usage,
-    /// which is all [`Responses::restored`] needs to continue; tool counts are not kept.
+    /// The count of records taken without a response id. Each response's id, model and usage.
+    /// Tool counts are not kept.
     pub fn parts(&self) -> (usize, impl Iterator<Item = (&str, &str, &Value)>) {
         let calls = self
             .calls

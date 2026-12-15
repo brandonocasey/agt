@@ -15,7 +15,7 @@ pub struct Candidate {
 
 /// Every remote's live default branch, fetched (unless `--offline`), then the local default branch. `flag` names the
 /// option the caller offers to name the base itself, for the error when none is found. `known`
-/// is a remote's default branch the caller has just fetched; that remote is not asked again.
+/// is a remote's default branch, already fetched. That remote is not asked again.
 pub fn candidates(repo: &Repo, flag: &str, known: Option<&Candidate>) -> Result<Vec<Candidate>> {
     let mut found = Vec::new();
     // Offline, the remotes' tips are not refreshed: the local default branch alone is weighed.

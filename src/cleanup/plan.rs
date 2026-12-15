@@ -501,7 +501,7 @@ impl Plan {
         Ok(())
     }
 
-    /// Adds each of `stale` under `category`, to be deleted once nothing in it changed for `days`.
+    /// Adds each of `stale` under `category`, to delete once nothing in it changed for `days`.
     fn add_stale_files(
         &mut self,
         category: &'static str,

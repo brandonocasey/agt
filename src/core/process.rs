@@ -118,8 +118,8 @@ pub fn poll_until<T, E>(
     }
 }
 
-/// The first pause between checks that a child exited; it doubles up to [`LONGEST_POLL`], 5 ms,
-/// so a command that ends at once is noticed at once.
+/// The first pause between checks that a child exited is 50 microseconds. It doubles up to
+/// [`LONGEST_POLL`], 5 ms.
 const FIRST_POLL: Duration = Duration::from_micros(50);
 const LONGEST_POLL: Duration = Duration::from_millis(5);
 
@@ -148,9 +148,9 @@ fn collect(
     stderr: Receiver<io::Result<Vec<u8>>>,
     deadline: Option<Instant>,
 ) -> io::Result<Captured> {
-    // A command's streams end when it exits, so waiting for them first costs no polling; the
-    // wait for the exit status that follows is short. A child that closes them and runs on, or a
-    // descendant that holds them open, still ends at the deadline.
+    // A command's streams end when it exits, so waiting for them first costs no polling. The
+    // wait for its exit status is short. A child that closes them and keeps running still ends at
+    // the deadline. So does a descendant that holds them open.
     let stdout = receive(stdout, deadline)??;
     let stderr = receive(stderr, deadline)??;
     let status = wait(child, deadline)?;

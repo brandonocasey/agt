@@ -225,8 +225,8 @@ pub fn output(now: i64, warnings: &mut Vec<String>) -> Result<Vec<Stale>> {
     ))
 }
 
-/// Entries of the transcript cost cache untouched for 30 days; a transcript that is read again
-/// rebuilds its entry.
+/// Entries of the transcript cost cache untouched for 30 days. A transcript read again rebuilds
+/// its entry.
 pub fn transcript_costs(now: i64, warnings: &mut Vec<String>) -> Result<Vec<Stale>> {
     let root = own_root(local::agents_cache()?);
     let dir = root.join(transcripts::cache::DIR);

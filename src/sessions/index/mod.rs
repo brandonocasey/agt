@@ -1,5 +1,5 @@
-//! The private session index (`agents/tasks/session-index/`: `manifest.json` and one shard per
-//! source file under `shards/`, version 6) and the `search` command built on it.
+//! The private session index lives in `agents/tasks/session-index/`. It holds `manifest.json` and
+//! one shard per source file under `shards/`, version 6. The `search` command is built on it.
 
 use std::collections::HashMap;
 use std::fs;
