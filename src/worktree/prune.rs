@@ -225,6 +225,7 @@ pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec
             .git(&["ls-files", "-z", "--", path])
             .is_ok_and(|tracked| tracked.is_empty())
     });
+    // `parallel` keeps the item order, so each answer belongs to the checkout at its index.
     let mut untracked = untracked.into_iter();
     found.retain(|_| untracked.next() == Some(true));
     Ok(found)

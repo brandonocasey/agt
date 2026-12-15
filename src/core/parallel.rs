@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Thread count for work that waits on git or the file system. One per core, from 2 to 16.
+/// Thread count for work that waits on git or the file system: one per core, from 2 to 16.
 pub fn workers() -> usize {
     std::thread::available_parallelism()
         .map_or(4, usize::from)

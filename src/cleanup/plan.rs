@@ -99,8 +99,7 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// Places that could not be read, so their contents are missing from the plan.
     pub warnings: Vec<String>,
-    /// One `Repo` per main checkout under the roots and of the current repository. Each caches
-    /// its main checkout and common dir.
+    /// One `Repo` per main checkout under the roots and of the current repository.
     repos: Option<Vec<Repo>>,
 }
 
@@ -629,8 +628,8 @@ fn review_reason(target: &Target) -> String {
     }
 }
 
-/// One `Repo` per distinct main checkout of `roots`, in their order. Git is asked on several
-/// threads. A root with no usable main checkout is left out.
+/// One `Repo` per distinct main checkout of `roots`, in their order. A root without one is
+/// left out.
 fn main_checkouts(roots: Vec<PathBuf>) -> Vec<Repo> {
     let repos: Vec<Repo> = roots.into_iter().map(Repo::at).collect();
     let mains = parallel(&repos, workers(), |repo| repo.main_checkout_root().ok());
