@@ -71,7 +71,7 @@ enum Only {
     Backups,
     /// Long-output copies in `agents/output` untouched for 7 days, and `agents/scratch`, each
     /// checkout's `.cache/agents/scratch` and Claude Code session scratchpads untouched for 30
-    /// days; browser temp profiles in `/tmp`
+    /// days, and `agents/transcript-calls` entries untouched for 30 days; browser temp profiles in `/tmp`
     /// untouched for a day (Playwright artifacts and traces: 7 days).
     Files,
     /// Processes a gone Claude Code session started, a day or more old; browser servers and
@@ -202,6 +202,7 @@ fn build_plan(kinds: &[Only], now: i64) -> Result<(plan::Plan, Option<Vec<manual
     if only(Only::Files) {
         plan.output(now)?;
         plan.scratch(now)?;
+        plan.transcript_costs(now)?;
         plan.browser_profiles(now)?;
     }
     if only(Only::Processes) {

@@ -507,6 +507,26 @@ impl Plan {
         Ok(())
     }
 
+    /// Transcript cost cache entries untouched for 30 days, listed as `scratch`.
+    pub fn transcript_costs(&mut self, now: i64) -> Result<()> {
+        for stale in files::transcript_costs(now, &mut self.warnings)? {
+            let reason = files::reason(&stale, now, SCRATCH_DAYS);
+            self.add(
+                "scratch",
+                stale.path,
+                stale.key,
+                reason,
+                stale.bytes,
+                Action::Files {
+                    root: stale.root,
+                    days: SCRATCH_DAYS,
+                    harness: false,
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// Scratch, checkout scratch and harness session directories untouched for 30 days.
     pub fn scratch(&mut self, now: i64) -> Result<()> {
         let harness = files::harness_roots()?;

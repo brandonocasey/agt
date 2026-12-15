@@ -355,17 +355,17 @@ impl Costs {
     /// The model, context tokens and cost from the session's transcripts. When they or the price
     /// file cannot be read the cost stays `null` and the first such failure is warned about.
     fn spend(&mut self, session: Option<&str>, home: &Path) -> Spend {
-        let Some(session) = session.filter(|session| !session_files(home, session).is_empty())
-        else {
+        let found = session
+            .map(|session| session_files(home, session))
+            .unwrap_or_default();
+        if found.is_empty() {
             return Spend::default();
-        };
+        }
         let prices = self
             .prices
             .get_or_insert_with(|| Prices::load().map_err(|error| error.0));
         let spend = match prices {
-            Ok(prices) => session_cost(session, prices)
-                .map(into_spend)
-                .map_err(|error| error.0),
+            Ok(prices) => Ok(into_spend(session_cost(found, prices))),
             Err(error) => Err(error.clone()),
         };
         spend.unwrap_or_else(|error| {

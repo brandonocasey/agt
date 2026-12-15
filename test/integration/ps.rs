@@ -197,6 +197,43 @@ fn a_session_shows_its_place_model_context_and_cost() {
     assert!(table.contains("32.0k"), "{table}");
 }
 
+/// The cost fields of a row, which do not depend on when `ps` ran.
+fn spend_of(row: &Value) -> Value {
+    json!({
+        "model": row["model"],
+        "context_tokens": row["context_tokens"],
+        "usd": row["usd"],
+        "unpriced_calls": row["unpriced_calls"],
+    })
+}
+
+#[test]
+fn a_cached_transcript_prices_the_same_as_a_fresh_read_before_and_after_it_grows() {
+    let (env, tree) = repo_with_worktree();
+    let busy = Proc::sleep("sleep", &tree);
+    record(
+        &env,
+        busy.pid(),
+        &proc_start(busy.pid()),
+        json!({ "name": "builder", "cwd": tree, "status": "busy", "statusUpdatedAt": now_millis() }),
+    );
+    let session = format!("sess-{}", busy.pid());
+    let cache = env.path("cache/agents/transcript-calls");
+    let spend = |env: &Env| spend_of(row(&rows(env), busy.pid()));
+    let mut lines = vec![call("m1", "claude-opus-4-8", 1000, 20000, 500)];
+    transcript(&env, &session, &lines);
+    let first = spend(&env);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    assert_eq!(spend(&env), first, "a cached read matches the first one");
+
+    lines.push(call("m2", "claude-opus-4-8", 2000, 30000, 1000));
+    transcript(&env, &session, &lines);
+    let grown = spend(&env);
+    assert_ne!(grown, first);
+    fs::remove_dir_all(&cache).unwrap();
+    assert_eq!(spend(&env), grown, "a read without a cache matches");
+}
+
 #[test]
 fn only_records_of_running_processes_count_and_busy_sessions_sort_first() {
     let env = Env::new();

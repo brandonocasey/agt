@@ -11,7 +11,7 @@ use crate::core::error::{Result, fail};
 use crate::core::local;
 use crate::core::output;
 use crate::core::transcripts::json::{tail, text};
-use crate::core::transcripts::{Call, session_files};
+use crate::core::transcripts::{Call, Transcript};
 use crate::sessions::Scope;
 use crate::sessions::fmt::{self, grouped, round, tok};
 use crate::sessions::prices::{Parts, Prices, USAGE_KEYS, context, tokens};
@@ -224,17 +224,13 @@ pub struct SessionCost {
     pub last: Option<(String, i64)>,
 }
 
-/// The cost of the session with this full id, across its transcripts and its subagents'.
-pub fn session_cost(session: &str, prices: &Prices) -> Result<SessionCost> {
+/// The cost of a session across its transcripts and its subagents', as `session_files` found them.
+pub fn session_cost(found: Vec<Transcript>, prices: &Prices) -> SessionCost {
     let mut seen = HashSet::new();
     let mut cost = SessionCost::default();
     let mut group = Group::default();
-    let found = session_files(&local::home()?, session);
-    if found.is_empty() {
-        return fail(format!("session {session} has no transcripts"));
-    }
     for transcript in found {
-        let calls = transcript.api_calls("", &mut seen);
+        let calls = transcript.cost_calls(&mut seen);
         if transcript.agent == "main"
             && let Some(call) = calls.last()
         {
@@ -249,7 +245,7 @@ pub fn session_cost(session: &str, prices: &Prices) -> Result<SessionCost> {
     }
     cost.calls = group.calls;
     cost.tokens = group.tokens;
-    Ok(cost)
+    cost
 }
 
 /// A Claude Code project directory name under the home directory as `~/<rest>`.

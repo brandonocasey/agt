@@ -729,6 +729,9 @@ for the whole period, so a task that is still writing keeps all of its files:
   left out when git tracks a file under that path. Anyone can commit a link, so here
   `.cache`, `.cache/agents` and `scratch` must be real directories of this user too; a link
   is skipped with a warning.
+- `scratch` category, transcript cost cache: entries of `$XDG_CACHE_HOME/agents/transcript-calls`
+  untouched for 30 days. `agt ps` keeps one per Claude Code transcript so that it parses only
+  what was appended since its last run; a transcript that is read again rebuilds its entry.
 - `scratch` category, browser temp directories: `puppeteer_dev_chrome_profile-*` and the
   `playwright_{chromium,firefox,webkit}dev_profile-*` profiles untouched for 1 day, and
   `playwright-artifacts-*` and `playwright-tracing-*` untouched for 7 days, in `/tmp` (and
@@ -2022,7 +2025,9 @@ pid is not listed. A row has `pid`, `name`, `kind`, `status` as Claude Code wrot
 records with `waiting`, such as `dialog open`), `cwd`, `repository` (the main checkout), `branch`,
 `worktree` (the linked worktree holding `cwd`, else `null`), `session`, and from the session's
 transcripts `model` and `context_tokens` of the last call of the main agent and `usd` spent so far,
-subagents included. `usd` is `null` when neither price source lists any of the
+subagents included (read through a private cache per transcript under
+`$XDG_CACHE_HOME/agents/transcript-calls`, so a run parses only the bytes appended since the last one;
+`agt cleanup --only files` drops entries untouched for 30 days). `usd` is `null` when neither price source lists any of the
 session's models. It is also `null` when the file cannot be read. One warning goes to stderr, and the
 agents are still listed. `unpriced_calls` counts calls to models neither source lists. The table shows `unpriced` then, and `12.34+` for a
 partial sum. `--json` prints `{"agents": [...]}`.

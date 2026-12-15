@@ -14,6 +14,7 @@ use crate::core::error::{Error, Result};
 use crate::core::harness;
 use crate::core::local;
 use crate::core::parallel::{parallel, workers};
+use crate::core::transcripts;
 use crate::store::prune::Removal;
 
 pub const OUTPUT_DAYS: i64 = 7;
@@ -218,6 +219,21 @@ pub fn output(now: i64, warnings: &mut Vec<String>) -> Result<Vec<Stale>> {
         &root,
         std::slice::from_ref(&root),
         OUTPUT_DAYS,
+        now,
+        |path| relative(&root, path),
+        warnings,
+    ))
+}
+
+/// Entries of the transcript cost cache untouched for 30 days; a transcript that is read again
+/// rebuilds its entry.
+pub fn transcript_costs(now: i64, warnings: &mut Vec<String>) -> Result<Vec<Stale>> {
+    let root = own_root(local::agents_cache()?);
+    let dir = root.join(transcripts::cache::DIR);
+    Ok(stale_in(
+        &root,
+        &[dir],
+        SCRATCH_DAYS,
         now,
         |path| relative(&root, path),
         warnings,
