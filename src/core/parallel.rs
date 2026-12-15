@@ -1,10 +1,9 @@
-//! Bounded worker threads for work that mostly waits on subprocesses.
+//! Bounded worker threads for work that mostly waits on subprocesses or the file system.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Threads for work that waits on local subprocesses such as git: one per core, at least 2 and
-/// at most 16.
+/// Thread count for work that waits on git or the file system. One per core, from 2 to 16.
 pub fn workers() -> usize {
     std::thread::available_parallelism()
         .map_or(4, usize::from)

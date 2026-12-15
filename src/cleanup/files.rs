@@ -87,8 +87,7 @@ pub fn measure(path: &Path) -> io::Result<(i64, u64)> {
     Ok((newest, bytes))
 }
 
-/// Like [`measure`] for a tree with nothing modified at or after `cutoff`. `None` as soon as
-/// something newer is found: such a tree is never planned, so the rest of it is not read.
+/// Like [`measure`], but `None` as soon as anything is modified at or after `cutoff`.
 fn measure_stale(path: &Path, cutoff: i64) -> io::Result<Option<(i64, u64)>> {
     let meta = fs::symlink_metadata(path)?;
     let (mut newest, mut bytes) = (mtime(&meta), meta.len());

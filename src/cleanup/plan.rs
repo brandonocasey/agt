@@ -99,8 +99,8 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// Places that could not be read, so their contents are missing from the plan.
     pub warnings: Vec<String>,
-    /// One `Repo` per main checkout under the roots and of the current repository, resolved
-    /// once: each keeps git's answers, so the stores of every namespace reuse them.
+    /// One `Repo` per main checkout under the roots and of the current repository. Each caches
+    /// its main checkout and common dir.
     repos: Option<Vec<Repo>>,
 }
 
@@ -110,8 +110,7 @@ fn size(path: &std::path::Path) -> u64 {
 }
 
 impl Plan {
-    /// The global store of `namespace`, then the one of each repository under the roots and of
-    /// the current repository.
+    /// The global store of `namespace`, then one per repository in `repos`.
     fn stores(&mut self, namespace: Namespace) -> Result<Vec<Store>> {
         let mut found = vec![Store::open(namespace)?];
         if self.repos.is_none() {
@@ -631,7 +630,7 @@ fn review_reason(target: &Target) -> String {
 }
 
 /// One `Repo` per distinct main checkout of `roots`, in their order. Git is asked on several
-/// threads; a root with no usable main checkout is left out.
+/// threads. A root with no usable main checkout is left out.
 fn main_checkouts(roots: Vec<PathBuf>) -> Vec<Repo> {
     let repos: Vec<Repo> = roots.into_iter().map(Repo::at).collect();
     let mains = parallel(&repos, workers(), |repo| repo.main_checkout_root().ok());

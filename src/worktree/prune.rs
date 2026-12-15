@@ -199,8 +199,8 @@ fn current_repository(warnings: &mut Vec<String>) -> Option<PathBuf> {
     }
 }
 
-/// Every checkout, main and linked, of [`repositories_and_current`] that has `path` on disk
-/// and where git tracks nothing under it.
+/// Main and linked checkouts of [`repositories_and_current`] with `path` on disk and nothing
+/// tracked under it.
 pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec<PathBuf>> {
     let roots = repositories_and_current(warnings)?;
     let mut found: Vec<PathBuf> = parallel(&roots, workers(), |root| Repo::at(root).worktrees())
