@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::core::error::Result;
+use crate::core::parallel::{parallel, workers};
 use crate::git::{CommitInfo, LogEntry, Repo};
 use crate::store::model::{CommitPatch, ImportedRecord, PassKind, Target, TargetKind};
 
@@ -727,19 +728,22 @@ pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str) -> Result<Option<String>
     }
     let heads: Vec<&str> = candidates.iter().map(|candidate| candidate.head).collect();
     let reachable = ctx.repo.ancestors_of(head, &heads)?;
+    candidates.retain(|candidate| reachable.contains(candidate.head));
+    // Each check is one git call, so they run on several threads.
+    let descends = parallel(&candidates, workers(), |candidate| {
+        match candidate.must_descend_from {
+            // A reachable commit exists, so one that is its own required ancestor needs no check.
+            Some(earlier) if earlier != candidate.head => {
+                ctx.repo.is_ancestor(earlier, candidate.head)
+            }
+            _ => Ok(true),
+        }
+    });
     let mut eligible: Vec<&str> = Vec::new();
-    for candidate in &candidates {
-        if !reachable.contains(candidate.head) {
-            continue;
+    for (candidate, descends) in candidates.iter().zip(descends) {
+        if descends? {
+            eligible.push(candidate.head);
         }
-        // A reachable commit exists, so one that is its own required ancestor needs no check.
-        if let Some(earlier) = candidate.must_descend_from
-            && earlier != candidate.head
-            && !ctx.repo.is_ancestor(earlier, candidate.head)?
-        {
-            continue;
-        }
-        eligible.push(candidate.head);
     }
     // A candidate that another descends from is never the nearest. Count distance only for the
     // rest.

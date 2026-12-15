@@ -303,8 +303,21 @@ impl Repo {
         Ok(self.common_dir.get_or_init(|| dir).clone())
     }
 
-    fn is_bare(&self) -> Result<bool> {
-        Ok(self.git(&["rev-parse", "--is-bare-repository"])? == "true")
+    /// Whether the repository is bare, and its absolute common dir, from one git call.
+    fn bare_and_common_dir(&self) -> Result<(bool, String)> {
+        let printed = self.git(&[
+            "rev-parse",
+            "--is-bare-repository",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])?;
+        let (bare, dir) = printed
+            .split_once('\n')
+            .ok_or_else(|| Error(format!("git rev-parse printed {printed}")))?;
+        Ok((
+            bare == "true",
+            self.common_dir.get_or_init(|| dir.to_owned()).clone(),
+        ))
     }
 
     /// Every worktree of the repository; the first is the main checkout.
@@ -320,7 +333,8 @@ impl Repo {
         if let Some(root) = self.main_checkout.get() {
             return Ok(root.clone());
         }
-        if self.is_bare()? {
+        let (bare, common) = self.bare_and_common_dir()?;
+        if bare {
             return fail("repository-local state requires a non-bare main checkout");
         }
         let first = self
@@ -329,12 +343,17 @@ impl Repo {
             .next()
             .ok_or_else(|| Error("git did not report its main checkout".into()))?;
         let root = fs::canonicalize(first.path).map_err(ctx("main checkout is unavailable"))?;
-        let main = Self::at(&root);
-        if main.is_bare()?
-            || fs::canonicalize(main.common_dir()?).map_err(ctx("resolve main git directory"))?
-                != fs::canonicalize(self.common_dir()?).map_err(ctx("resolve git directory"))?
-        {
-            return fail("main checkout does not belong to this repository");
+        // Asked from the main checkout itself, git has already answered for it.
+        let is_main =
+            self.env.is_empty() && fs::canonicalize(&self.root).is_ok_and(|own| own == root);
+        if !is_main {
+            let (main_bare, main_common) = Self::at(&root).bare_and_common_dir()?;
+            if main_bare
+                || fs::canonicalize(main_common).map_err(ctx("resolve main git directory"))?
+                    != fs::canonicalize(common).map_err(ctx("resolve git directory"))?
+            {
+                return fail("main checkout does not belong to this repository");
+            }
         }
         let _ = self.main_checkout.set(root.clone());
         Ok(root)

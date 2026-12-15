@@ -42,4 +42,4 @@ lto = "fat"
 strip = true
 opt-level = 3
 panic = "abort"
-codegen-units = 16
+codegen-units = 1

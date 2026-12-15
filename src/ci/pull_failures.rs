@@ -10,10 +10,10 @@ use crate::forge::transport::TransportError;
 use crate::forge::{forgejo, github};
 use crate::store::model::Forge;
 
-use super::api::parallel;
 use super::specs::parse_github_specs;
 use super::table::{Out, table};
 use super::target::{Resolved, actions_url, forgejo_job_path};
+use crate::core::parallel::parallel;
 
 /// Jobs whose logs are read at once.
 const LOG_THREADS: usize = 8;

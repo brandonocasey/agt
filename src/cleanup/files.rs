@@ -13,6 +13,7 @@ use crate::core::env;
 use crate::core::error::{Error, Result};
 use crate::core::harness;
 use crate::core::local;
+use crate::core::parallel::{parallel, workers};
 use crate::store::prune::Removal;
 
 pub const OUTPUT_DAYS: i64 = 7;
@@ -74,16 +75,27 @@ fn mtime(meta: &fs::Metadata) -> i64 {
 /// The newest modification time in a tree and its total size. Links count as themselves and
 /// are never followed.
 pub fn measure(path: &Path) -> io::Result<(i64, u64)> {
+    // Without a cutoff the walk always ends with a measure.
+    Ok(measure_stale(path, None)?.unwrap_or_default())
+}
+
+/// Like [`measure`], but `None` as soon as anything is modified at or after `cutoff`.
+fn measure_stale(path: &Path, cutoff: Option<i64>) -> io::Result<Option<(i64, u64)>> {
     let meta = fs::symlink_metadata(path)?;
     let (mut newest, mut bytes) = (mtime(&meta), meta.len());
+    if cutoff.is_some_and(|cutoff| newest >= cutoff) {
+        return Ok(None);
+    }
     if meta.is_dir() {
         for entry in fs::read_dir(path)? {
-            let (entry_newest, entry_bytes) = measure(&entry?.path())?;
+            let Some((entry_newest, entry_bytes)) = measure_stale(&entry?.path(), cutoff)? else {
+                return Ok(None);
+            };
             newest = newest.max(entry_newest);
             bytes += entry_bytes;
         }
     }
-    Ok((newest, bytes))
+    Ok(Some((newest, bytes)))
 }
 
 /// A real directory, not a link, owned by this user. `/tmp/claude-<uid>` may be made by
@@ -158,21 +170,25 @@ fn stale_in(
                 continue;
             }
         };
-        for path in entries {
-            if path.file_name().is_some_and(|name| name == ".keep") {
-                continue;
-            }
-            match measure(&path) {
-                Ok((newest, bytes)) if now - newest > days * clock::SECS_PER_DAY => {
-                    found.push(Stale {
-                        key: key(&path),
-                        root: root.to_path_buf(),
-                        path,
-                        newest,
-                        bytes,
-                    })
-                }
-                Ok(_) => {}
+        let entries: Vec<PathBuf> = entries
+            .into_iter()
+            .filter(|path| path.file_name().is_none_or(|name| name != ".keep"))
+            .collect();
+        let cutoff = now - days * clock::SECS_PER_DAY;
+        // Big trees take long to read, so the entries are read on several threads.
+        let measured = parallel(&entries, workers(), |path| {
+            measure_stale(path, Some(cutoff))
+        });
+        for (path, measured) in entries.into_iter().zip(measured) {
+            match measured {
+                Ok(Some((newest, bytes))) => found.push(Stale {
+                    key: key(&path),
+                    root: root.to_path_buf(),
+                    path,
+                    newest,
+                    bytes,
+                }),
+                Ok(None) => {}
                 // Something deleted it while we looked; there is nothing left to plan.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => warnings.push(format!("{}: {error}", path.display())),

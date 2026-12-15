@@ -9,9 +9,10 @@ use serde_json::Value;
 use crate::core::error::{Result, fail};
 use crate::core::text::prefix;
 
-use super::api::{Jobs, Project, RUNNING, id_text, parallel};
+use super::api::{Jobs, Project, RUNNING, id_text};
 use super::specs::{family, parse_specs};
 use super::table::{Out, table};
+use crate::core::parallel::parallel;
 use crate::core::transcripts::json::text;
 
 /// `(state, final, job)` of a spec: whether it failed or only flaked, whether it failed in the

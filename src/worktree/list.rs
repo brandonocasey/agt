@@ -6,6 +6,7 @@ use super::roots;
 use crate::core::agents;
 use crate::core::error::Result;
 use crate::core::output::Output;
+use crate::core::parallel::{parallel, workers};
 use crate::git::Repo;
 
 #[derive(Args)]
@@ -42,9 +43,14 @@ pub fn run(cli: Cli) -> Result<Output> {
 fn rows_of(repo: &Repo, live: &[agents::Live]) -> Result<Vec<Value>> {
     let entries = repo.worktrees()?;
     let default = repo.default_branch_ref()?;
+    // Each row costs several git calls, so the worktrees are read on several threads.
+    let linked = &entries[1.min(entries.len())..];
+    let described = parallel(linked, workers(), |entry| {
+        describe(repo, entry, default.as_ref())
+    });
     let mut rows = Vec::new();
-    for entry in entries.iter().skip(1) {
-        let mut row = describe(repo, entry, default.as_ref())?;
+    for (entry, row) in linked.iter().zip(described) {
+        let mut row = row?;
         row["repository"] = json!(entries[0].path);
         row["agents"] = agents_in(live, &entry.path);
         rows.push(row);
