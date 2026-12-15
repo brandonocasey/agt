@@ -3,7 +3,7 @@
 
 use crate::core::error::{Error, Result, fail};
 use crate::forge::auto::Offline;
-use crate::git::Repo;
+use crate::git::{Repo, symref_default_branch};
 
 /// The default branch of one remote (fetched just now) or of this repository.
 #[derive(Clone)]
@@ -33,9 +33,7 @@ pub fn candidates(repo: &Repo, flag: &str, known: Option<&Candidate>) -> Result<
         let heads = repo
             .git(&["ls-remote", "--symref", remote, "HEAD"])
             .map_err(named)?;
-        let branch = heads
-            .lines()
-            .find_map(|line| line.strip_prefix("ref: refs/heads/")?.split('\t').next())
+        let branch = symref_default_branch(&heads)
             .ok_or_else(|| Error(format!("remote {remote}: no default branch advertised")))?;
         let commit = repo
             .fetch_commit(remote, &format!("refs/heads/{branch}"))

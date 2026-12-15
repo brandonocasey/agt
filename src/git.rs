@@ -17,8 +17,8 @@ mod tests;
 pub(crate) mod worktrees;
 
 pub use refs::{branch_name, local_branch_name};
-pub use remotes::RemoteLocation;
 use remotes::remote_key;
+pub use remotes::{RemoteLocation, symref_default_branch};
 
 use crate::core::cwd;
 use crate::core::error::{Error, Result, ctx, fail};
@@ -388,27 +388,31 @@ impl Repo {
             .next()
             .ok_or_else(|| Error("git did not report its main checkout".into()))?;
         let root = fs::canonicalize(first.path).map_err(ctx("main checkout is unavailable"))?;
-        if !self.owns_main_checkout(&root)? {
+        // Bare is judged at the main root. From a linked worktree `rev-parse --is-bare-repository`
+        // says `false` even when the main root is bare, so the main entry of the worktree list
+        // tells; from the main checkout itself, `self.is_bare()` above already did.
+        let is_main =
+            self.env.is_empty() && fs::canonicalize(&self.root).is_ok_and(|own| own == root);
+        if !is_main && (first.bare || !self.owns_main_checkout(&root)?) {
             return fail("main checkout does not belong to this repository");
         }
         let _ = self.main_checkout.set(root.clone());
         Ok(root)
     }
 
-    /// Whether the work tree at `root` is the main checkout of this repository: not bare, and its
-    /// git directory is this one's common dir. A `.git` directory answers that without asking git;
-    /// otherwise git is asked from `root`. Bare is a setting the checkouts share.
+    /// Whether the main checkout at `root` has this one's common dir. A `.git` directory answers
+    /// that without asking git; otherwise git is asked from `root`.
     fn owns_main_checkout(&self, root: &Path) -> Result<bool> {
         let git_dir = root.join(".git");
-        let (bare, main_common) = if git_dir.is_dir() {
-            (self.is_bare()?, git_dir)
+        let main_common = if git_dir.is_dir() {
+            git_dir
         } else {
-            let main = Self::at(root);
-            (main.is_bare()?, PathBuf::from(main.common_dir()?))
+            PathBuf::from(Self::at(root).common_dir()?)
         };
-        Ok(!bare
-            && fs::canonicalize(main_common).map_err(ctx("resolve main git directory"))?
-                == fs::canonicalize(self.common_dir()?).map_err(ctx("resolve git directory"))?)
+        Ok(
+            fs::canonicalize(main_common).map_err(ctx("resolve main git directory"))?
+                == fs::canonicalize(self.common_dir()?).map_err(ctx("resolve git directory"))?,
+        )
     }
 
     pub fn repo_key(&self) -> Result<String> {

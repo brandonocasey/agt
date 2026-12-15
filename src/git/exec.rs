@@ -197,8 +197,8 @@ impl Repo {
     }
 
     /// When this `Repo` remembers refs, reads HEAD's commit and branch in one call and keeps both
-    /// answers, so [`Repo::head`] and [`Repo::current_branch`] cost one git call together. A
-    /// detached or unborn HEAD keeps nothing: each of them then asks as usual.
+    /// answers, so [`Repo::head`] and [`Repo::current_branch`] cost one git call together. An
+    /// unborn HEAD keeps nothing: each of them then asks as usual.
     pub(super) fn remember_head(&self) -> Result<()> {
         let Some(refs) = &self.refs else {
             return Ok(());
@@ -225,12 +225,16 @@ impl Repo {
         }
         let printed = text(output.stdout)?;
         let mut lines = printed.lines();
-        if let (Some(commit), Some(branch), None) = (lines.next(), lines.next(), lines.next())
-            && branch.starts_with("refs/heads/")
-        {
-            let mut known = refs.lock().unwrap_or_else(PoisonError::into_inner);
-            known.insert(branch_key, Some(branch.to_owned()));
-            known.insert(commit_key, Some(commit.to_owned()));
+        if let (Some(commit), Some(symbolic), None) = (lines.next(), lines.next(), lines.next()) {
+            let branch = Some(symbolic)
+                .filter(|name| name.starts_with("refs/heads/"))
+                .map(str::to_owned);
+            // Git prints `HEAD` for the name of a detached HEAD, which has no branch.
+            if branch.is_some() || symbolic == "HEAD" {
+                let mut known = refs.lock().unwrap_or_else(PoisonError::into_inner);
+                known.insert(branch_key, branch);
+                known.insert(commit_key, Some(commit.to_owned()));
+            }
         }
         Ok(())
     }

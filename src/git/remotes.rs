@@ -21,6 +21,13 @@ pub struct RemoteTips {
     pub branch: Option<String>,
 }
 
+/// The default branch an `ls-remote --symref <remote> HEAD` listing advertises.
+pub fn symref_default_branch(listing: &str) -> Option<&str> {
+    listing
+        .lines()
+        .find_map(|line| line.strip_prefix("ref: refs/heads/")?.split('\t').next())
+}
+
 /// Splits a remote URL into its lowercase host and its `owner/repo` path (GitLab subgroups kept).
 fn split_remote(url: &str) -> Option<(String, String)> {
     let (authority, path) = match url.split_once("://") {
@@ -76,15 +83,16 @@ impl Repo {
     /// keeps the fetch from moving remote-tracking branches; FETCH_HEAD is read at once so a
     /// later fetch cannot change it.
     pub fn fetch_commit(&self, remote: &str, refspec: &str) -> Result<String> {
-        self.git(&[
-            "fetch",
-            "--no-tags",
-            "--quiet",
-            "--refmap=",
-            remote,
-            refspec,
-        ])?;
+        self.fetch_without_tracking(remote, &[refspec])?;
         self.git(&["rev-parse", "FETCH_HEAD"])
+    }
+
+    /// Fetches `refspecs` from `remote` into FETCH_HEAD only: no tags, and an empty refmap keeps
+    /// remote-tracking branches where they are.
+    fn fetch_without_tracking(&self, remote: &str, refspecs: &[&str]) -> Result<()> {
+        let mut args = vec!["fetch", "--no-tags", "--quiet", "--refmap=", remote];
+        args.extend(refspecs);
+        self.git(&args).map(drop)
     }
 
     /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`, then
@@ -100,10 +108,7 @@ impl Repo {
             "HEAD",
             &heads,
         ])?;
-        let default_branch = listing
-            .lines()
-            .find_map(|line| line.strip_prefix("ref: refs/heads/")?.split('\t').next())
-            .map(str::to_owned);
+        let default_branch = symref_default_branch(&listing).map(str::to_owned);
         let has_branch = listing
             .lines()
             .any(|line| line.split_once('\t').is_some_and(|(_, name)| name == heads));
@@ -126,9 +131,8 @@ impl Repo {
             .iter()
             .map(|name| format!("refs/heads/{name}"))
             .collect();
-        let mut args = vec!["fetch", "--no-tags", "--quiet", "--refmap=", remote];
-        args.extend(refspecs.iter().map(String::as_str));
-        self.git(&args)?;
+        let refspecs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
+        self.fetch_without_tracking(remote, &refspecs)?;
         let fetched = fs::read_to_string(self.git_dir()?.join("FETCH_HEAD"))
             .map_err(ctx("read FETCH_HEAD"))?;
         let commit_of = |name: &str| {
