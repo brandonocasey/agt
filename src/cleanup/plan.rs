@@ -11,6 +11,8 @@ use crate::check::prune::Entry;
 use crate::core::agents::Proc;
 use crate::core::clock;
 use crate::core::error::Result;
+use crate::core::parallel::{parallel, workers};
+use crate::git::Repo;
 use crate::issue::prune::{parents, prunable};
 use crate::review::commands::prune::expired;
 use crate::store::issues::{Issue, TRACKER_FILE};
@@ -97,6 +99,9 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// Places that could not be read, so their contents are missing from the plan.
     pub warnings: Vec<String>,
+    /// One `Repo` per main checkout under the roots and of the current repository, resolved
+    /// once: each keeps git's answers, so the stores of every namespace reuse them.
+    repos: Option<Vec<Repo>>,
 }
 
 /// A file's own size; a link counts as the link, never what it points at.
@@ -105,6 +110,20 @@ fn size(path: &std::path::Path) -> u64 {
 }
 
 impl Plan {
+    /// The global store of `namespace`, then the one of each repository under the roots and of
+    /// the current repository.
+    fn stores(&mut self, namespace: Namespace) -> Result<Vec<Store>> {
+        let mut found = vec![Store::open(namespace)?];
+        if self.repos.is_none() {
+            let roots = crate::worktree::prune::repositories_and_current(&mut self.warnings)?;
+            self.repos = Some(main_checkouts(roots));
+        }
+        for repo in self.repos.iter().flatten() {
+            found.push(Store::inspect_repo(namespace, repo)?);
+        }
+        Ok(found)
+    }
+
     fn add(
         &mut self,
         category: &'static str,
@@ -152,7 +171,7 @@ impl Plan {
     /// Reviews past the review rule, in every repository, and `local/` repositories that hold
     /// nothing newer.
     pub fn reviews(&mut self, now: i64) -> Result<()> {
-        for store in stores(Namespace::Reviews, &mut self.warnings)? {
+        for store in self.stores(Namespace::Reviews)? {
             let (dirs, warnings) = store.repo_dirs_lenient();
             self.warnings.extend(warnings);
             for dir in dirs {
@@ -279,7 +298,7 @@ impl Plan {
 
     /// Closed issues with nothing local to lose, past the issue rule.
     pub fn issues(&mut self, now: i64) -> Result<()> {
-        for store in stores(Namespace::Issues, &mut self.warnings)? {
+        for store in self.stores(Namespace::Issues)? {
             let found = store.child_dirs();
             let mut documents = Vec::new();
             for dir in self.attempt(store.root(), found).unwrap_or_default() {
@@ -309,7 +328,7 @@ impl Plan {
 
     /// Recorded `agt check run` passes older than the output logs they point at.
     pub fn checks(&mut self, now: i64) -> Result<()> {
-        for store in stores(Namespace::Checks, &mut self.warnings)? {
+        for store in self.stores(Namespace::Checks)? {
             let result = (|| {
                 let (entries, left_out) = store.docs_intact_by_name::<Entry>(store.root(), &[])?;
                 for left in left_out {
@@ -611,18 +630,15 @@ fn review_reason(target: &Target) -> String {
     }
 }
 
-fn stores(namespace: Namespace, warnings: &mut Vec<String>) -> Result<Vec<Store>> {
-    let mut found = vec![Store::open(namespace)?];
-    let roots = crate::worktree::prune::repositories_and_current(warnings)?;
+/// One `Repo` per distinct main checkout of `roots`, in their order. Git is asked on several
+/// threads; a root with no usable main checkout is left out.
+fn main_checkouts(roots: Vec<PathBuf>) -> Vec<Repo> {
+    let repos: Vec<Repo> = roots.into_iter().map(Repo::at).collect();
+    let mains = parallel(&repos, workers(), |repo| repo.main_checkout_root().ok());
     let mut seen = std::collections::BTreeSet::new();
-    for root in roots {
-        let repo = crate::git::Repo::at(root);
-        let Ok(main) = repo.main_checkout_root() else {
-            continue;
-        };
-        if seen.insert(main) {
-            found.push(Store::inspect_repo(namespace, &repo)?);
-        }
-    }
-    Ok(found)
+    repos
+        .into_iter()
+        .zip(mains)
+        .filter_map(|(repo, main)| seen.insert(main?).then_some(repo))
+        .collect()
 }

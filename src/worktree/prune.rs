@@ -17,6 +17,7 @@ use super::landed::Scene;
 use super::roots;
 use crate::core::clock;
 use crate::core::error::{Result, ctx};
+use crate::core::parallel::{parallel, workers};
 use crate::git::Repo;
 
 /// A merged branch that `agt cleanup --only worktrees` would delete and no worktree holds.
@@ -162,8 +163,10 @@ fn spare(record: &Record, path: &Path) -> std::result::Result<(), String> {
 /// repository git cannot read adds a warning and no candidates.
 pub fn candidates(warnings: &mut Vec<String>) -> Result<Vec<Found>> {
     let mut found = Vec::new();
-    for root in roots::repositories()? {
-        match of(&Repo::at(&root)) {
+    let roots = roots::repositories()?;
+    let results = parallel(&roots, workers(), |root| of(&Repo::at(root)));
+    for (root, result) in roots.iter().zip(results) {
+        match result {
             Ok(mut here) => found.append(&mut here),
             Err(error) => warnings.push(format!("{}: {error}", root.display())),
         }
@@ -196,23 +199,28 @@ fn current_repository(warnings: &mut Vec<String>) -> Option<PathBuf> {
     }
 }
 
-/// Every checkout, main and linked, of [`repositories_and_current`] where git tracks nothing
-/// under `path`.
+/// Every checkout, main and linked, of [`repositories_and_current`] that has `path` on disk
+/// and where git tracks nothing under it.
 pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec<PathBuf>> {
-    let mut found: Vec<PathBuf> = repositories_and_current(warnings)?
+    let roots = repositories_and_current(warnings)?;
+    let mut found: Vec<PathBuf> = parallel(&roots, workers(), |root| Repo::at(root).worktrees())
         .into_iter()
-        .filter_map(|root| Repo::at(root).worktrees().ok())
+        .filter_map(std::result::Result::ok)
         .flatten()
         .filter(|worktree| !worktree.bare && !worktree.prunable)
         .filter_map(|worktree| std::fs::canonicalize(worktree.path).ok())
+        // Without the path there is nothing to ask git about.
+        .filter(|checkout| checkout.join(path).symlink_metadata().is_ok())
         .collect();
     found.sort();
     found.dedup();
-    found.retain(|checkout| {
+    let untracked = parallel(&found, workers(), |checkout| {
         Repo::at(checkout)
             .git(&["ls-files", "-z", "--", path])
             .is_ok_and(|tracked| tracked.is_empty())
     });
+    let mut untracked = untracked.into_iter();
+    found.retain(|_| untracked.next() == Some(true));
     Ok(found)
 }
 

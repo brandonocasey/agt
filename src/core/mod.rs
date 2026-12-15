@@ -10,6 +10,7 @@ pub mod hash;
 pub mod json_keys;
 pub mod local;
 pub mod output;
+pub mod parallel;
 pub mod process;
 pub mod random;
 pub mod shell;
