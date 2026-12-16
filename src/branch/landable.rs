@@ -25,24 +25,40 @@ pub fn run(request: &Request) -> Result<(Value, u8)> {
             (name, chosen.commit.clone())
         }
     };
-    let conflicts = Repo::at(repo.root())
-        .read_only()?
-        .merge_conflicts(&base, &tip)?;
-    let already: Vec<String> = repo
-        .git(&["cherry", "--end-of-options", &base, &tip])?
-        .lines()
-        .filter_map(|line| line.strip_prefix("- "))
-        .map(str::to_owned)
-        .collect();
+    let (conflicts, already, behind, ahead) = if base == tip {
+        (Vec::new(), Vec::new(), 0, 0)
+    } else {
+        compare(repo, &base, &tip)?
+    };
     let value = json!({
         "branch": branch,
         "commit": tip,
         "target": name,
         "target_commit": base,
-        "behind": repo.distance(&tip, &base)?,
-        "ahead": repo.distance(&base, &tip)?,
+        "behind": behind,
+        "ahead": ahead,
         "conflicts": conflicts,
         "already_in_target": already,
     });
     Ok((value, if conflicts.is_empty() { 0 } else { CONFLICTS }))
+}
+
+/// The conflicted paths of merging `tip` into `base`, the commits of `tip` whose patch `base`
+/// already holds, and how far `tip` is behind and ahead of `base`.
+fn compare(repo: &Repo, base: &str, tip: &str) -> Result<(Vec<String>, Vec<String>, u64, u64)> {
+    let conflicts = Repo::at(repo.root())
+        .read_only()?
+        .merge_conflicts(base, tip)?;
+    let already = repo
+        .git(&["cherry", "--end-of-options", base, tip])?
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .map(str::to_owned)
+        .collect();
+    Ok((
+        conflicts,
+        already,
+        repo.distance(tip, base)?,
+        repo.distance(base, tip)?,
+    ))
 }
