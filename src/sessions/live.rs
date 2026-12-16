@@ -18,6 +18,7 @@ use crate::core::error::{Result, ctx};
 use crate::core::harness::Harness;
 use crate::core::local;
 use crate::core::output::{Output, write_stdout};
+use crate::core::parallel::{parallel, workers};
 use crate::core::transcripts::json::{SHORT_ID, head};
 use crate::core::transcripts::{codex_sessions, session_files};
 use crate::git::Repo;
@@ -111,8 +112,11 @@ pub fn run(cli: Cli) -> Result<Output> {
             &home,
         );
         row.spend = Some(costs.spend(row.session.as_deref(), &home));
-        row.place = proc.cwd.as_deref().map(place);
         rows.push(row);
+    }
+    let places = parallel(&rows, workers(), |row| row.cwd.as_deref().map(place));
+    for (row, place) in rows.iter_mut().zip(places) {
+        row.place = place;
     }
     rows.sort_by_key(|row| {
         (
@@ -126,7 +130,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     Ok(Output::Text(render(&rows, &home)))
 }
 
-/// One row per live Claude Code session; with the `home` directory, cost and place are added.
+/// One row per live Claude Code session; with the `home` directory, cost is added.
 fn claude_rows(now: i64, mut detail: Option<(&Path, &mut Costs)>) -> Vec<Row> {
     let mut rows = Vec::new();
     for live in agents::live() {
@@ -146,7 +150,7 @@ fn claude_rows(now: i64, mut detail: Option<(&Path, &mut Costs)>) -> Vec<Row> {
             spend: detail
                 .as_mut()
                 .map(|(home, costs)| costs.spend(session.as_deref(), home)),
-            place: detail.as_ref().map(|_| place(&live.cwd)),
+            place: None,
             session,
             note: None,
         });
