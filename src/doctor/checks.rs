@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::core::config::{self, Config};
 use crate::core::harness;
 use crate::core::local;
+use crate::core::parallel::parallel;
 use crate::forge::auto::Offline;
 use crate::forge::transport::{Cli, TEA_LOGINS_LIST, parse_tea_logins, tea_login_for};
 use crate::forge::{hosts, service};
@@ -42,11 +43,31 @@ pub fn all() -> Vec<Row> {
     let origin = repo
         .as_ref()
         .and_then(|repo| repo.origin_location().ok().flatten());
-    let mut rows = tools();
-    rows.extend(forge_auth(origin.as_ref().map(|(host, _)| host.as_str())));
-    rows.push(agt_version());
-    rows.push(git_ignore(repo.as_ref()));
-    rows.extend(state_and_config(repo.as_ref()));
+    // The groups wait on different subprocesses, so they run at once; joining in spawn order keeps
+    // the rows in report order.
+    let (tools, auth, version, ignore, state, repository_rows) = std::thread::scope(|scope| {
+        let tools = scope.spawn(tools);
+        let auth = scope.spawn(|| forge_auth(origin.as_ref().map(|(host, _)| host.as_str())));
+        let version = scope.spawn(agt_version);
+        let ignore = scope.spawn(|| git_ignore(repo.as_ref()));
+        let state = scope.spawn(|| state_and_config(repo.as_ref()));
+        let repository_rows = repo
+            .as_ref()
+            .map(|repo| scope.spawn(|| repository(repo, origin.as_ref())));
+        (
+            join(tools),
+            join(auth),
+            join(version),
+            join(ignore),
+            join(state),
+            repository_rows.map(join),
+        )
+    });
+    let mut rows = tools;
+    rows.extend(auth);
+    rows.push(version);
+    rows.push(ignore);
+    rows.extend(state);
     if let Some(error) = unreadable {
         rows.push(Row::warn(
             "repository",
@@ -54,10 +75,14 @@ pub fn all() -> Vec<Row> {
             "fix what git's message names, then run agt doctor again",
         ));
     }
-    if let Some(repo) = &repo {
-        rows.extend(repository(repo, origin.as_ref()));
-    }
+    rows.extend(repository_rows.into_iter().flatten());
     rows
+}
+
+fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    handle
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 fn numbers(text: &str) -> Option<Vec<u64>> {
@@ -102,16 +127,6 @@ fn version(cli: &Cli) -> Option<String> {
 }
 
 fn tools() -> Vec<Row> {
-    let mut rows = Vec::new();
-    rows.push(match version(&git()) {
-        Some(found) if at_least(&found, MIN_GIT) => Row::ok("git", found),
-        Some(found) => Row::fail(
-            "git",
-            format!("{found}, older than 2.38 (needed for `git merge-tree --write-tree`)"),
-            "upgrade git to 2.38 or newer",
-        ),
-        None => Row::fail("git", "not found", "install git 2.38 or newer"),
-    });
     let forge_tools = [
         (Forge::Github, gh()),
         (Forge::Gitlab, glab()),
@@ -125,12 +140,30 @@ fn tools() -> Vec<Row> {
             format!("install {}: {}", kind.tool, kind.install),
         )
     });
-    for (name, cli, hint) in forge_tools.into_iter().chain([(
-        "mise",
-        mise(),
-        "install mise: https://mise.jdx.dev".to_owned(),
-    )]) {
-        rows.push(match version(&cli) {
+    let others: Vec<_> = forge_tools
+        .into_iter()
+        .chain([(
+            "mise",
+            mise(),
+            "install mise: https://mise.jdx.dev".to_owned(),
+        )])
+        .collect();
+    let git_cli = git();
+    let mut clis = vec![&git_cli];
+    clis.extend(others.iter().map(|(_, cli, _)| cli));
+    let mut found = parallel(&clis, clis.len(), |cli| version(cli)).into_iter();
+    let mut rows = Vec::new();
+    rows.push(match found.next().flatten() {
+        Some(found) if at_least(&found, MIN_GIT) => Row::ok("git", found),
+        Some(found) => Row::fail(
+            "git",
+            format!("{found}, older than 2.38 (needed for `git merge-tree --write-tree`)"),
+            "upgrade git to 2.38 or newer",
+        ),
+        None => Row::fail("git", "not found", "install git 2.38 or newer"),
+    });
+    for ((name, _, hint), found) in others.into_iter().zip(found) {
+        rows.push(match found {
             Some(found)
                 if name == service::kind(Forge::Forgejo).tool && !at_least(&found, MIN_TEA) =>
             {
@@ -202,14 +235,39 @@ fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
     if Offline::current().is_set() {
         return vec![Row::ok("auth", "skipped: offline")];
     }
-    let mut rows = Vec::new();
     let own = origin_host.map(|host| {
         let named = hosts::named(host).ok().flatten();
         (host, service::detect(host, named, None))
     });
+    let others: Vec<Forge> = [Forge::Github, Forge::Gitlab, Forge::Forgejo]
+        .into_iter()
+        .filter(|forge| !own.is_some_and(|(_, own)| own == Some(*forge)))
+        .collect();
+    // One login probe per row, all at once: they may wait on the network.
+    let mut jobs: Vec<(Forge, Option<&str>)> = Vec::new();
+    if let Some((host, Some(forge))) = own {
+        jobs.push((forge, Some(host)));
+    }
+    jobs.extend(others.iter().map(|forge| (*forge, None)));
+    let mut logins = parallel(&jobs, jobs.len(), |(forge, host)| login(*forge, *host)).into_iter();
+    let mut rows = Vec::new();
     if let Some((host, forge)) = own {
         let name = format!("auth {host}");
-        rows.push(match forge {
+        // An origin of no known forge has no probe, so it must not take the next row's.
+        let probed = forge.and_then(|forge| Some((forge, logins.next()?)));
+        rows.push(match probed {
+            Some((forge, Ok(account))) => {
+                Row::ok(&name, format!("{} as {account}", service::kind(forge).tool))
+            }
+            Some((forge, Err(why))) => Row::fail(
+                &name,
+                format!(
+                    "{}: {}",
+                    service::kind(forge).tool,
+                    why.unwrap_or("not installed".into())
+                ),
+                service::kind(forge).login_command(Some(host)),
+            ),
             // It may still be GitHub Enterprise or self-hosted GitLab that nobody logged in to.
             None => Row::warn(
                 &name,
@@ -221,29 +279,12 @@ fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
                     service::kind(Forge::Forgejo).login_command(Some(host))
                 ),
             ),
-            Some(forge) => match login(forge, Some(host)) {
-                Ok(account) => {
-                    Row::ok(&name, format!("{} as {account}", service::kind(forge).tool))
-                }
-                Err(why) => Row::fail(
-                    &name,
-                    format!(
-                        "{}: {}",
-                        service::kind(forge).tool,
-                        why.unwrap_or("not installed".into())
-                    ),
-                    service::kind(forge).login_command(Some(host)),
-                ),
-            },
         });
     }
-    for forge in [Forge::Github, Forge::Gitlab, Forge::Forgejo] {
-        if own.is_some_and(|(_, own)| own == Some(forge)) {
-            continue;
-        }
+    for (forge, outcome) in others.into_iter().zip(logins) {
         let name = format!("auth {}", service::kind(forge).tool);
         // A missing CLI is already a warning in the tools rows.
-        match login(forge, None) {
+        match outcome {
             Ok(account) => rows.push(Row::ok(&name, format!("logged in as {account}"))),
             Err(Some(why)) => rows.push(Row::warn(
                 &name,
@@ -364,15 +405,17 @@ fn git_ignore(repo: Option<&Repo>) -> Row {
         .as_deref()
         .and_then(|path| fs::read_to_string(path).ok())
         .unwrap_or_default();
+    let is_ignored = parallel(&IGNORED, IGNORED.len(), |(_, probe)| match repo {
+        Some(repo) => repo
+            .succeeds(&["check-ignore", "-q", "--", probe])
+            .unwrap_or(false),
+        None => excluded(&text, probe),
+    });
     let missing: Vec<&str> = IGNORED
         .iter()
-        .filter(|(_, probe)| match repo {
-            Some(repo) => !repo
-                .succeeds(&["check-ignore", "-q", "--", probe])
-                .unwrap_or(false),
-            None => !excluded(&text, probe),
-        })
-        .map(|(pattern, _)| *pattern)
+        .zip(is_ignored)
+        .filter(|(_, ignored)| !ignored)
+        .map(|((pattern, _), _)| *pattern)
         .collect();
     if missing.is_empty() {
         return Row::ok(

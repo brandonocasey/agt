@@ -345,6 +345,7 @@ fn an_origin_that_is_not_a_forge_warns_instead_of_failing() {
         )
     );
     assert_ne!(report["status"], "fail", "{report}");
+    assert_eq!(row(&report, "auth tea")["fix"], "tea login add", "{report}");
 }
 
 #[test]
