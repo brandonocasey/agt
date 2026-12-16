@@ -2,22 +2,33 @@
 //! the terminal's foreground job, so Ctrl-C (or a kill of agt's group) stops only agt and the
 //! tool's own children (ssh, a remote helper) would run on.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// The group to kill when a signal arrives; 0 when none is watched. One at a time: the waits
-/// that use this run one after another.
-static GROUP: AtomicI32 = AtomicI32::new(0);
+/// The most groups watched at once; a child past it is not watched.
+const MAX_GROUPS: usize = 64;
+
+/// The groups to kill when a signal arrives; 0 marks a free slot. Children that wait on
+/// several threads each hold one.
+static GROUPS: [AtomicI32; MAX_GROUPS] = [const { AtomicI32::new(0) }; MAX_GROUPS];
+
+/// How many watches are alive, and the handlers agt had before the first of them.
+static INSTALLED: Mutex<(usize, [libc::sighandler_t; SIGNALS.len()])> =
+    Mutex::new((0, [libc::SIG_DFL; SIGNALS.len()]));
 
 const SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
 extern "C" fn on_signal(signal: i32) {
-    let group = GROUP.load(Ordering::SeqCst);
-    // SAFETY: `kill`, `signal` and `raise` are async-signal-safe and take plain integers. A
-    // negative pid signals the process group the watched child leads.
-    unsafe {
+    for slot in &GROUPS {
+        let group = slot.load(Ordering::SeqCst);
         if group > 0 {
-            libc::kill(-group, libc::SIGKILL);
+            // SAFETY: `kill` is async-signal-safe and takes plain integers. A negative pid
+            // signals the process group the watched child leads.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
         }
+    }
+    // SAFETY: `signal` and `raise` are async-signal-safe and take plain integers.
+    unsafe {
         // Die of the signal as agt would have, once this handler returns.
         libc::signal(signal, libc::SIG_DFL);
         libc::raise(signal);
@@ -25,27 +36,34 @@ extern "C" fn on_signal(signal: i32) {
 }
 
 /// While alive, SIGINT, SIGTERM and SIGHUP, unless agt ignores them, kill the group `pid` leads
-/// and then end agt as the signal would have. Dropping it restores the handlers agt had.
+/// and then end agt as the signal would have. Dropping the last one alive restores the handlers
+/// agt had.
 pub struct Watch {
-    previous: [libc::sighandler_t; SIGNALS.len()],
+    slot: &'static AtomicI32,
 }
 
 impl Watch {
     pub fn new(pid: u32) -> Option<Watch> {
         let group = i32::try_from(pid).ok()?;
-        GROUP.store(group, Ordering::SeqCst);
-        let handler = on_signal as extern "C" fn(i32) as libc::sighandler_t;
-        let mut previous = [libc::SIG_DFL; SIGNALS.len()];
-        for (slot, signal) in previous.iter_mut().zip(SIGNALS) {
-            // A signal agt was started to ignore (`nohup`, a background job) stays ignored.
-            if ignored(signal) {
-                *slot = libc::SIG_IGN;
-                continue;
+        let mut installed = INSTALLED.lock().ok()?;
+        let slot = GROUPS.iter().find(|slot| {
+            slot.compare_exchange(0, group, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        })?;
+        if installed.0 == 0 {
+            let handler = on_signal as extern "C" fn(i32) as libc::sighandler_t;
+            for (previous, signal) in installed.1.iter_mut().zip(SIGNALS) {
+                // A signal agt was started to ignore (`nohup`, a background job) stays ignored.
+                if ignored(signal) {
+                    *previous = libc::SIG_IGN;
+                    continue;
+                }
+                // SAFETY: the handler only calls async-signal-safe functions and reads atomics.
+                *previous = unsafe { libc::signal(signal, handler) };
             }
-            // SAFETY: the handler only calls async-signal-safe functions and reads an atomic.
-            *slot = unsafe { libc::signal(signal, handler) };
         }
-        Some(Watch { previous })
+        installed.0 += 1;
+        Some(Watch { slot })
     }
 }
 
@@ -61,10 +79,18 @@ fn ignored(signal: i32) -> bool {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        for (handler, signal) in self.previous.iter().zip(SIGNALS) {
+        // A poisoned lock still holds the count and the handlers to put back.
+        let mut installed = INSTALLED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.slot.store(0, Ordering::SeqCst);
+        installed.0 -= 1;
+        if installed.0 > 0 {
+            return;
+        }
+        for (handler, signal) in installed.1.iter().zip(SIGNALS) {
             // SAFETY: puts back what `signal` returned for this signal.
             unsafe { libc::signal(signal, *handler) };
         }
-        GROUP.store(0, Ordering::SeqCst);
     }
 }

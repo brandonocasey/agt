@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use crate::support::forge::forgejo;
+use crate::support::process::wait_until;
 use crate::support::{Env, OutputText, executable};
 
 const AUTH: [&str; 4] = ["auth", "status", "--hostname", "github.com"];
@@ -345,6 +346,7 @@ fn an_origin_that_is_not_a_forge_warns_instead_of_failing() {
         )
     );
     assert_ne!(report["status"], "fail", "{report}");
+    assert_eq!(row(&report, "auth tea")["fix"], "tea login add", "{report}");
 }
 
 #[test]
@@ -513,4 +515,51 @@ fn offline_does_not_ask_tea_for_its_logins() {
         "{:?}",
         env.forge_calls()
     );
+}
+
+#[test]
+fn a_signal_to_doctor_kills_every_probe_still_waiting() {
+    let env = setup("0.0.1");
+    // Every gh call hangs, so the version and login probes wait at once.
+    let tool = env.path("slow-gh.sh");
+    let pids = env.path("slow-gh.pids");
+    executable(
+        &tool,
+        format!(
+            "#!/bin/sh\nsleep 60 &\necho $! >> '{}'\nwait\n",
+            pids.display()
+        ),
+    );
+    let recorded = || -> Vec<i32> {
+        std::fs::read_to_string(&pids)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .collect()
+    };
+    let mut agt = env
+        .bin(&env.repo)
+        .env("AGT_MISE_BIN", env.path("mise"))
+        .env("AGT_GH_BIN", &tool)
+        .arg("doctor")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let children = wait_until("fewer than two gh probes hang", || {
+        Some(recorded()).filter(|pids| pids.len() == 2)
+    });
+    // SAFETY: plain kill(2) of the agt process this test started.
+    unsafe { libc::kill(i32::try_from(agt.id()).unwrap(), libc::SIGINT) };
+    let status = agt.wait().unwrap();
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(libc::SIGINT)
+    );
+    for child in children {
+        // SAFETY: signal 0 only asks whether the process exists.
+        wait_until("a gh child outlived agt", || {
+            (unsafe { libc::kill(child, 0) } != 0).then_some(())
+        });
+    }
 }

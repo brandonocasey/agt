@@ -87,7 +87,9 @@ else
     read -r count < "$dir/$key.count"
     count=$((count + 1))
   fi
-  printf '%s\n' "$count" > "$dir/$key.count"
+  # Renamed into place: fakes that run at once never read a half-written count.
+  printf '%s\n' "$count" > "$dir/$key.count.$$"
+  mv "$dir/$key.count.$$" "$dir/$key.count"
 fi
 # Prints the status line `tea api -i` writes to stderr before the body.
 announce() {
