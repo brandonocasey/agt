@@ -381,10 +381,10 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
         }
         let merged = turns[position];
         let turn = &merged.turn;
-        let lowered = turn.text.to_lowercase();
         if turn.role != "user" {
             continue;
         }
+        let lowered = turn.text.to_lowercase();
         let Some(found) = lowered.find(&query) else {
             continue;
         };

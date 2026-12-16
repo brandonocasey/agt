@@ -66,7 +66,8 @@ pub fn choose(repo: &Repo, candidates: &[Candidate]) -> Result<(usize, bool)> {
     for (index, candidate) in candidates.iter().enumerate() {
         let mut newest = true;
         for other in candidates {
-            newest &= repo.is_ancestor(&other.commit, &candidate.commit)?;
+            newest &= other.commit == candidate.commit
+                || repo.is_ancestor(&other.commit, &candidate.commit)?;
         }
         if newest {
             return Ok((index, false));

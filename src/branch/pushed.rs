@@ -30,6 +30,7 @@ pub fn run(request: &mut Request) -> Result<(Value, u8)> {
     };
     let (state, ahead, behind) = match &remote_commit {
         None => ("missing", None, None),
+        Some(commit) if *commit == local => ("equal", Some(0), Some(0)),
         Some(commit) => {
             let ahead = repo.distance(commit, &local)?;
             let behind = repo.distance(&local, commit)?;
