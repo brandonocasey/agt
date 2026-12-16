@@ -44,7 +44,7 @@ pub fn daemon(dir: &Path, program: &str, args: &[&str]) -> std::process::Child {
 }
 
 /// Polls until `done` holds, and panics with `what` after 20 seconds.
-fn wait_until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+pub fn wait_until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
     loop {
         if let Some(found) = done() {
