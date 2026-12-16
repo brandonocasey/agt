@@ -298,6 +298,44 @@ fn ancestors_of_agrees_with_is_ancestor_for_each_head_and_candidate() {
 }
 
 #[test]
+fn ancestor_pairs_agrees_with_is_ancestor_for_each_pair() {
+    let sandbox = Sandbox::new();
+    let (repo, revs) = history(&sandbox);
+    let mut asked: Vec<&str> = revs.iter().map(String::as_str).collect();
+    let absent = "deadbeef".repeat(5);
+    asked.push(absent.as_str());
+    // A commit that shares no history with the others.
+    let empty_tree = repo
+        .git(&["hash-object", "-t", "tree", "/dev/null"])
+        .unwrap();
+    let orphan = repo
+        .git(&["commit-tree", "-m", "orphan", empty_tree.trim()])
+        .unwrap();
+    asked.push(orphan.trim());
+    let pairs: Vec<(&str, &str)> = asked
+        .iter()
+        .flat_map(|&ancestor| asked.iter().map(move |&commit| (ancestor, commit)))
+        .collect();
+    let batch = repo.ancestor_pairs(&pairs).unwrap();
+    // The ids of c0, d1, d2, c1 and c2.
+    let commits = &asked[..6];
+    for (pair, answer) in pairs.iter().zip(batch) {
+        let (ancestor, commit) = *pair;
+        let expected = repo.is_ancestor(ancestor, commit).unwrap();
+        assert_eq!(answer, expected, "{ancestor:?} below {commit:?}");
+        // Asked alone, the walk stops at this pair's own ancestor.
+        if commits.contains(&ancestor) && commits.contains(&commit) {
+            assert_eq!(
+                repo.ancestor_pairs(&[*pair]).unwrap(),
+                [expected],
+                "{ancestor:?} below {commit:?}, alone"
+            );
+        }
+    }
+    assert!(repo.ancestor_pairs(&[]).unwrap().is_empty());
+}
+
+#[test]
 fn independent_keeps_what_no_other_rev_descends_from() {
     let sandbox = Sandbox::new();
     let (repo, revs) = history(&sandbox);

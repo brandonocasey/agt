@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{Repo, range, text};
 use crate::core::error::{Error, Result, fail};
@@ -286,6 +286,58 @@ impl Repo {
             .collect())
     }
 
+    /// For each `(ancestor, commit)` pair, in order, what [`Self::is_ancestor`] says, in three git
+    /// processes. A name that is no commit is not an ancestor and has none.
+    pub fn ancestor_pairs(&self, pairs: &[(&str, &str)]) -> Result<Vec<bool>> {
+        let revs: Vec<&str> = pairs.iter().flat_map(|&(a, c)| [a, c]).collect();
+        let ids = self.commit_ids(&revs)?;
+        let mut tips: Vec<&str> = pairs
+            .iter()
+            .filter(|(ancestor, _)| ids.contains_key(ancestor))
+            .filter_map(|(_, commit)| ids.get(commit).map(String::as_str))
+            .collect();
+        tips.sort_unstable();
+        tips.dedup();
+        if tips.is_empty() {
+            return Ok(vec![false; pairs.len()]);
+        }
+        let mut input: String = tips.iter().map(|tip| format!("{tip}\n")).collect();
+        // No path to an asked ancestor passes below the common ancestor of them all, so the
+        // walk stops there and does not list the whole history.
+        if let Some(floor) = self.common_ancestor(pairs.iter().filter_map(|(a, _)| ids.get(a)))? {
+            input.push_str(&format!("^{floor}^@\n"));
+        }
+        let listing = text(self.checked(
+            &["rev-list", "--parents", "--stdin"],
+            Some(input.into_bytes()),
+            &[],
+        )?)?;
+        let parents: HashMap<&str, Vec<&str>> = listing
+            .lines()
+            .filter_map(|line| {
+                let mut ids = line.split(' ');
+                Some((ids.next()?, ids.collect()))
+            })
+            .collect();
+        Ok(pairs
+            .iter()
+            .map(
+                |(ancestor, commit)| match (ids.get(ancestor), ids.get(commit)) {
+                    (Some(ancestor), Some(commit)) => reaches(&parents, commit, ancestor),
+                    _ => false,
+                },
+            )
+            .collect())
+    }
+
+    /// The best commit every one of `ids` descends from or is; `None` when they share none.
+    fn common_ancestor<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Result<Option<String>> {
+        let mut args = vec!["merge-base", "--octopus", "--end-of-options"];
+        let ids: BTreeSet<&str> = ids.map(String::as_str).collect();
+        args.extend(ids);
+        self.git_opt(&args)
+    }
+
     /// The `revs`, in order, that are not an ancestor of another of them. Revs naming one commit
     /// keep the first; revs naming no commit are dropped.
     pub fn independent<'a>(&self, revs: &[&'a str]) -> Result<Vec<&'a str>> {
@@ -311,4 +363,19 @@ impl Repo {
             .map(|(rev, _)| rev)
             .collect())
     }
+}
+
+/// Whether `target` is `from` or reachable from it through `parents`.
+fn reaches(parents: &HashMap<&str, Vec<&str>>, from: &str, target: &str) -> bool {
+    let mut seen = HashSet::new();
+    let mut pending = vec![from];
+    while let Some(id) = pending.pop() {
+        if id == target {
+            return true;
+        }
+        if seen.insert(id) {
+            pending.extend(parents.get(id).into_iter().flatten());
+        }
+    }
+    false
 }

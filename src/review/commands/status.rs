@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::core::error::Result;
-use crate::core::parallel::{parallel, workers};
 use crate::git::{CommitInfo, LogEntry, Repo};
 use crate::store::model::{CommitPatch, ImportedRecord, PassKind, Target, TargetKind};
 
@@ -729,19 +728,19 @@ pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str) -> Result<Option<String>
     let heads: Vec<&str> = candidates.iter().map(|candidate| candidate.head).collect();
     let reachable = ctx.repo.ancestors_of(head, &heads)?;
     candidates.retain(|candidate| reachable.contains(candidate.head));
-    // Each check is one git call, so they run on several threads.
-    let descends = parallel(&candidates, workers(), |candidate| {
-        match candidate.must_descend_from {
-            // A reachable commit exists, so one that is its own required ancestor needs no check.
-            Some(earlier) if earlier != candidate.head => {
-                ctx.repo.is_ancestor(earlier, candidate.head)
-            }
-            _ => Ok(true),
-        }
-    });
+    // A reachable commit exists, so one that is its own required ancestor needs no check.
+    let required: Vec<(&str, &str)> = candidates
+        .iter()
+        .filter_map(|candidate| Some((candidate.must_descend_from?, candidate.head)))
+        .filter(|(earlier, head)| earlier != head)
+        .collect();
+    let mut required_ok = ctx.repo.ancestor_pairs(&required)?.into_iter();
     let mut eligible: Vec<&str> = Vec::new();
-    for (candidate, descends) in candidates.iter().zip(descends) {
-        if descends? {
+    for candidate in &candidates {
+        let needs_check = candidate
+            .must_descend_from
+            .is_some_and(|earlier| earlier != candidate.head);
+        if !needs_check || required_ok.next() == Some(true) {
             eligible.push(candidate.head);
         }
     }
