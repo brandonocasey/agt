@@ -43,8 +43,8 @@ pub fn run(request: &Request) -> Result<(Value, u8)> {
     Ok((value, if conflicts.is_empty() { 0 } else { CONFLICTS }))
 }
 
-/// The conflicted paths of merging `tip` into `base`, the commits of `tip` whose patch `base`
-/// already holds, and how far `tip` is behind and ahead of `base`.
+/// Returns the paths that conflict when `tip` merges into `base`. Also returns the `tip`
+/// commits whose patch `base` already holds, and the behind and ahead counts.
 fn compare(repo: &Repo, base: &str, tip: &str) -> Result<(Vec<String>, Vec<String>, u64, u64)> {
     let conflicts = Repo::at(repo.root())
         .read_only()?
