@@ -1157,8 +1157,9 @@ fn gitlab_without_a_readable_approvals_route_has_no_reviews() {
             "HTTP 404: Not Found",
         ),
     ];
-    let outcome = watch(&steps, GITLAB_TARGET, &["--timeout", "0.5"], &[]);
-    // The first poll read everything; the next poll finds no step left and fails, after retries.
+    let outcome = watch(&steps, GITLAB_TARGET, &[], &[]);
+    // The first poll read everything; the next poll finds no step left, which ends the watch.
+    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["event"], "initial", "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reviews"], 0);
 }
