@@ -111,16 +111,31 @@ impl Plan {
     /// The global store of `namespace`, then one per repository in `repos`.
     fn stores(&mut self, namespace: Namespace) -> Result<Vec<Store>> {
         let mut found = vec![Store::open(namespace)?];
-        for repo in repositories(&mut self.repos, &mut self.warnings)?.main_checkouts() {
+        repositories(&mut self.repos)?;
+        self.warn_skipped_current();
+        for repo in repositories(&mut self.repos)?.main_checkouts() {
             found.push(Store::inspect_repo(namespace, repo)?);
         }
         Ok(found)
     }
 
+    /// Adds the warning for a current repository git cannot read, the first time a step that
+    /// read the repositories asks.
+    fn warn_skipped_current(&mut self) {
+        let skipped = self
+            .repos
+            .as_mut()
+            .and_then(Repositories::take_skipped_current);
+        self.warnings.extend(skipped);
+    }
+
     /// The leftovers `agt cleanup` only lists, one warning per repository git cannot read.
     pub fn manual(&mut self, now: i64) -> Result<Vec<super::manual::Candidate>> {
-        let repos = repositories(&mut self.repos, &mut self.warnings)?;
-        super::manual::candidates(now, repos, &mut self.warnings)
+        let repos = repositories(&mut self.repos)?;
+        let found = super::manual::candidates(now, repos, &mut self.warnings);
+        // After the warnings of the repositories under the roots.
+        self.warn_skipped_current();
+        found
     }
 
     fn add(
@@ -531,7 +546,7 @@ impl Plan {
     pub fn scratch(&mut self, now: i64) -> Result<()> {
         let harness = files::harness_roots()?;
         // A bad roots config skips only checkout scratch; the cache scratch is still swept.
-        let checkouts = match repositories(&mut self.repos, &mut self.warnings) {
+        let checkouts = match repositories(&mut self.repos) {
             Ok(repos) => untracked_checkouts(crate::core::harness::SCRATCH_DIR, repos),
             Err(error) => {
                 self.warnings
@@ -539,6 +554,7 @@ impl Plan {
                 Vec::new()
             }
         };
+        self.warn_skipped_current();
         for stale in files::scratch(&checkouts, now, &mut self.warnings)? {
             let reason = files::reason(&stale, now, SCRATCH_DAYS);
             let in_harness = harness.iter().any(|root| stale.path.starts_with(root));
@@ -648,12 +664,9 @@ fn review_reason(target: &Target) -> String {
 }
 
 /// The run's repositories, read on first use and kept for the rest of the run.
-fn repositories<'a>(
-    repos: &'a mut Option<Repositories>,
-    warnings: &mut Vec<String>,
-) -> Result<&'a Repositories> {
+fn repositories(repos: &mut Option<Repositories>) -> Result<&Repositories> {
     match repos {
         Some(read) => Ok(read),
-        None => Ok(repos.insert(Repositories::read(warnings)?)),
+        None => Ok(repos.insert(Repositories::read()?)),
     }
 }

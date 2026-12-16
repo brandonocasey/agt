@@ -142,6 +142,76 @@ fn the_default_branch_honours_init_default_branch_everywhere() {
     );
 }
 
+/// Builds each repository state, then checks the snapshot answer equals the per-ref one.
+#[test]
+fn the_default_branch_from_a_snapshot_equals_the_one_from_per_ref_reads() {
+    let heads = |root: &Path, branch: &str| {
+        fs::write(
+            root.join(".git/refs/heads").join(branch),
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n",
+        )
+        .unwrap();
+    };
+    let origin_head = |sandbox: &Sandbox, root: &Path, target: &str| {
+        sandbox.git(
+            root,
+            &[
+                "update-ref",
+                &format!("refs/remotes/origin/{target}"),
+                "HEAD",
+            ],
+        );
+        sandbox.git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                &format!("refs/remotes/origin/{target}"),
+            ],
+        );
+    };
+    type Setup = fn(&Sandbox, &Path, &dyn Fn(&Sandbox, &Path, &str));
+    let cases: [(&str, &str, Setup); 7] = [
+        ("origin/HEAD set", "topic", |sandbox, root, origin| {
+            origin(sandbox, root, "topic")
+        }),
+        ("only main", "main", |_, _, _| {}),
+        ("only master", "master", |_, _, _| {}),
+        ("only init.defaultBranch", "trunk", |sandbox, root, _| {
+            sandbox.git(root, &["config", "init.defaultBranch", "trunk"]);
+        }),
+        ("dangling origin/HEAD", "trunk", |sandbox, root, origin| {
+            origin(sandbox, root, "trunk");
+            sandbox.git(root, &["update-ref", "-d", "refs/remotes/origin/trunk"]);
+        }),
+        ("no default", "other", |_, _, _| {}),
+        ("non-commit main", "master", |_, _, _| {}),
+    ];
+    for (label, branch, setup) in cases {
+        let sandbox = Sandbox::new();
+        let root = sandbox.repo();
+        let repo = sandboxed(&sandbox);
+        sandbox.git(&root, &["init", "-q", "-b", branch]);
+        sandbox.git(&root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        setup(&sandbox, &root, &origin_head);
+        if label == "non-commit main" {
+            heads(&root, "main");
+        }
+        let expected = repo.default_branch_ref().unwrap();
+        assert_eq!(
+            repo.default_branch_ref_in(&repo.ref_snapshot().unwrap())
+                .unwrap(),
+            expected,
+            "{label}"
+        );
+        assert_eq!(
+            expected.is_some(),
+            label != "no default",
+            "{label}: {expected:?}"
+        );
+    }
+}
+
 #[test]
 fn the_repository_layout_is_read_from_git_once_per_repo() {
     let sandbox = Sandbox::with_repo();

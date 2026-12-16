@@ -161,21 +161,14 @@ impl Scene {
                 .any(|entry| entry.branch.as_deref() == Some(branch) && self.holds_cwd(&entry.path))
     }
 
-    /// Local branches and their tips, without the protected ones.
-    pub fn branches(&self, repo: &Repo) -> Result<Vec<(String, String)>> {
-        let listing = repo.git(&[
-            "for-each-ref",
-            "--format=%(refname)%09%(objectname)",
-            "refs/heads",
-        ])?;
-        Ok(listing
-            .lines()
-            .filter_map(|line| {
-                let (name, tip) = line.split_once('\t')?;
-                Some((name.strip_prefix("refs/heads/")?.to_owned(), tip.to_owned()))
-            })
+    /// Local branches and their tips as [`Scene::read_listed`] found them, without the
+    /// protected ones.
+    pub fn branches(&self) -> Vec<(String, String)> {
+        self.heads
+            .iter()
             .filter(|(name, _)| !self.protected(name))
-            .collect())
+            .cloned()
+            .collect()
     }
 
     /// The linked worktree that has `branch` checked out.
@@ -271,9 +264,9 @@ impl Scene {
     pub fn local_findings<'a>(&'a self, repo: &Repo) -> Result<Vec<Local<'a>>> {
         let mut found = Vec::new();
         let branches: Vec<_> = self
-            .heads
-            .iter()
-            .filter(|(name, _)| !self.protected(name) && self.worktree_of(name).is_none())
+            .branches()
+            .into_iter()
+            .filter(|(name, _)| self.worktree_of(name).is_none())
             .collect();
         if self.entries.len() > 1 || !branches.is_empty() {
             self.learn_ancestry(repo)?;
@@ -290,7 +283,7 @@ impl Scene {
                 finding,
             });
         }
-        for (branch, tip) in branches {
+        for (branch, tip) in &branches {
             let finding = self.judge(repo, &[], branch, tip)?;
             found.push(Local {
                 branch: Some(branch.clone()),

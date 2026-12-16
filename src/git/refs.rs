@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use super::{Repo, range, text};
 use crate::core::error::{Error, Result, fail};
@@ -132,18 +135,9 @@ impl Repo {
     /// The names the default branch may have, best first: the branch `origin/HEAD` names,
     /// `main`, `master`, then `init.defaultBranch`.
     pub fn default_branch_names(&self) -> Result<Vec<String>> {
-        let mut names = Vec::new();
-        if let Some(remote) = self.ref_fact(&[
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            "refs/remotes/origin/HEAD",
-        ])? {
-            names.push(remote.strip_prefix("origin/").unwrap_or(&remote).to_owned());
-        }
-        names.extend(["main".to_owned(), "master".to_owned()]);
+        let mut names = leading_default_names(self.origin_head_name()?);
         names.extend(self.ref_fact(&["config", "init.defaultBranch"])?);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         names.retain(|name| seen.insert(name.clone()));
         Ok(names)
     }
@@ -151,17 +145,40 @@ impl Repo {
     /// The default branch's name and ref: the first of [`Self::default_branch_names`] that
     /// exists, as a local branch when it does and as `origin/<name>` otherwise.
     pub fn default_branch_ref(&self) -> Result<Option<(String, String)>> {
-        for name in self.default_branch_names()? {
-            for reference in [
-                format!("refs/heads/{name}"),
-                format!("refs/remotes/origin/{name}"),
-            ] {
-                if self.ref_commit(&reference)?.is_some() {
-                    return Ok(Some((name, reference)));
-                }
-            }
+        self.pick_default_branch(&|| self.origin_head_name(), &|reference| {
+            Ok(self.ref_commit(reference)?.is_some())
+        })
+    }
+
+    /// The branch `origin/HEAD` names, even when that branch no longer exists.
+    fn origin_head_name(&self) -> Result<Option<String>> {
+        let remote = self.ref_fact(&[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ])?;
+        Ok(remote.map(|remote| remote.strip_prefix("origin/").unwrap_or(&remote).to_owned()))
+    }
+
+    /// The one place the default branch rule lives. `origin_head` reads the branch `origin/HEAD`
+    /// names and `exists` says whether a full ref is a commit; `init.defaultBranch` is read only
+    /// when the earlier names are missing.
+    fn pick_default_branch(
+        &self,
+        origin_head: &dyn Fn() -> Result<Option<String>>,
+        exists: &dyn Fn(&str) -> Result<bool>,
+    ) -> Result<Option<(String, String)>> {
+        let names = leading_default_names(origin_head()?);
+        if let Some(found) = first_existing_branch(&names, exists)? {
+            return Ok(Some(found));
         }
-        Ok(None)
+        match self.ref_fact(&["config", "init.defaultBranch"])? {
+            Some(configured) if !names.contains(&configured) => {
+                first_existing_branch(&[configured], exists)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Every local branch and `origin` ref, with one git call.
@@ -187,51 +204,32 @@ impl Repo {
         Ok(RefSnapshot { refs })
     }
 
-    /// [`Self::default_branch_ref`], answered from `snapshot` where it can be: `origin/HEAD`
-    /// and the branches are in it, and `init.defaultBranch` is read only when `main` and
-    /// `master` are missing. A ref the snapshot cannot vouch for as a commit, or a configured
-    /// name git might read as more than a branch name, goes to the per-ref reads.
+    /// [`Self::default_branch_ref`], answered from `snapshot` where it can be. Git lists no
+    /// dangling `origin/HEAD`, so one that may exist but is not listed is read with
+    /// `symbolic-ref`, and a ref the snapshot cannot vouch for goes to the per-ref read.
     pub fn default_branch_ref_in(
         &self,
         snapshot: &RefSnapshot,
     ) -> Result<Option<(String, String)>> {
-        let from_origin = snapshot
-            .find("refs/remotes/origin/HEAD")
-            .and_then(|head| head.symref.strip_prefix("refs/remotes/origin/"))
-            .filter(|name| !name.is_empty());
-        let mut names: Vec<String> = from_origin.map(str::to_owned).into_iter().collect();
-        names.extend(["main".to_owned(), "master".to_owned()]);
-        for configured in [false, true] {
-            for name in &names {
-                for reference in [
-                    format!("refs/heads/{name}"),
-                    format!("refs/remotes/origin/{name}"),
-                ] {
-                    match snapshot.find(&reference) {
-                        Some(found) if found.commit => {
-                            return Ok(Some((name.clone(), reference)));
-                        }
-                        Some(_) => return self.default_branch_ref(),
-                        None => {}
-                    }
-                }
-            }
-            if configured {
-                break;
-            }
-            match self.ref_fact(&["config", "init.defaultBranch"])? {
-                Some(name)
-                    if name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c)) =>
-                {
-                    names = vec![name];
-                }
-                Some(_) => return self.default_branch_ref(),
-                None => break,
-            }
-        }
-        Ok(None)
+        self.pick_default_branch(
+            &|| match snapshot.origin_head() {
+                Some(name) => Ok(Some(name.to_owned())),
+                None if self.origin_head_may_exist()? => self.origin_head_name(),
+                None => Ok(None),
+            },
+            &|reference| match snapshot.find(reference) {
+                Some(found) if found.commit => Ok(true),
+                None if is_plain_ref(reference) => Ok(false),
+                _ => Ok(self.ref_commit(reference)?.is_some()),
+            },
+        )
+    }
+
+    /// Whether `refs/remotes/origin/HEAD` is stored in the repository: always for a ref backend
+    /// other than files, otherwise when its loose file is there.
+    fn origin_head_may_exist(&self) -> Result<bool> {
+        let common = Path::new(&self.common_dir()?).to_owned();
+        Ok(common.join("reftable").exists() || common.join("refs/remotes/origin/HEAD").exists())
     }
 
     /// The tips of the local branches `reference` contains, as commit ids.
@@ -395,6 +393,39 @@ impl Repo {
     }
 }
 
+/// The names a default branch has before `init.defaultBranch`: the one `origin/HEAD` names,
+/// `main`, `master`.
+fn leading_default_names(origin_head: Option<String>) -> Vec<String> {
+    let mut names: Vec<String> = origin_head.into_iter().collect();
+    names.extend(["main".to_owned(), "master".to_owned()]);
+    names
+}
+
+/// The first of `names` that exists, as a local branch before `origin/<name>`.
+fn first_existing_branch(
+    names: &[String],
+    exists: &dyn Fn(&str) -> Result<bool>,
+) -> Result<Option<(String, String)>> {
+    for name in names {
+        for reference in [
+            format!("refs/heads/{name}"),
+            format!("refs/remotes/origin/{name}"),
+        ] {
+            if exists(&reference)? {
+                return Ok(Some((name.clone(), reference)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether git reads `reference` as only a ref name, with no revision syntax.
+fn is_plain_ref(reference: &str) -> bool {
+    reference
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
+}
+
 /// One ref of a [`RefSnapshot`].
 struct SnapshotRef {
     name: String,
@@ -411,6 +442,14 @@ pub struct RefSnapshot {
 }
 
 impl RefSnapshot {
+    /// The branch `origin/HEAD` points at, when it is listed and points into `origin`.
+    fn origin_head(&self) -> Option<&str> {
+        self.find("refs/remotes/origin/HEAD")?
+            .symref
+            .strip_prefix("refs/remotes/origin/")
+            .filter(|name| !name.is_empty())
+    }
+
     fn find(&self, name: &str) -> Option<&SnapshotRef> {
         self.refs.iter().find(|found| found.name == name)
     }

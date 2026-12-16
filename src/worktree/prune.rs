@@ -168,16 +168,21 @@ pub struct Repositories {
     repos: Vec<Repo>,
     /// How many of `repos` come from the roots.
     roots: usize,
+    /// The warning for a current repository git cannot read, which is left out of `repos`.
+    skipped: Option<String>,
     mains: OnceLock<Vec<usize>>,
 }
 
 impl Repositories {
-    /// A current repository git cannot read adds one warning with git's message and is left out.
-    pub fn read(warnings: &mut Vec<String>) -> Result<Self> {
+    /// A current repository git cannot read is left out; [`Self::take_skipped_current`] says why.
+    pub fn read() -> Result<Self> {
         let mut repos: Vec<Repo> = roots::repositories()?.into_iter().map(Repo::at).collect();
         let roots = repos.len();
-        if let Some(current) =
-            current_repository(warnings).map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir))
+        let (current, skipped) = match current_repository() {
+            Ok(current) => (current, None),
+            Err(warning) => (None, Some(warning)),
+        };
+        if let Some(current) = current.map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir))
             && !repos.iter().any(|repo| repo.root() == current)
         {
             repos.push(Repo::at(current));
@@ -185,8 +190,15 @@ impl Repositories {
         Ok(Self {
             repos,
             roots,
+            skipped,
             mains: OnceLock::new(),
         })
+    }
+
+    /// The warning for a current repository git cannot read, with git's message; `None` once
+    /// taken, so a run reports it once.
+    pub fn take_skipped_current(&mut self) -> Option<String> {
+        self.skipped.take()
     }
 
     /// The repositories under the configured roots.
@@ -228,14 +240,11 @@ pub fn candidates(repositories: &Repositories, warnings: &mut Vec<String>) -> Ve
 }
 
 /// The root of the repository holding the current directory; `None` outside any work tree.
-/// A repository git cannot read adds one warning with git's message.
-fn current_repository(warnings: &mut Vec<String>) -> Option<PathBuf> {
+/// A repository git cannot read is the warning, with git's message.
+fn current_repository() -> std::result::Result<Option<PathBuf>, String> {
     match Repo::try_discover() {
-        Ok(here) => here.map(|repo| repo.root().to_path_buf()),
-        Err(error) => {
-            warnings.push(format!("current repository skipped: {error}"));
-            None
-        }
+        Ok(here) => Ok(here.map(|repo| repo.root().to_path_buf())),
+        Err(error) => Err(format!("current repository skipped: {error}")),
     }
 }
 

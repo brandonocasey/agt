@@ -1641,6 +1641,40 @@ fn an_unreadable_current_repository_config_is_reported_once_with_gits_message() 
 }
 
 #[test]
+fn the_current_repository_warning_comes_once_where_the_repositories_are_first_read() {
+    let prune = Prune::new();
+    let broken = merged_repo(&prune, "broken");
+    let append = |path: PathBuf, text: &str| {
+        let mut config = fs::read_to_string(&path).unwrap();
+        config.push_str(text);
+        fs::write(path, config).unwrap();
+    };
+    append(
+        broken.join(".git/config"),
+        "[log]\n\tshowSignature = unset\n",
+    );
+    append(prune.env.repo.join(".git/config"), "[core\n");
+
+    let root = broken.canonicalize().unwrap();
+    // Whether the warning of the root comes before the one of the current repository.
+    let root_first = |args: &[&str]| {
+        let report = prune.run_at(later(), args);
+        let warnings: Vec<String> = serde_json::from_value(report["warnings"].clone()).unwrap();
+        let position = |needle: &str| {
+            let found: Vec<usize> = (0..warnings.len())
+                .filter(|&index| warnings[index].contains(needle))
+                .collect();
+            assert_eq!(found.len(), 1, "{needle}: {warnings:?}");
+            found[0]
+        };
+        position(&root.to_string_lossy()) < position("current repository skipped")
+    };
+    assert!(root_first(&["--only", "manual"]));
+    // The kinds before the manual list read the repositories first and say nothing of a root.
+    assert!(!root_first(&[]));
+}
+
+#[test]
 fn outside_any_repository_cleanup_says_nothing_about_a_current_repository() {
     let prune = Prune::new();
     let outside = prune.env.path("outside");
