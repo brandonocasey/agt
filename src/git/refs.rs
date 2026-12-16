@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::PathBuf,
 };
 
 use super::{Repo, range, text};
@@ -161,9 +161,8 @@ impl Repo {
         Ok(remote.map(|remote| remote.strip_prefix("origin/").unwrap_or(&remote).to_owned()))
     }
 
-    /// The one place the default branch rule lives. `origin_head` reads the branch `origin/HEAD`
-    /// names and `exists` says whether a full ref is a commit; `init.defaultBranch` is read only
-    /// when the earlier names are missing.
+    /// `origin_head` reads the branch `origin/HEAD` names. `exists` says whether a full ref is a
+    /// commit. `init.defaultBranch` is read only when the earlier names are missing.
     fn pick_default_branch(
         &self,
         origin_head: &dyn Fn() -> Result<Option<String>>,
@@ -205,8 +204,8 @@ impl Repo {
     }
 
     /// [`Self::default_branch_ref`], answered from `snapshot` where it can be. Git lists no
-    /// dangling `origin/HEAD`, so one that may exist but is not listed is read with
-    /// `symbolic-ref`, and a ref the snapshot cannot vouch for goes to the per-ref read.
+    /// dangling `origin/HEAD`, so `symbolic-ref` reads one that may exist. A ref the snapshot
+    /// cannot vouch for goes to the per-ref read.
     pub fn default_branch_ref_in(
         &self,
         snapshot: &RefSnapshot,
@@ -225,10 +224,10 @@ impl Repo {
         )
     }
 
-    /// Whether `refs/remotes/origin/HEAD` is stored in the repository: always for a ref backend
-    /// other than files, otherwise when its loose file is there.
+    /// Whether `refs/remotes/origin/HEAD` may be stored in the repository. Always true for a
+    /// reftable repository; otherwise true when its loose file exists.
     fn origin_head_may_exist(&self) -> Result<bool> {
-        let common = Path::new(&self.common_dir()?).to_owned();
+        let common = PathBuf::from(self.common_dir()?);
         Ok(common.join("reftable").exists() || common.join("refs/remotes/origin/HEAD").exists())
     }
 

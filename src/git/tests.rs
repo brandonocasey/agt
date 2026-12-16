@@ -142,7 +142,7 @@ fn the_default_branch_honours_init_default_branch_everywhere() {
     );
 }
 
-/// Builds each repository state, then checks the snapshot answer equals the per-ref one.
+/// Builds each repository state, then checks both lookups name the branch the case expects.
 #[test]
 fn the_default_branch_from_a_snapshot_equals_the_one_from_per_ref_reads() {
     let heads = |root: &Path, branch: &str| {
@@ -197,17 +197,14 @@ fn the_default_branch_from_a_snapshot_equals_the_one_from_per_ref_reads() {
         if label == "non-commit main" {
             heads(&root, "main");
         }
-        let expected = repo.default_branch_ref().unwrap();
+        let expected =
+            (label != "no default").then(|| (branch.to_owned(), format!("refs/heads/{branch}")));
+        assert_eq!(repo.default_branch_ref().unwrap(), expected, "{label}");
         assert_eq!(
             repo.default_branch_ref_in(&repo.ref_snapshot().unwrap())
                 .unwrap(),
             expected,
             "{label}"
-        );
-        assert_eq!(
-            expected.is_some(),
-            label != "no default",
-            "{label}: {expected:?}"
         );
     }
 }

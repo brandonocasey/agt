@@ -379,9 +379,8 @@ impl Repo {
         )?))
     }
 
-    /// [`Self::worktrees`] as this `Repo` first read it, failure included, so one process reads
-    /// the list once. Callers MUST NOT use it where an earlier `git worktree add`, `remove` or
-    /// `move` by this process could have changed the list.
+    /// [`Self::worktrees`] as this `Repo` first read it, failure included. Callers MUST NOT use
+    /// it after this process runs `git worktree add`, `remove` or `move`.
     pub fn worktrees_once(&self) -> Result<Vec<Worktree>> {
         self.listing
             .get_or_init(|| self.worktrees().map_err(|error| error.0))

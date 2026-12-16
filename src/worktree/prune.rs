@@ -161,9 +161,8 @@ fn spare(record: &Record, path: &Path) -> std::result::Result<(), String> {
     }
 }
 
-/// The repositories one run scans: those under the configured roots, then the one holding
-/// the current directory when it is none of them. Each `Repo` reads its worktree list once
-/// however many kinds ask.
+/// The repositories one run scans: those under the configured roots, then the current one.
+/// Each `Repo` reads its worktree list once however many kinds ask.
 pub struct Repositories {
     repos: Vec<Repo>,
     /// How many of `repos` come from the roots.
@@ -195,7 +194,7 @@ impl Repositories {
         })
     }
 
-    /// The warning for a current repository git cannot read, with git's message; `None` once
+    /// The warning for a current repository git cannot read, with git's message. `None` once
     /// taken, so a run reports it once.
     pub fn take_skipped_current(&mut self) -> Option<String> {
         self.skipped.take()
@@ -206,8 +205,8 @@ impl Repositories {
         &self.repos[..self.roots]
     }
 
-    /// One `Repo` per main checkout, the first of each; one whose main checkout git cannot
-    /// name is left out.
+    /// One `Repo` per main checkout, the first of each. A repository whose main checkout git
+    /// cannot name is left out.
     pub fn main_checkouts(&self) -> impl Iterator<Item = &Repo> {
         let mains = self.mains.get_or_init(|| {
             let roots = parallel(&self.repos, workers(), |repo| {

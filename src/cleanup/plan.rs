@@ -119,8 +119,8 @@ impl Plan {
         Ok(found)
     }
 
-    /// Adds the warning for a current repository git cannot read, the first time a step that
-    /// read the repositories asks.
+    /// Adds the warning for a current repository git cannot read. Only the first call after
+    /// the repositories are read adds it.
     fn warn_skipped_current(&mut self) {
         let skipped = self
             .repos

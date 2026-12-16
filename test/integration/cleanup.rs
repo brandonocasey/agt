@@ -1670,7 +1670,7 @@ fn the_current_repository_warning_comes_once_where_the_repositories_are_first_re
         position(&root.to_string_lossy()) < position("current repository skipped")
     };
     assert!(root_first(&["--only", "manual"]));
-    // The kinds before the manual list read the repositories first and say nothing of a root.
+    // Kinds before the manual list read the repositories first and say nothing of a root.
     assert!(!root_first(&[]));
 }
 

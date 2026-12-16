@@ -96,8 +96,8 @@ pub struct Scene {
     held: Vec<PathBuf>,
     /// The local branches and their tips as [`Scene::read_listed`] found them.
     heads: Vec<(String, String)>,
-    /// Whether each branch tip in `heads` is in the default branch, once
-    /// [`Scene::local_findings`] has asked git for all of them at once.
+    /// Whether each branch tip in `heads` is in the default branch. Empty until
+    /// [`Scene::local_findings`] asks git about all of them.
     ancestry: OnceLock<HashMap<String, bool>>,
 }
 
@@ -294,8 +294,8 @@ impl Scene {
         Ok(found)
     }
 
-    /// Asks git once which local branch tips are in the default branch, so [`Scene::contains`]
-    /// answers for those commits without a call each. Any other commit is still asked about.
+    /// Asks git once which local branch tips are in the default branch. [`Scene::contains`]
+    /// then answers for those commits without a call each.
     fn learn_ancestry(&self, repo: &Repo) -> Result<()> {
         let merged = repo.merged_tips(&self.reference)?;
         let known = self
