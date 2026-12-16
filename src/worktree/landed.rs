@@ -1,6 +1,8 @@
 //! Whether a branch's work landed in the default branch, and the evidence for it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -92,13 +94,23 @@ pub struct Scene {
     pub reference: String,
     /// The worktrees holding the current directory or the one agt was started in.
     held: Vec<PathBuf>,
+    /// The local branches and their tips as [`Scene::read_listed`] found them.
+    heads: Vec<(String, String)>,
+    /// Whether each branch tip in `heads` is in the default branch, once
+    /// [`Scene::local_findings`] has asked git for all of them at once.
+    ancestry: OnceLock<HashMap<String, bool>>,
 }
 
 impl Scene {
     /// `None` when the repository has no default branch.
     pub fn read(repo: &Repo) -> Result<Option<Self>> {
-        let entries = repo.worktrees()?;
-        let Some((name, reference)) = repo.default_branch_ref()? else {
+        Self::read_listed(repo, repo.worktrees()?)
+    }
+
+    /// [`Scene::read`] with the worktree list the caller already has.
+    pub fn read_listed(repo: &Repo, entries: Vec<Worktree>) -> Result<Option<Self>> {
+        let snapshot = repo.ref_snapshot()?;
+        let Some((name, reference)) = repo.default_branch_ref_in(&snapshot)? else {
             return Ok(None);
         };
         let paths: Vec<PathBuf> = entries
@@ -120,6 +132,11 @@ impl Scene {
             name,
             reference,
             held,
+            heads: snapshot
+                .branches()
+                .map(|(name, tip)| (name.to_owned(), tip.to_owned()))
+                .collect(),
+            ancestry: OnceLock::new(),
         }))
     }
 
@@ -171,6 +188,9 @@ impl Scene {
 
     /// Whether a commit is in the default branch.
     pub fn contains(&self, repo: &Repo, commit: &str) -> Result<bool> {
+        if let Some(known) = self.ancestry.get().and_then(|known| known.get(commit)) {
+            return Ok(*known);
+        }
         repo.is_ancestor(commit, &self.reference)
     }
 
@@ -250,6 +270,14 @@ impl Scene {
     /// worktree is the subject).
     pub fn local_findings<'a>(&'a self, repo: &Repo) -> Result<Vec<Local<'a>>> {
         let mut found = Vec::new();
+        let branches: Vec<_> = self
+            .heads
+            .iter()
+            .filter(|(name, _)| !self.protected(name) && self.worktree_of(name).is_none())
+            .collect();
+        if self.entries.len() > 1 || !branches.is_empty() {
+            self.learn_ancestry(repo)?;
+        }
         for entry in self.entries.iter().skip(1) {
             let finding = match &entry.branch {
                 None => self.detached(repo, &entry.head)?,
@@ -262,17 +290,28 @@ impl Scene {
                 finding,
             });
         }
-        for (branch, tip) in self.branches(repo)? {
-            if self.worktree_of(&branch).is_none() {
-                let finding = self.judge(repo, &[], &branch, &tip)?;
-                found.push(Local {
-                    branch: Some(branch),
-                    worktree: None,
-                    finding,
-                });
-            }
+        for (branch, tip) in branches {
+            let finding = self.judge(repo, &[], branch, tip)?;
+            found.push(Local {
+                branch: Some(branch.clone()),
+                worktree: None,
+                finding,
+            });
         }
         Ok(found)
+    }
+
+    /// Asks git once which local branch tips are in the default branch, so [`Scene::contains`]
+    /// answers for those commits without a call each. Any other commit is still asked about.
+    fn learn_ancestry(&self, repo: &Repo) -> Result<()> {
+        let merged = repo.merged_tips(&self.reference)?;
+        let known = self
+            .heads
+            .iter()
+            .map(|(_, tip)| (tip.clone(), merged.contains(tip)))
+            .collect();
+        let _ = self.ancestry.set(known);
+        Ok(())
     }
 
     /// The verdict for `branch` at `tip`: local ancestry first, then the PRs/MRs for the branch

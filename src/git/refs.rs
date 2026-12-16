@@ -164,6 +164,88 @@ impl Repo {
         Ok(None)
     }
 
+    /// Every local branch and `origin` ref, with one git call.
+    pub fn ref_snapshot(&self) -> Result<RefSnapshot> {
+        let listing = self.git(&[
+            "for-each-ref",
+            "--format=%(refname)%09%(objectname)%09%(objecttype)%09%(symref)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ])?;
+        let refs = listing
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                Some(SnapshotRef {
+                    name: fields.next()?.to_owned(),
+                    tip: fields.next()?.to_owned(),
+                    commit: fields.next()? == "commit",
+                    symref: fields.next().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect();
+        Ok(RefSnapshot { refs })
+    }
+
+    /// [`Self::default_branch_ref`], answered from `snapshot` where it can be: `origin/HEAD`
+    /// and the branches are in it, and `init.defaultBranch` is read only when `main` and
+    /// `master` are missing. A ref the snapshot cannot vouch for as a commit, or a configured
+    /// name git might read as more than a branch name, goes to the per-ref reads.
+    pub fn default_branch_ref_in(
+        &self,
+        snapshot: &RefSnapshot,
+    ) -> Result<Option<(String, String)>> {
+        let from_origin = snapshot
+            .find("refs/remotes/origin/HEAD")
+            .and_then(|head| head.symref.strip_prefix("refs/remotes/origin/"))
+            .filter(|name| !name.is_empty());
+        let mut names: Vec<String> = from_origin.map(str::to_owned).into_iter().collect();
+        names.extend(["main".to_owned(), "master".to_owned()]);
+        for configured in [false, true] {
+            for name in &names {
+                for reference in [
+                    format!("refs/heads/{name}"),
+                    format!("refs/remotes/origin/{name}"),
+                ] {
+                    match snapshot.find(&reference) {
+                        Some(found) if found.commit => {
+                            return Ok(Some((name.clone(), reference)));
+                        }
+                        Some(_) => return self.default_branch_ref(),
+                        None => {}
+                    }
+                }
+            }
+            if configured {
+                break;
+            }
+            match self.ref_fact(&["config", "init.defaultBranch"])? {
+                Some(name)
+                    if name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c)) =>
+                {
+                    names = vec![name];
+                }
+                Some(_) => return self.default_branch_ref(),
+                None => break,
+            }
+        }
+        Ok(None)
+    }
+
+    /// The tips of the local branches `reference` contains, as commit ids.
+    pub fn merged_tips(&self, reference: &str) -> Result<HashSet<String>> {
+        let merged = format!("--merged={reference}");
+        let listing = self.git(&[
+            "for-each-ref",
+            "--format=%(objectname)",
+            &merged,
+            "refs/heads",
+        ])?;
+        Ok(listing.lines().map(str::to_owned).collect())
+    }
+
     /// The first of [`Self::default_branch_names`] that exists as a local branch, from local refs
     /// only.
     pub fn local_default_branch(&self) -> Result<Option<String>> {
@@ -310,5 +392,34 @@ impl Repo {
             .filter(|(_, id)| tips.contains(id))
             .map(|(rev, _)| rev)
             .collect())
+    }
+}
+
+/// One ref of a [`RefSnapshot`].
+struct SnapshotRef {
+    name: String,
+    tip: String,
+    /// Whether the ref points at a commit, not a tag or another object.
+    commit: bool,
+    /// The ref it is a symbolic ref to; empty otherwise.
+    symref: String,
+}
+
+/// The local branches and `origin` refs as [`Repo::ref_snapshot`] read them.
+pub struct RefSnapshot {
+    refs: Vec<SnapshotRef>,
+}
+
+impl RefSnapshot {
+    fn find(&self, name: &str) -> Option<&SnapshotRef> {
+        self.refs.iter().find(|found| found.name == name)
+    }
+
+    /// The local branches as (name, tip).
+    pub fn branches(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.refs.iter().filter_map(|found| {
+            let name = found.name.strip_prefix("refs/heads/")?;
+            Some((name, found.tip.as_str()))
+        })
     }
 }

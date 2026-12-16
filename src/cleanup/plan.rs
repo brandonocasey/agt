@@ -11,8 +11,6 @@ use crate::check::prune::Entry;
 use crate::core::agents::Proc;
 use crate::core::clock;
 use crate::core::error::Result;
-use crate::core::parallel::{parallel, workers};
-use crate::git::Repo;
 use crate::issue::prune::{parents, prunable};
 use crate::review::commands::prune::expired;
 use crate::store::issues::{Issue, TRACKER_FILE};
@@ -21,6 +19,7 @@ use crate::store::prune::PRUNE_AFTER_SECS;
 use crate::store::prune::backups::Backup;
 use crate::store::{Namespace, Store, doc_path};
 use crate::task::prune::{Expired, expired as expired_tasks, orphan_locks};
+use crate::worktree::prune::{Repositories, untracked_checkouts};
 
 pub const CATEGORIES: [&str; 11] = [
     "reviews",
@@ -99,8 +98,8 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// Places that could not be read, so their contents are missing from the plan.
     pub warnings: Vec<String>,
-    /// One `Repo` per main checkout under the roots and of the current repository.
-    repos: Option<Vec<Repo>>,
+    /// The repositories under the roots and the current one, read once for the whole run.
+    repos: Option<Repositories>,
 }
 
 /// A file's own size; a link counts as the link, never what it points at.
@@ -112,14 +111,16 @@ impl Plan {
     /// The global store of `namespace`, then one per repository in `repos`.
     fn stores(&mut self, namespace: Namespace) -> Result<Vec<Store>> {
         let mut found = vec![Store::open(namespace)?];
-        if self.repos.is_none() {
-            let roots = crate::worktree::prune::repositories_and_current(&mut self.warnings)?;
-            self.repos = Some(main_checkouts(roots));
-        }
-        for repo in self.repos.iter().flatten() {
+        for repo in repositories(&mut self.repos, &mut self.warnings)?.main_checkouts() {
             found.push(Store::inspect_repo(namespace, repo)?);
         }
         Ok(found)
+    }
+
+    /// The leftovers `agt cleanup` only lists, one warning per repository git cannot read.
+    pub fn manual(&mut self, now: i64) -> Result<Vec<super::manual::Candidate>> {
+        let repos = repositories(&mut self.repos, &mut self.warnings)?;
+        super::manual::candidates(now, repos, &mut self.warnings)
     }
 
     fn add(
@@ -530,15 +531,14 @@ impl Plan {
     pub fn scratch(&mut self, now: i64) -> Result<()> {
         let harness = files::harness_roots()?;
         // A bad roots config skips only checkout scratch; the cache scratch is still swept.
-        let checkouts = crate::worktree::prune::untracked_checkouts(
-            crate::core::harness::SCRATCH_DIR,
-            &mut self.warnings,
-        )
-        .unwrap_or_else(|error| {
-            self.warnings
-                .push(format!("checkout scratch skipped: {error}"));
-            Vec::new()
-        });
+        let checkouts = match repositories(&mut self.repos, &mut self.warnings) {
+            Ok(repos) => untracked_checkouts(crate::core::harness::SCRATCH_DIR, repos),
+            Err(error) => {
+                self.warnings
+                    .push(format!("checkout scratch skipped: {error}"));
+                Vec::new()
+            }
+        };
         for stale in files::scratch(&checkouts, now, &mut self.warnings)? {
             let reason = files::reason(&stale, now, SCRATCH_DAYS);
             let in_harness = harness.iter().any(|root| stale.path.starts_with(root));
@@ -647,15 +647,13 @@ fn review_reason(target: &Target) -> String {
     }
 }
 
-/// One `Repo` per distinct main checkout of `roots`, in their order. A root without one is
-/// left out.
-fn main_checkouts(roots: Vec<PathBuf>) -> Vec<Repo> {
-    let repos: Vec<Repo> = roots.into_iter().map(Repo::at).collect();
-    let mains = parallel(&repos, workers(), |repo| repo.main_checkout_root().ok());
-    let mut seen = std::collections::BTreeSet::new();
-    repos
-        .into_iter()
-        .zip(mains)
-        .filter_map(|(repo, main)| seen.insert(main?).then_some(repo))
-        .collect()
+/// The run's repositories, read on first use and kept for the rest of the run.
+fn repositories<'a>(
+    repos: &'a mut Option<Repositories>,
+    warnings: &mut Vec<String>,
+) -> Result<&'a Repositories> {
+    match repos {
+        Some(read) => Ok(read),
+        None => Ok(repos.insert(Repositories::read(warnings)?)),
+    }
 }

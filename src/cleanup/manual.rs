@@ -15,7 +15,7 @@ use crate::core::harness;
 use crate::core::local;
 use crate::core::shell::quote;
 use crate::store::{Namespace, Store};
-use crate::worktree::prune;
+use crate::worktree::prune::{self, Repositories};
 
 const COUNT_PREFIX: &str = "<!-- count: ";
 
@@ -56,8 +56,13 @@ pub struct Candidate {
 
 /// Merged branches under the configured roots no worktree holds and whose tip is old, each with
 /// the command that deletes it. Merged worktrees are `agt cleanup --only worktrees`.
-fn merged(now: i64, found: &mut Vec<Candidate>, warnings: &mut Vec<String>) -> Result<()> {
-    for work in prune::candidates(warnings)?
+fn merged(
+    now: i64,
+    repositories: &Repositories,
+    found: &mut Vec<Candidate>,
+    warnings: &mut Vec<String>,
+) {
+    for work in prune::candidates(repositories, warnings)
         .into_iter()
         .filter(|work| old(work.committed, now))
     {
@@ -70,7 +75,6 @@ fn merged(now: i64, found: &mut Vec<Candidate>, warnings: &mut Vec<String>) -> R
             ),
         });
     }
-    Ok(())
 }
 
 /// Everything in the backups directory except agt's own backups, which the `backups` kind
@@ -251,9 +255,13 @@ fn playwright_in(root: &Path, now: i64, found: &mut Vec<Candidate>) {
 }
 
 /// Every leftover at least [`MIN_DAYS`] old at `now`, and one warning per repository git cannot read.
-pub fn candidates(now: i64, warnings: &mut Vec<String>) -> Result<Vec<Candidate>> {
+pub fn candidates(
+    now: i64,
+    repositories: &Repositories,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Candidate>> {
     let mut found = Vec::new();
-    merged(now, &mut found, warnings)?;
+    merged(now, repositories, &mut found, warnings);
     backups(now, &mut found)?;
     let home = local::home()?;
     codex_releases(&home, now, &mut found);
