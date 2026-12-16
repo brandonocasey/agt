@@ -3,6 +3,7 @@
 //! tool's own children (ssh, a remote helper) would run on.
 
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
@@ -14,7 +15,7 @@ const MAX_GROUPS: usize = 64;
 /// several threads each hold one.
 static GROUPS: [AtomicI32; MAX_GROUPS] = [const { AtomicI32::new(0) }; MAX_GROUPS];
 
-/// How many [`spawn`] calls have a child that may exist but holds no slot yet.
+/// How many [`spawn`] calls are still running.
 static SPAWNING: AtomicUsize = AtomicUsize::new(0);
 
 /// The signal agt is dying of, 0 before one arrives.
@@ -27,10 +28,11 @@ static INSTALLED: Mutex<(usize, [libc::sighandler_t; SIGNALS.len()])> =
 const SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
 extern "C" fn on_signal(signal: i32) {
-    PENDING.store(signal, Ordering::SeqCst);
+    let repeated = PENDING.swap(signal, Ordering::SeqCst) != 0;
     kill_groups();
-    // A child being spawned holds no slot yet. Its `spawn` call ends agt once it has one.
-    if SPAWNING.load(Ordering::SeqCst) == 0 {
+    // A child being spawned holds no slot yet. The last `spawn` call to finish ends agt.
+    // A second signal ends agt at once, in case that call hangs.
+    if repeated || SPAWNING.load(Ordering::SeqCst) == 0 {
         die(signal);
     }
 }
@@ -63,14 +65,13 @@ pub struct Watch {
     _handlers: Handlers,
 }
 
-/// Spawns `command`, which MUST lead its own process group, and watches that group. A signal
-/// that arrives while the child starts still kills it. The child goes unwatched when every
-/// slot is taken.
+/// Spawns `command` as the leader of its own process group, and watches that group while a
+/// slot is free. A signal that arrives while the child starts kills it.
 pub fn spawn(command: &mut Command) -> io::Result<(Child, Option<Watch>)> {
     let handlers = Handlers::install();
     SPAWNING.fetch_add(1, Ordering::SeqCst);
     let child = if PENDING.load(Ordering::SeqCst) == 0 {
-        command.spawn()
+        command.process_group(0).spawn()
     } else {
         Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -86,6 +87,14 @@ pub fn spawn(command: &mut Command) -> io::Result<(Child, Option<Watch>)> {
     };
     let last = SPAWNING.fetch_sub(1, Ordering::SeqCst) == 1;
     let signal = PENDING.load(Ordering::SeqCst);
+    if signal != 0
+        && watch.is_none()
+        && let Ok(child) = &child
+        && let Ok(group) = i32::try_from(child.id())
+    {
+        // SAFETY: the unwatched child leads this group, so only its descendants are signalled.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
     if last && signal != 0 {
         kill_groups();
         die(signal);

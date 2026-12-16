@@ -1,5 +1,4 @@
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -29,7 +28,7 @@ pub fn output(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let (mut child, _watch) = if deadline.is_some() {
-        super::group::spawn(command.process_group(0))?
+        super::group::spawn(command)?
     } else {
         (command.spawn()?, None)
     };
@@ -82,7 +81,7 @@ pub fn status_until(command: &mut Command, deadline: Instant) -> io::Result<Exit
     if Instant::now() >= deadline {
         return Err(timeout());
     }
-    command.stdin(Stdio::null()).process_group(0);
+    command.stdin(Stdio::null());
     let (mut child, _watch) = super::group::spawn(command)?;
     let result = wait(&mut child, Some(deadline));
     finish(&mut child, result, true)
