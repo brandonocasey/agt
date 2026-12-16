@@ -297,8 +297,7 @@ fn sweep(repo: &Repo, cli: &Options, only: &Only, cwds: &mut Cwds) -> Result<Rep
         }
     };
     let main = info::real(&scene.main().path)?;
-    // Read before the first row is acted on, so a failure here loses no row.
-    let branches = scene.branches(repo)?;
+    let branches = scene.branches();
     let sweep = Sweep {
         repo,
         cli,

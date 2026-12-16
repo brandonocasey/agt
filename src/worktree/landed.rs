@@ -1,6 +1,8 @@
 //! Whether a branch's work landed in the default branch, and the evidence for it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -92,13 +94,23 @@ pub struct Scene {
     pub reference: String,
     /// The worktrees holding the current directory or the one agt was started in.
     held: Vec<PathBuf>,
+    /// The local branches and their tips as [`Scene::read_listed`] found them.
+    heads: Vec<(String, String)>,
+    /// Whether each branch tip in `heads` is in the default branch. Empty until
+    /// [`Scene::local_findings`] asks git about all of them.
+    ancestry: OnceLock<HashMap<String, bool>>,
 }
 
 impl Scene {
     /// `None` when the repository has no default branch.
     pub fn read(repo: &Repo) -> Result<Option<Self>> {
-        let entries = repo.worktrees()?;
-        let Some((name, reference)) = repo.default_branch_ref()? else {
+        Self::read_listed(repo, repo.worktrees()?)
+    }
+
+    /// [`Scene::read`] with the worktree list the caller already has.
+    pub fn read_listed(repo: &Repo, entries: Vec<Worktree>) -> Result<Option<Self>> {
+        let snapshot = repo.ref_snapshot()?;
+        let Some((name, reference)) = repo.default_branch_ref_in(&snapshot)? else {
             return Ok(None);
         };
         let paths: Vec<PathBuf> = entries
@@ -120,6 +132,11 @@ impl Scene {
             name,
             reference,
             held,
+            heads: snapshot
+                .branches()
+                .map(|(name, tip)| (name.to_owned(), tip.to_owned()))
+                .collect(),
+            ancestry: OnceLock::new(),
         }))
     }
 
@@ -144,21 +161,14 @@ impl Scene {
                 .any(|entry| entry.branch.as_deref() == Some(branch) && self.holds_cwd(&entry.path))
     }
 
-    /// Local branches and their tips, without the protected ones.
-    pub fn branches(&self, repo: &Repo) -> Result<Vec<(String, String)>> {
-        let listing = repo.git(&[
-            "for-each-ref",
-            "--format=%(refname)%09%(objectname)",
-            "refs/heads",
-        ])?;
-        Ok(listing
-            .lines()
-            .filter_map(|line| {
-                let (name, tip) = line.split_once('\t')?;
-                Some((name.strip_prefix("refs/heads/")?.to_owned(), tip.to_owned()))
-            })
+    /// Local branches and their tips as [`Scene::read_listed`] found them, without the
+    /// protected ones.
+    pub fn branches(&self) -> Vec<(String, String)> {
+        self.heads
+            .iter()
             .filter(|(name, _)| !self.protected(name))
-            .collect())
+            .cloned()
+            .collect()
     }
 
     /// The linked worktree that has `branch` checked out.
@@ -171,6 +181,9 @@ impl Scene {
 
     /// Whether a commit is in the default branch.
     pub fn contains(&self, repo: &Repo, commit: &str) -> Result<bool> {
+        if let Some(known) = self.ancestry.get().and_then(|known| known.get(commit)) {
+            return Ok(*known);
+        }
         repo.is_ancestor(commit, &self.reference)
     }
 
@@ -250,6 +263,14 @@ impl Scene {
     /// worktree is the subject).
     pub fn local_findings<'a>(&'a self, repo: &Repo) -> Result<Vec<Local<'a>>> {
         let mut found = Vec::new();
+        let branches: Vec<_> = self
+            .branches()
+            .into_iter()
+            .filter(|(name, _)| self.worktree_of(name).is_none())
+            .collect();
+        if self.entries.len() > 1 || !branches.is_empty() {
+            self.learn_ancestry(repo)?;
+        }
         for entry in self.entries.iter().skip(1) {
             let finding = match &entry.branch {
                 None => self.detached(repo, &entry.head)?,
@@ -262,17 +283,28 @@ impl Scene {
                 finding,
             });
         }
-        for (branch, tip) in self.branches(repo)? {
-            if self.worktree_of(&branch).is_none() {
-                let finding = self.judge(repo, &[], &branch, &tip)?;
-                found.push(Local {
-                    branch: Some(branch),
-                    worktree: None,
-                    finding,
-                });
-            }
+        for (branch, tip) in &branches {
+            let finding = self.judge(repo, &[], branch, tip)?;
+            found.push(Local {
+                branch: Some(branch.clone()),
+                worktree: None,
+                finding,
+            });
         }
         Ok(found)
+    }
+
+    /// Asks git once which local branch tips are in the default branch. [`Scene::contains`]
+    /// then answers for those commits without a call each.
+    fn learn_ancestry(&self, repo: &Repo) -> Result<()> {
+        let merged = repo.merged_tips(&self.reference)?;
+        let known = self
+            .heads
+            .iter()
+            .map(|(_, tip)| (tip.clone(), merged.contains(tip)))
+            .collect();
+        let _ = self.ancestry.set(known);
+        Ok(())
     }
 
     /// The verdict for `branch` at `tip`: local ancestry first, then the PRs/MRs for the branch

@@ -209,7 +209,7 @@ fn build_plan(kinds: &[Only], now: i64) -> Result<(plan::Plan, Option<Vec<manual
         plan.processes(now)?;
     }
     let candidates = if only(Only::Manual) {
-        Some(manual::candidates(now, &mut plan.warnings)?)
+        Some(plan.manual(now)?)
     } else {
         None
     };

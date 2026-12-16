@@ -108,6 +108,7 @@ pub struct Gitlink {
 }
 
 /// One entry of `git worktree list`.
+#[derive(Clone)]
 pub struct Worktree {
     pub path: PathBuf,
     pub head: String,
@@ -130,6 +131,8 @@ pub struct Repo {
     // Nothing in one agt process moves these paths. Each `Repo` reads them from git once, on
     // first use. A failed read is not kept.
     paths: OnceLock<Paths>,
+    // The worktree list as [`Repo::worktrees_once`] first read it, or the message of its failure.
+    listing: OnceLock<std::result::Result<Vec<Worktree>, String>>,
     // Answers about refs, HEAD and config, kept when [`Repo::remembering_refs`] asked for it.
     refs: Option<Mutex<HashMap<String, Option<String>>>>,
     env: Vec<(OsString, OsString)>,
@@ -144,6 +147,7 @@ impl Repo {
             root: root.into(),
             main_checkout: OnceLock::new(),
             paths: OnceLock::new(),
+            listing: OnceLock::new(),
             refs: None,
             env: Vec::new(),
             _scratch: None,
@@ -375,6 +379,15 @@ impl Repo {
         )?))
     }
 
+    /// [`Self::worktrees`] as this `Repo` first read it, failure included. Callers MUST NOT use
+    /// it after this process runs `git worktree add`, `remove` or `move`.
+    pub fn worktrees_once(&self) -> Result<Vec<Worktree>> {
+        self.listing
+            .get_or_init(|| self.worktrees().map_err(|error| error.0))
+            .clone()
+            .map_err(Error)
+    }
+
     pub fn main_checkout_root(&self) -> Result<PathBuf> {
         if let Some(root) = self.main_checkout.get() {
             return Ok(root.clone());
@@ -383,7 +396,7 @@ impl Repo {
             return fail("repository-local state requires a non-bare main checkout");
         }
         let first = self
-            .worktrees()?
+            .worktrees_once()?
             .into_iter()
             .next()
             .ok_or_else(|| Error("git did not report its main checkout".into()))?;

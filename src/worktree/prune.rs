@@ -4,7 +4,9 @@
 //! touches the network or runs `lsof`; removing the worktrees of landed work is
 //! `agt cleanup --only worktrees`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -159,51 +161,95 @@ fn spare(record: &Record, path: &Path) -> std::result::Result<(), String> {
     }
 }
 
-/// The candidates of every repository under the configured roots, in repository order. A
-/// repository git cannot read adds a warning and no candidates.
-pub fn candidates(warnings: &mut Vec<String>) -> Result<Vec<Found>> {
-    let mut found = Vec::new();
-    let roots = roots::repositories()?;
-    let results = parallel(&roots, workers(), |root| of(&Repo::at(root)));
-    for (root, result) in roots.iter().zip(results) {
-        match result {
-            Ok(mut here) => found.append(&mut here),
-            Err(error) => warnings.push(format!("{}: {error}", root.display())),
-        }
-    }
-    // Only the roots are listed, but a current repository git cannot read is reported too.
-    current_repository(warnings);
-    Ok(found)
+/// The repositories one run scans: those under the configured roots, then the current one.
+/// Each `Repo` reads its worktree list once however many kinds ask.
+pub struct Repositories {
+    repos: Vec<Repo>,
+    /// How many of `repos` come from the roots.
+    roots: usize,
+    /// The warning for a current repository git cannot read, which is left out of `repos`.
+    skipped: Option<String>,
+    mains: OnceLock<Vec<usize>>,
 }
 
-/// The repositories under the configured roots, then the one holding the current directory.
-/// Outside any repository there is none; one git cannot read adds a warning.
-pub fn repositories_and_current(warnings: &mut Vec<String>) -> Result<Vec<PathBuf>> {
-    let mut found = roots::repositories()?;
-    found.extend(current_repository(warnings));
-    Ok(found)
+impl Repositories {
+    /// A current repository git cannot read is left out; [`Self::take_skipped_current`] says why.
+    pub fn read() -> Result<Self> {
+        let mut repos: Vec<Repo> = roots::repositories()?.into_iter().map(Repo::at).collect();
+        let roots = repos.len();
+        let (current, skipped) = match current_repository() {
+            Ok(current) => (current, None),
+            Err(warning) => (None, Some(warning)),
+        };
+        if let Some(current) = current.map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir))
+            && !repos.iter().any(|repo| repo.root() == current)
+        {
+            repos.push(Repo::at(current));
+        }
+        Ok(Self {
+            repos,
+            roots,
+            skipped,
+            mains: OnceLock::new(),
+        })
+    }
+
+    /// The warning for a current repository git cannot read, with git's message. `None` once
+    /// taken, so a run reports it once.
+    pub fn take_skipped_current(&mut self) -> Option<String> {
+        self.skipped.take()
+    }
+
+    /// The repositories under the configured roots.
+    fn roots(&self) -> &[Repo] {
+        &self.repos[..self.roots]
+    }
+
+    /// One `Repo` per main checkout, the first of each. A repository whose main checkout git
+    /// cannot name is left out.
+    pub fn main_checkouts(&self) -> impl Iterator<Item = &Repo> {
+        let mains = self.mains.get_or_init(|| {
+            let roots = parallel(&self.repos, workers(), |repo| {
+                repo.main_checkout_root().ok()
+            });
+            let mut seen = BTreeSet::new();
+            roots
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, root)| seen.insert(root?).then_some(index))
+                .collect()
+        });
+        mains.iter().map(|&index| &self.repos[index])
+    }
+}
+
+/// The candidates of every repository under the configured roots, in repository order. A
+/// repository git cannot read adds a warning and no candidates.
+pub fn candidates(repositories: &Repositories, warnings: &mut Vec<String>) -> Vec<Found> {
+    let mut found = Vec::new();
+    let roots = repositories.roots();
+    let results = parallel(roots, workers(), of);
+    for (repo, result) in roots.iter().zip(results) {
+        match result {
+            Ok(mut here) => found.append(&mut here),
+            Err(error) => warnings.push(format!("{}: {error}", repo.root().display())),
+        }
+    }
+    found
 }
 
 /// The root of the repository holding the current directory; `None` outside any work tree.
-/// A repository git cannot read adds one warning with git's message, however often asked.
-fn current_repository(warnings: &mut Vec<String>) -> Option<PathBuf> {
+/// A repository git cannot read is the warning, with git's message.
+fn current_repository() -> std::result::Result<Option<PathBuf>, String> {
     match Repo::try_discover() {
-        Ok(here) => here.map(|repo| repo.root().to_path_buf()),
-        Err(error) => {
-            let warning = format!("current repository skipped: {error}");
-            if !warnings.contains(&warning) {
-                warnings.push(warning);
-            }
-            None
-        }
+        Ok(here) => Ok(here.map(|repo| repo.root().to_path_buf())),
+        Err(error) => Err(format!("current repository skipped: {error}")),
     }
 }
 
-/// Main and linked checkouts of [`repositories_and_current`] with `path` on disk and nothing
-/// tracked under it.
-pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec<PathBuf>> {
-    let roots = repositories_and_current(warnings)?;
-    let mut found: Vec<PathBuf> = parallel(&roots, workers(), |root| Repo::at(root).worktrees())
+/// Main and linked checkouts of `repositories` with `path` on disk and nothing tracked under it.
+pub fn untracked_checkouts(path: &str, repositories: &Repositories) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = parallel(&repositories.repos, workers(), Repo::worktrees_once)
         .into_iter()
         .filter_map(std::result::Result::ok)
         .flatten()
@@ -228,11 +274,11 @@ pub fn untracked_checkouts(path: &str, warnings: &mut Vec<String>) -> Result<Vec
     // `parallel` keeps the item order, so each answer belongs to the checkout at its index.
     let mut untracked = untracked.into_iter();
     found.retain(|_| untracked.next() == Some(true));
-    Ok(found)
+    found
 }
 
 fn of(repo: &Repo) -> Result<Vec<Found>> {
-    let Some(scene) = Scene::read(repo)? else {
+    let Some(scene) = Scene::read_listed(repo, repo.worktrees_once()?)? else {
         return Ok(Vec::new());
     };
     let main = info::real(&scene.main().path)?;
