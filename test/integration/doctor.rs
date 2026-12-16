@@ -520,7 +520,7 @@ fn offline_does_not_ask_tea_for_its_logins() {
 #[test]
 fn a_signal_to_doctor_kills_every_probe_still_waiting() {
     let env = setup("0.0.1");
-    // Each call of this gh hangs: the version probe and the login probe wait at the same time.
+    // Every gh call hangs, so the version and login probes wait at once.
     let tool = env.path("slow-gh.sh");
     let pids = env.path("slow-gh.pids");
     executable(

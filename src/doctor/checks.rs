@@ -43,8 +43,8 @@ pub fn all() -> Vec<Row> {
     let origin = repo
         .as_ref()
         .and_then(|repo| repo.origin_location().ok().flatten());
-    // The groups wait on different subprocesses, so they run at once; joining in spawn order keeps
-    // the rows in report order.
+    // The groups wait on different subprocesses, so they run at once. Joining in spawn order
+    // keeps the rows in report order.
     let (tools, auth, version, ignore, state, repository_rows) = std::thread::scope(|scope| {
         let tools = scope.spawn(tools);
         let auth = scope.spawn(|| forge_auth(origin.as_ref().map(|(host, _)| host.as_str())));
@@ -253,7 +253,7 @@ fn forge_auth(origin_host: Option<&str>) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some((host, forge)) = own {
         let name = format!("auth {host}");
-        // An origin of no known forge has no probe, so it must not take the next row's.
+        // An origin that is not a known forge has no probe. It must not take the next row's login.
         let probed = forge.and_then(|forge| Some((forge, logins.next()?)));
         rows.push(match probed {
             Some((forge, Ok(account))) => {
