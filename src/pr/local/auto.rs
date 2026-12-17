@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::{Local, method_of};
 use crate::core::clock;
+use crate::core::env;
 use crate::core::error::{Result, fail};
 use crate::pr::intent::{self, Intent};
 use crate::pr::provider::{Outcome, Provider};
@@ -19,16 +20,8 @@ const POLL_SECS: u64 = 5;
 /// Seconds of polling before a call gives up; the merge itself is never cut short.
 const WAIT_SECS: u64 = 270;
 
-/// Test-only override of [`WAIT_SECS`], so a wait that gives up can be checked with few polls.
+/// Test-only override of [`WAIT_SECS`], so a wait that gives up can be checked without all its polls.
 const WAIT_OVERRIDE: &str = "AGT_AUTO_MERGE_WAIT_SECS";
-
-/// The seconds of polling: `WAIT_SECS`, or the test override when set.
-fn wait_secs() -> u64 {
-    std::env::var(WAIT_OVERRIDE)
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(WAIT_SECS)
-}
 
 /// What one look at an intent found.
 enum Attempt {
@@ -58,7 +51,7 @@ impl Local<'_> {
             )?;
         }
         let started = Instant::now();
-        let wait_secs = wait_secs();
+        let wait_secs = env::number(WAIT_OVERRIDE).unwrap_or(WAIT_SECS);
         let mut waited = 0;
         loop {
             let failing = {

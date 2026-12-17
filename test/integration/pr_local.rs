@@ -1396,7 +1396,7 @@ fn a_local_pr_has_no_title_body_label_or_image_to_store() {
     }
 }
 
-/// A wait that skips its sleeps and gives up after two polls, so it ends at once.
+/// A wait that skips its sleeps and gives up on its first look, so it ends at once.
 fn waiting(env: &Env, args: &[&str]) -> Output {
     waiting_in(env, &env.repo, args)
 }
