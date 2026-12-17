@@ -420,9 +420,7 @@ fn created() -> Spec {
     spec
 }
 
-fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
-    let env = Env::new();
-    env.write_config(&fake.config(true));
+fn create_brand_new(env: &Env, fake: Fake) -> String {
     let made = env.issue(&[
         "create",
         "--tracker",
@@ -434,7 +432,13 @@ fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
         "--label",
         "bug",
     ]);
-    let key = made["key"].as_str().unwrap().to_owned();
+    made["key"].as_str().unwrap().to_owned()
+}
+
+fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
+    let env = Env::new();
+    env.write_config(&fake.config(true));
+    let key = create_brand_new(&env, fake);
     env.issue(&["comment", &key, "First!"]);
     log_in(&env, fake);
     let dry = env.issue(&["push", "--dry-run"]);
@@ -495,18 +499,7 @@ fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
 fn lose_a_create(fake: Fake) -> (Env, String) {
     let env = Env::new();
     env.write_config(&fake.config(true));
-    let made = env.issue(&[
-        "create",
-        "--tracker",
-        fake.tracker(),
-        "--title",
-        "Brand new",
-        "--body",
-        "Text",
-        "--label",
-        "bug",
-    ]);
-    let key = made["key"].as_str().unwrap().to_owned();
+    let key = create_brand_new(&env, fake);
     log_in(&env, fake);
     env.fail_call(&strs(&fake.create_call()));
     let report = env.issue(&["push"]);

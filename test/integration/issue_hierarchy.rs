@@ -848,6 +848,22 @@ fn gitlab_explicit_detach_replaces_a_conflict() {
     an_explicit_parent_edit_replaces_a_saved_conflict(&Gitlab, true);
 }
 
+fn serve_gitlab_issue_without_hierarchy(env: &Env) {
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "path=g/p",
+            "-f",
+            "iid=1",
+            "-f",
+            "query=IssueHierarchy",
+        ],
+        r#"{"data":{"project":{"workItems":{"nodes":[]}}}}"#,
+    );
+}
+
 fn unavailable_stored_issue_does_not_block_sync(
     fake: &dyn IssueFake,
     hierarchy_status: u16,
@@ -887,19 +903,7 @@ fn unavailable_stored_issue_does_not_block_sync(
             &format!("gh: Gone (HTTP {issue_status})"),
         );
     } else {
-        env.respond(
-            &[
-                "api",
-                "graphql",
-                "-f",
-                "path=g/p",
-                "-f",
-                "iid=1",
-                "-f",
-                "query=IssueHierarchy",
-            ],
-            r#"{"data":{"project":{"workItems":{"nodes":[]}}}}"#,
-        );
+        serve_gitlab_issue_without_hierarchy(&env);
     }
     fake.accept_update(&env, 2);
     env.write_config(&fake.config(true));
@@ -1030,19 +1034,7 @@ fn lost_child_create_is_claimed_after_parent_disappears(fake: &dyn IssueFake) {
         );
         env.fail_call_with(&strs(&gh_get("repos/o/r/issues/1")), "gh: Gone (HTTP 410)");
     } else {
-        env.respond(
-            &[
-                "api",
-                "graphql",
-                "-f",
-                "path=g/p",
-                "-f",
-                "iid=1",
-                "-f",
-                "query=IssueHierarchy",
-            ],
-            r#"{"data":{"project":{"workItems":{"nodes":[]}}}}"#,
-        );
+        serve_gitlab_issue_without_hierarchy(&env);
     }
     env.write_config(&fake.config(true));
     let report = env.issue(&["push"]);

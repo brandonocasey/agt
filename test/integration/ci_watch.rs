@@ -6,6 +6,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+use crate::support::steps::{Step, step};
 use crate::support::{Env, OutputText};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-steps.sh");
@@ -21,24 +22,6 @@ const FAST: [&str; 6] = [
     "--timeout",
     "2",
 ];
-
-struct Step {
-    includes: String,
-    stdout: Option<String>,
-    stderr: Option<String>,
-    code: i32,
-    delay: Option<f64>,
-}
-
-fn step(includes: &str, stdout: &str) -> Step {
-    Step {
-        includes: includes.to_owned(),
-        stdout: Some(stdout.to_owned()),
-        stderr: None,
-        code: 0,
-        delay: None,
-    }
-}
 
 fn failing(includes: &str, stderr: &str) -> Step {
     Step {

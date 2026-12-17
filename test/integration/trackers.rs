@@ -25,6 +25,22 @@ fn reached(env: &Env, needle: &str) -> bool {
     env.forge_calls().iter().any(|call| call.contains(needle))
 }
 
+fn assert_one_tracker_failed_and_one_synced(sync_stdout: &[u8]) {
+    let report: serde_json::Value = serde_json::from_slice(sync_stdout).unwrap();
+    let trackers = report["trackers"].as_array().unwrap();
+    assert_eq!(trackers.len(), 2, "{report}");
+    assert!(
+        trackers.iter().any(|tracker| tracker["error"].is_string()),
+        "{report}"
+    );
+    assert!(
+        trackers
+            .iter()
+            .any(|tracker| tracker.get("error").is_none()),
+        "{report}"
+    );
+}
+
 #[test]
 fn every_remote_is_a_tracker_unless_remotes_says_origin() {
     let env = two_remotes();
@@ -70,19 +86,7 @@ fn one_failing_tracker_is_named_and_the_others_still_sync() {
     let stderr = output.stderr_text();
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("gitlab.com/g/p"), "{stderr}");
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let trackers = report["trackers"].as_array().unwrap();
-    assert_eq!(trackers.len(), 2, "{report}");
-    assert!(
-        trackers.iter().any(|tracker| tracker["error"].is_string()),
-        "{report}"
-    );
-    assert!(
-        trackers
-            .iter()
-            .any(|tracker| tracker.get("error").is_none()),
-        "{report}"
-    );
+    assert_one_tracker_failed_and_one_synced(&output.stdout);
 }
 
 #[test]
@@ -193,19 +197,7 @@ fn a_failing_forgejo_tracker_is_named_and_the_others_still_sync() {
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("codeberg.org/o/r"), "{stderr}");
     assert!(stderr.contains("500"), "{stderr}");
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let trackers = report["trackers"].as_array().unwrap();
-    assert_eq!(trackers.len(), 2, "{report}");
-    assert!(
-        trackers.iter().any(|tracker| tracker["error"].is_string()),
-        "{report}"
-    );
-    assert!(
-        trackers
-            .iter()
-            .any(|tracker| tracker.get("error").is_none()),
-        "{report}"
-    );
+    assert_one_tracker_failed_and_one_synced(&output.stdout);
 }
 
 #[test]
