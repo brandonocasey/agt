@@ -118,11 +118,7 @@ impl IssueService for Gitlab {
     }
 
     fn comment(&self, subject: IssueSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            format!("{}/notes", base(subject)),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Post, format!("{}/notes", base(subject)), text)
     }
 
     fn update(&self, subject: IssueSubject, changes: &Changes) -> Result<Request> {

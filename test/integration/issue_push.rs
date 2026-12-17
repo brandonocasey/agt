@@ -3,33 +3,10 @@
 
 use serde_json::{Value, json};
 
-use crate::support::issue::{IssueFake, Spec, Update};
+use crate::support::issue::{IssueFake, Spec, Update, matrix};
 use crate::support::{Env, OutputText, strs};
 
 type Fake<'a> = &'a dyn IssueFake;
-
-macro_rules! matrix {
-    ($($scenario:ident),* $(,)?) => {
-        $(
-            mod $scenario {
-                #[test]
-                fn github() {
-                    super::$scenario(&crate::support::issue::Github);
-                }
-
-                #[test]
-                fn gitlab() {
-                    super::$scenario(&crate::support::issue::Gitlab);
-                }
-
-                #[test]
-                fn forgejo() {
-                    super::$scenario(&crate::support::issue::Forgejo);
-                }
-            }
-        )*
-    };
-}
 
 matrix!(
     a_dry_run_renders_every_write_and_sends_none,
@@ -443,9 +420,7 @@ fn created() -> Spec {
     spec
 }
 
-fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
-    let env = Env::new();
-    env.write_config(&fake.config(true));
+fn create_brand_new(env: &Env, fake: Fake) -> String {
     let made = env.issue(&[
         "create",
         "--tracker",
@@ -457,7 +432,13 @@ fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
         "--label",
         "bug",
     ]);
-    let key = made["key"].as_str().unwrap().to_owned();
+    made["key"].as_str().unwrap().to_owned()
+}
+
+fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
+    let env = Env::new();
+    env.write_config(&fake.config(true));
+    let key = create_brand_new(&env, fake);
     env.issue(&["comment", &key, "First!"]);
     log_in(&env, fake);
     let dry = env.issue(&["push", "--dry-run"]);
@@ -518,18 +499,7 @@ fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
 fn lose_a_create(fake: Fake) -> (Env, String) {
     let env = Env::new();
     env.write_config(&fake.config(true));
-    let made = env.issue(&[
-        "create",
-        "--tracker",
-        fake.tracker(),
-        "--title",
-        "Brand new",
-        "--body",
-        "Text",
-        "--label",
-        "bug",
-    ]);
-    let key = made["key"].as_str().unwrap().to_owned();
+    let key = create_brand_new(&env, fake);
     log_in(&env, fake);
     env.fail_call(&strs(&fake.create_call()));
     let report = env.issue(&["push"]);

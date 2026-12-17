@@ -244,13 +244,7 @@ impl Time {
                 cells
             })
             .collect();
-        fmt::table(&mut out, &headers, &table);
-        if rows.len() > scope.limit {
-            out.push_str(&format!(
-                "({} more groups; --limit raises the limit)\n",
-                rows.len() - scope.limit
-            ));
-        }
+        fmt::table_of_groups(&mut out, &headers, &table, rows.len());
         if !self.tools.is_empty() {
             let mut tools: Vec<(String, Run)> = self.tools.into_iter().collect();
             tools.sort_by(|a, b| b.1.total.total_cmp(&a.1.total).then_with(|| a.0.cmp(&b.0)));

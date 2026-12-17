@@ -164,13 +164,7 @@ impl Cost {
                 cells
             })
             .collect();
-        fmt::table(&mut out, &headers, &table);
-        if rows.len() > scope.limit {
-            out.push_str(&format!(
-                "({} more groups; --limit raises the limit)\n",
-                rows.len() - scope.limit
-            ));
-        }
+        fmt::table_of_groups(&mut out, &headers, &table, rows.len());
         if !unpriced.is_empty() {
             let unpriced: Vec<String> = unpriced
                 .into_iter()

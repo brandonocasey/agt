@@ -3,7 +3,7 @@
 use super::skips::{Skip, Unsupported};
 use super::{Item, Planner, Write};
 use crate::forge::markers;
-use crate::forge::service::{ApproveCap, Inline};
+use crate::forge::service::{ApproveCap, Inline, Request};
 use crate::review::commands::approve::blocking_threads;
 use crate::review::commands::publish::render::{body, short};
 use crate::store::model::{Approval, Comment, RemoteKind, Target, Thread};
@@ -73,13 +73,7 @@ impl Planner<'_> {
                 };
                 let text = body(target, thread, first, None, self.attempt);
                 let request = poster.review_batch(subject, head, &text, &[]);
-                let write = self.write(
-                    Item::Thread {
-                        comment: first.id.clone(),
-                    },
-                    request,
-                    &text,
-                );
+                let write = self.thread_write(first, request, &text);
                 Ok(Approved {
                     writes: vec![write],
                     kind: Some(RemoteKind::Review),
@@ -115,13 +109,7 @@ impl Planner<'_> {
                 self.approvable(approval, target)?;
                 let text = body(target, thread, first, None, self.attempt);
                 let request = self.service().note(subject, &text);
-                let write = self.write(
-                    Item::Thread {
-                        comment: first.id.clone(),
-                    },
-                    request,
-                    &text,
-                );
+                let write = self.thread_write(first, request, &text);
                 Ok(Approved {
                     writes: vec![write],
                     kind: Some(RemoteKind::General),
@@ -137,6 +125,17 @@ impl Planner<'_> {
             }
             ApproveCap::Call | ApproveCap::None => Ok(Approved::nothing(None)),
         }
+    }
+
+    /// Posts `text` as the first comment of an approval thread.
+    fn thread_write(&self, first: &Comment, request: Request, text: &str) -> Write {
+        self.write(
+            Item::Thread {
+                comment: first.id.clone(),
+            },
+            request,
+            text,
+        )
     }
 
     /// The host's approval for a posted approval thread that is formal but not yet accepted.

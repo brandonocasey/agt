@@ -3,34 +3,10 @@
 
 use serde_json::{Value, json};
 
-use crate::support::issue::{FIRST_SINCE, Forgejo, Github, Gitlab, IssueFake, Spec};
+use crate::support::issue::{FIRST_SINCE, Forgejo, Github, Gitlab, IssueFake, Spec, matrix};
 use crate::support::{Env, OutputText, strs};
 
 type Fake<'a> = &'a dyn IssueFake;
-
-/// One `#[test]` per scenario and service.
-macro_rules! matrix {
-    ($($scenario:ident),* $(,)?) => {
-        $(
-            mod $scenario {
-                #[test]
-                fn github() {
-                    super::$scenario(&crate::support::issue::Github);
-                }
-
-                #[test]
-                fn gitlab() {
-                    super::$scenario(&crate::support::issue::Gitlab);
-                }
-
-                #[test]
-                fn forgejo() {
-                    super::$scenario(&crate::support::issue::Forgejo);
-                }
-            }
-        )*
-    };
-}
 
 matrix!(
     first_sync_imports_issues_comments_and_links,

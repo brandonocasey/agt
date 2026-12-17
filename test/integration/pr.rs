@@ -553,23 +553,9 @@ fn merge_still_succeeds_when_a_named_issue_is_missing() {
     let env = github();
     gh_view(&env, 7, &json!({}));
     env.respond_nth(
-        &[
-            "api",
-            "graphql",
-            "-f",
-            "query=PrView",
-            "-f",
-            "owner=o",
-            "-f",
-            "name=r",
-            "-F",
-            "number=7",
-        ],
+        &PR_VIEW,
         2,
-        &format!(
-            r#"{{"data":{{"repository":{{"pullRequest":{}}}}}}}"#,
-            node(7, &json!({"state": "MERGED", "body": "Fixes local-nosuch"}))
-        ),
+        &view_reply(&json!({"state": "MERGED", "body": "Fixes local-nosuch"})),
     );
     env.respond(
         &[
@@ -633,6 +619,24 @@ fn view_reply(extra: &Value) -> String {
         r#"{{"data":{{"repository":{{"pullRequest":{}}}}}}}"#,
         node(7, extra)
     )
+}
+
+fn respond_pr_auto_squash(env: &Env) {
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=PrAuto",
+            "-f",
+            "id=PR_node",
+            "-f",
+            "method=SQUASH",
+            "-f",
+            &format!("sha={SHA}"),
+        ],
+        "{}",
+    );
 }
 
 /// Runs `agt pr merge 7 --auto` under a fixed clock, so waits finish at once.
@@ -725,21 +729,7 @@ fn auto_merge_of_a_pr_whose_merge_state_stays_unknown_enables_auto_merge_and_say
 fn plain_merge_of_a_pr_on_a_merge_queue_base_adds_it_to_the_queue() {
     let env = github();
     gh_view(&env, 7, &json!({"isMergeQueueEnabled": true}));
-    env.respond(
-        &[
-            "api",
-            "graphql",
-            "-f",
-            "query=PrAuto",
-            "-f",
-            "id=PR_node",
-            "-f",
-            "method=SQUASH",
-            "-f",
-            &format!("sha={SHA}"),
-        ],
-        "{}",
-    );
+    respond_pr_auto_squash(&env);
     ok(&env, &["merge", "7", "--sha", SHA, "--method", "squash"]);
     let calls = env.forge_calls();
     assert!(
@@ -756,21 +746,7 @@ fn plain_merge_of_a_pr_on_a_merge_queue_base_adds_it_to_the_queue() {
 fn auto_merge_of_a_pr_on_a_merge_queue_base_enables_auto_merge_instead_of_merging() {
     let env = github();
     gh_view(&env, 7, &json!({"isMergeQueueEnabled": true}));
-    env.respond(
-        &[
-            "api",
-            "graphql",
-            "-f",
-            "query=PrAuto",
-            "-f",
-            "id=PR_node",
-            "-f",
-            "method=SQUASH",
-            "-f",
-            &format!("sha={SHA}"),
-        ],
-        "{}",
-    );
+    respond_pr_auto_squash(&env);
     ok(
         &env,
         &["merge", "7", "--sha", SHA, "--method", "squash", "--auto"],
@@ -794,25 +770,7 @@ fn auto_merge_off_records_the_method_and_on_restores_it() {
         7,
         &json!({"autoMergeRequest": {"mergeMethod": "REBASE"}}),
     );
-    env.respond_nth(
-        &[
-            "api",
-            "graphql",
-            "-f",
-            "query=PrView",
-            "-f",
-            "owner=o",
-            "-f",
-            "name=r",
-            "-F",
-            "number=7",
-        ],
-        2,
-        &format!(
-            r#"{{"data":{{"repository":{{"pullRequest":{}}}}}}}"#,
-            node(7, &json!({}))
-        ),
-    );
+    env.respond_nth(&PR_VIEW, 2, &view_reply(&json!({})));
     env.respond(
         &[
             "api",
@@ -834,23 +792,9 @@ fn auto_merge_off_records_the_method_and_on_restores_it() {
     // Checks still run, so GitHub offers auto-merge rather than an immediate merge.
     gh_view(&env, 7, &json!({"mergeStateStatus": "BLOCKED"}));
     env.respond_nth(
-        &[
-            "api",
-            "graphql",
-            "-f",
-            "query=PrView",
-            "-f",
-            "owner=o",
-            "-f",
-            "name=r",
-            "-F",
-            "number=7",
-        ],
+        &PR_VIEW,
         2,
-        &format!(
-            r#"{{"data":{{"repository":{{"pullRequest":{}}}}}}}"#,
-            node(7, &json!({"autoMergeRequest": {"mergeMethod": "REBASE"}}))
-        ),
+        &view_reply(&json!({"autoMergeRequest": {"mergeMethod": "REBASE"}})),
     );
     env.respond(
         &[

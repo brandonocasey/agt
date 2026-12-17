@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 
+use crate::support::scenario::end_first_pass;
 use crate::support::{Env, OutputText, numbered, snapshot, unix_now};
 
 const FINDINGS: &str = include_str!("../fixtures/findings.json");
@@ -16,21 +17,7 @@ fn reviewed_run(env: &Env) -> String {
         .as_str()
         .unwrap()
         .to_owned();
-    env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
-        FINDINGS,
-    );
+    end_first_pass(env, &run, FINDINGS);
     run
 }
 
@@ -143,21 +130,7 @@ fn pass_end_findings_record_verified_and_killed() {
         .as_str()
         .unwrap()
         .to_owned();
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
-        FINDINGS,
-    );
+    let ended = end_first_pass(&env, &run, FINDINGS);
     let added = &ended;
     let prefix = format!("{run}.c1p0.r1");
     assert_eq!(
@@ -1159,21 +1132,7 @@ fn batched_review_records_in_few_calls() {
         {"type":"nit","path":"a.txt","line":3,"scenario":"style","killed":true,"reason":"taste"},
         {"reviewer":"r2","type":"bug","severity":"low","path":"a.txt","line":3,"scenario":"also"}
     ]"#;
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
-        findings,
-    );
+    let ended = end_first_pass(&env, &run, findings);
     let f1 = format!("{run}.c1p0.r2.f1");
     let f2 = format!("{run}.c1p0.r2.f2");
     assert_eq!(ended["added"], serde_json::json!([f1, f2]), "{ended}");
@@ -1326,19 +1285,9 @@ fn run_id_finds_its_range_target() {
     let run = started["run"].as_str().unwrap().to_owned();
     let key = started["target"].clone();
     // No --range from here on: the run id names the target.
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
+    let ended = end_first_pass(
+        &env,
+        &run,
         r#"[{"type":"bug","severity":"low","path":"a.txt","line":3,"scenario":"x"}]"#,
     );
     assert_eq!(ended["target"], key, "{ended}");
@@ -1393,19 +1342,9 @@ fn pass_end_lists_ids_in_input_order() {
         r#"[{"model":"a","harness":"codex"},{"id":"manual","model":"m","harness":"claude-code"}]"#,
     );
     let run = started["run"].as_str().unwrap().to_owned();
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
+    let ended = end_first_pass(
+        &env,
+        &run,
         r#"[
             {"type":"bug","severity":"low","scenario":"A"},
             {"reviewer":"manual","type":"bug","severity":"low","scenario":"B"},
@@ -1434,8 +1373,9 @@ fn usage_and_time_are_recorded() {
         r#"[{"model":"a","harness":"codex"}]"#,
     );
     let run = started["run"].as_str().unwrap().to_owned();
-    env.run_stdin(
-        &["pass", "end", "--run", &run, "--pass", "c1p0", "--findings", "-", "--reviewer", "r1"],
+    end_first_pass(
+        &env,
+        &run,
         r#"{"findings": [], "usage": [{"reviewer": "r1", "tokens": 52000, "duration_ms": 61000, "tool_uses": 9}]}"#,
     );
     let ended = env.run_stdin(

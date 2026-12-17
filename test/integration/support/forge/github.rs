@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::super::scenario::{Setup, ids, marked, sent, thread};
 use super::super::{Env, args, fixture, strs};
 use super::argv::{gh_get, gh_is_get, gh_write};
-use super::{Call, Comment, Expect, FakeService, Item, Remote, TIME};
+use super::{Call, Comment, Expect, FakeService, Item, Remote, TIME, assert_inline_finding_body};
 
 pub const REVIEWS: &str = "repos/me/repo/pulls/42/reviews";
 pub const COMMENTS: &str = "repos/me/repo/issues/42/comments";
@@ -490,20 +490,7 @@ impl FakeService for Github {
             (&json!("a.txt"), &json!(3), &json!("RIGHT"))
         );
         let body = comment["body"].as_str().unwrap();
-        // The title sits on its own line; the footer names agt review and the model.
-        assert!(
-            body.starts_with(
-                "**🐛 bug (high)**\n\nIn-diff text of f1.\n\n> <sub>🔍 agt review · m1</sub>\n"
-            ),
-            "{body}"
-        );
-        assert!(body.contains(&format!(
-            "</sub>\n<!-- review-finding v1 id={f1} sha={} -->",
-            setup.head
-        )));
-        assert!(body.ends_with(&format!(
-            "<!-- agent-review id={f1}/c1 attempt=<attempt> -->"
-        )));
+        assert_inline_finding_body(body, &f1, &setup.head);
         // The review batch carries only its marker.
         assert_eq!(
             review["body"],

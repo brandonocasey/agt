@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::support::forge::gitlab::{Gitlab, MR, write};
 use crate::support::forge::{Call, FakeService, Remote};
 use crate::support::scenario::{Review, Setup, kinds, sent, thread};
-use crate::support::strs;
+use crate::support::{Env, strs};
 
 const OUTSIDE: Review = Review {
     reviewers: r#"[{"model":"m1","effort":"xhigh","harness":"codex"}]"#,
@@ -116,20 +116,12 @@ fn a_refused_position_falls_back_to_a_general_thread_that_names_the_line() {
     assert_eq!(comment["post"], "posted", "{comment}");
 }
 
-#[test]
-fn a_refused_draft_publish_drops_the_draft_and_posts_a_general_thread() {
-    let svc = Gitlab::new();
-    let setup = Setup::branch(svc.origin(), &LINE_ONLY, false, false);
-    let env = &setup.env;
-    let line = setup.finding(1);
-    svc.link(&setup);
-    svc.accept(env, Call::PostInline, 77);
-    env.fail_call_with(
-        &strs(&svc.call(Call::PublishDraft)),
-        "glab: 400 Bad Request (HTTP 400)",
-    );
-    let delete = write("DELETE", &format!("{MR}/draft_notes/77"));
-    env.respond(&strs(&delete), "");
+fn delete_draft_77(env: &Env) {
+    env.respond(&strs(&write("DELETE", &format!("{MR}/draft_notes/77"))), "");
+}
+
+/// Publishes with the draft refused. Checks the finding fell back to a general thread, posted once.
+fn publish_after_refused_draft(svc: &Gitlab, env: &Env) -> Value {
     env.respond(
         &strs(&svc.call(Call::PostThread)),
         r#"{"id":"d-1","notes":[{"id":5003}]}"#,
@@ -144,6 +136,23 @@ fn a_refused_draft_publish_drops_the_draft_and_posts_a_general_thread() {
         .unwrap_or_else(|| panic!("{out}"));
     assert_eq!(refused["fallback"], "thread", "{out}");
     assert_eq!(svc.count(env, Call::PostThread), 1, "{out}");
+    out
+}
+
+#[test]
+fn a_refused_draft_publish_drops_the_draft_and_posts_a_general_thread() {
+    let svc = Gitlab::new();
+    let setup = Setup::branch(svc.origin(), &LINE_ONLY, false, false);
+    let env = &setup.env;
+    let line = setup.finding(1);
+    svc.link(&setup);
+    svc.accept(env, Call::PostInline, 77);
+    env.fail_call_with(
+        &strs(&svc.call(Call::PublishDraft)),
+        "glab: 400 Bad Request (HTTP 400)",
+    );
+    delete_draft_77(env);
+    let out = publish_after_refused_draft(&svc, env);
     let deletes = env
         .forge_calls()
         .iter()
@@ -183,21 +192,8 @@ fn a_draft_left_by_an_earlier_attempt_falls_back_when_the_host_refuses_it() {
         &strs(&svc.call(Call::PublishDraft)),
         "glab: 400 Bad Request (HTTP 400)",
     );
-    env.respond(&strs(&write("DELETE", &format!("{MR}/draft_notes/77"))), "");
-    env.respond(
-        &strs(&svc.call(Call::PostThread)),
-        r#"{"id":"d-1","notes":[{"id":5003}]}"#,
-    );
-    svc.accept(env, Call::PostNote, 5020);
-    let out = env.run(&["publish", "--pr", "3"]);
-    let refused = out["posted"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["kind"] == "publish-draft")
-        .unwrap_or_else(|| panic!("{out}"));
-    assert_eq!(refused["fallback"], "thread", "{out}");
-    assert_eq!(svc.count(env, Call::PostThread), 1, "{out}");
+    delete_draft_77(env);
+    publish_after_refused_draft(&svc, env);
     let list = env.run(&["list"]);
     assert_eq!(thread(&list, &line)["comments"][0]["post"], "posted");
 }

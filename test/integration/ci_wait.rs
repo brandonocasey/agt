@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::support::forge::pull::{forgejo_pull, overlay};
+use crate::support::steps::{Step, step};
 use crate::support::{Env, OutputText};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-steps.sh");
@@ -16,24 +17,6 @@ const GITHUB_TARGET: &str = "owner/repo#42";
 const GITLAB_TARGET: &str = "group/sub/project!7";
 const GITLAB_PROJECT: &str = "projects/group%2Fsub%2Fproject";
 const GET: &str = "api -X GET";
-
-struct Step {
-    includes: String,
-    stdout: Option<String>,
-    stderr: Option<String>,
-    code: i32,
-    delay: Option<f64>,
-}
-
-fn step(includes: &str, stdout: &str) -> Step {
-    Step {
-        includes: includes.to_owned(),
-        stdout: Some(stdout.to_owned()),
-        stderr: None,
-        code: 0,
-        delay: None,
-    }
-}
 
 fn failing(includes: &str, stderr: &str, code: i32) -> Step {
     Step {
@@ -469,19 +452,7 @@ fn a_check_rollup_that_repeats_its_cursor_is_an_error() {
     let steps: Vec<Step> = (0..5)
         .flat_map(|_| [step("PullChecks", &stuck), step("cursor=c1", &stuck)])
         .collect();
-    let outcome = run_with(
-        &steps,
-        GITHUB_TARGET,
-        &[
-            "--interval",
-            "0.001",
-            "--max-interval",
-            "0.002",
-            "--timeout",
-            "30",
-        ],
-        &[],
-    );
+    let outcome = run_with(&steps, GITHUB_TARGET, &QUICK_RETRIES_30S, &[]);
     assert_eq!(outcome.status, 2, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert!(
@@ -1661,19 +1632,7 @@ fn the_count_resets_after_a_successful_poll() {
 #[test]
 fn five_transient_failures_in_a_row_are_a_query_error() {
     let steps: Vec<Step> = (0..5).map(|_| bad_gateway()).collect();
-    let outcome = run_with(
-        &steps,
-        GITHUB_TARGET,
-        &[
-            "--interval",
-            "0.001",
-            "--max-interval",
-            "0.002",
-            "--timeout",
-            "30",
-        ],
-        &[],
-    );
+    let outcome = run_with(&steps, GITHUB_TARGET, &QUICK_RETRIES_30S, &[]);
     assert_eq!(outcome.status, 2, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert_eq!(names(&outcome), ["initial", "final"]);
@@ -1765,6 +1724,14 @@ fn delayed(mut poll: Vec<Step>, seconds: f64) -> Vec<Step> {
     poll
 }
 
+const QUICK_RETRIES_30S: [&str; 6] = [
+    "--interval",
+    "0.001",
+    "--max-interval",
+    "0.002",
+    "--timeout",
+    "30",
+];
 /// `--timeout 20` with the fast interval, for tests whose fake reads wait.
 const SLOW: [&str; 6] = [
     "--interval",

@@ -15,6 +15,7 @@ pub mod help;
 pub mod issue;
 pub mod process;
 pub mod scenario;
+pub mod steps;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_agt");
 pub const FAKE_FORGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-forge.sh");

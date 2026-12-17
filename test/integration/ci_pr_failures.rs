@@ -319,10 +319,8 @@ fn failures_takes_a_pr_not_a_run_or_a_commit() {
     assert!(env.forge_calls().is_empty());
 }
 
-#[test]
-fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
-    let env = Env::new();
-    forgejo::logins(&env);
+fn forgejo_pr_with_statuses(env: &Env, statuses: Value) {
+    forgejo::logins(env);
     let sha = "0123456789abcdef0123456789abcdef01234567";
     env.respond(
         &strs(&tea_get("repos/o/r/pulls/5")),
@@ -334,13 +332,21 @@ fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
     );
     env.respond(
         &strs(&tea_get(&format!("repos/o/r/commits/{sha}/status"))),
-        &json!({"statuses": [
-            {"id": 31, "context": "ci/build", "status": "failure", "description": "",
-             "target_url": "/o/r/actions/runs/308/jobs/0"},
-            {"id": 32, "context": "ci/lint", "status": "success", "description": "",
-             "target_url": "/o/r/actions/runs/309/jobs/0"},
-        ]})
-        .to_string(),
+        &json!({"statuses": statuses}).to_string(),
+    );
+}
+
+#[test]
+fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
+    let env = Env::new();
+    forgejo_pr_with_statuses(
+        &env,
+        json!([
+                {"id": 31, "context": "ci/build", "status": "failure", "description": "",
+                 "target_url": "/o/r/actions/runs/308/jobs/0"},
+                {"id": 32, "context": "ci/lint", "status": "success", "description": "",
+                 "target_url": "/o/r/actions/runs/309/jobs/0"},
+        ]),
     );
     env.respond(
         &strs(&tea_get("repos/o/r/actions/runs")),
@@ -395,23 +401,12 @@ fn a_forgejo_pr_lists_failed_statuses_and_failing_steps() {
 #[test]
 fn a_forgejo_pr_explains_when_actions_jobs_route_is_unavailable() {
     let env = Env::new();
-    forgejo::logins(&env);
-    let sha = "0123456789abcdef0123456789abcdef01234567";
-    env.respond(
-        &strs(&tea_get("repos/o/r/pulls/5")),
-        &forgejo_pull(
-            5,
-            json!({"html_url": "https://codeberg.org/o/r/pulls/5", "head": {"ref": "feat", "sha": sha}}),
-        )
-        .to_string(),
-    );
-    env.respond(
-        &strs(&tea_get(&format!("repos/o/r/commits/{sha}/status"))),
-        &json!({"statuses": [
-            {"id": 31, "context": "ci/build", "status": "failure", "description": "",
-             "target_url": "https://codeberg.org/o/r/actions/runs/308/jobs/0"},
-        ]})
-        .to_string(),
+    forgejo_pr_with_statuses(
+        &env,
+        json!([
+                {"id": 31, "context": "ci/build", "status": "failure", "description": "",
+                 "target_url": "https://codeberg.org/o/r/actions/runs/308/jobs/0"},
+        ]),
     );
     env.respond(
         &strs(&tea_get("repos/o/r/actions/runs")),

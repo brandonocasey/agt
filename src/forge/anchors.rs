@@ -1,4 +1,5 @@
-use crate::store::model::{Anchor, Side};
+use crate::git::Repo;
+use crate::store::model::{Anchor, Review, Side};
 
 pub struct FileDiff {
     old: Option<String>,
@@ -210,6 +211,17 @@ pub struct DiffLine {
     /// line codes use them.
     pub old_pos: u32,
     pub new_pos: u32,
+}
+
+/// The diff from the merge base of `commit` and the review's base, with context. `None`
+/// without a base, or when `commit` is not an ancestor of its head.
+pub fn review_diff(repo: &Repo, review: &Review, commit: &str) -> Option<String> {
+    let base = review.base_sha.as_deref()?;
+    if !repo.is_ancestor(commit, &review.head_sha).ok()? {
+        return None;
+    }
+    let merge_base = repo.merge_base(base, commit).ok()??;
+    repo.diff_context(&merge_base, commit).ok()
 }
 
 /// Finds `line` on `side` of `path` inside a hunk of a `git diff -U3 -M` text, so a review

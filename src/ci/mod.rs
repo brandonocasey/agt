@@ -43,6 +43,20 @@ pub struct Cli {
     command: Command,
 }
 
+/// How long `wait` and `watch` poll and how far apart.
+#[derive(Args)]
+struct Polling {
+    /// Give up after this many seconds.
+    #[arg(long, value_name = "SEC", default_value_t = 3600.0, value_parser = seconds)]
+    timeout: f64,
+    /// Seconds before the second poll; each wait doubles up to --max-interval.
+    #[arg(long, value_name = "SEC", default_value_t = 15.0, value_parser = positive)]
+    interval: f64,
+    /// The longest wait between polls, in seconds.
+    #[arg(long, value_name = "SEC", default_value_t = 120.0, value_parser = positive)]
+    max_interval: f64,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Failed jobs and specs of a PR or MR (an MR versus the default branch).
@@ -117,15 +131,8 @@ enum Command {
     Wait {
         #[arg(value_name = "TARGET", required = true)]
         targets: Vec<String>,
-        /// Give up after this many seconds.
-        #[arg(long, value_name = "SEC", default_value_t = 3600.0, value_parser = seconds)]
-        timeout: f64,
-        /// Seconds before the second poll; each wait doubles up to --max-interval.
-        #[arg(long, value_name = "SEC", default_value_t = 15.0, value_parser = positive)]
-        interval: f64,
-        /// The longest wait between polls, in seconds.
-        #[arg(long, value_name = "SEC", default_value_t = 120.0, value_parser = positive)]
-        max_interval: f64,
+        #[command(flatten)]
+        polling: Polling,
         /// Tracker for a target that names no repository (#PR, !IID, a pipeline id): a git
         /// remote name or `host/repo`; default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
@@ -181,15 +188,8 @@ enum Command {
         /// End when this holds: merged, closed, checks_done or a kind. Comma separated or repeated.
         #[arg(long, value_name = "WHEN", value_delimiter = ',', value_parser = watch::Until::parse, default_value = "merged")]
         until: Vec<watch::Until>,
-        /// Give up after this many seconds.
-        #[arg(long, value_name = "SEC", default_value_t = 3600.0, value_parser = seconds)]
-        timeout: f64,
-        /// Seconds before the second poll; each wait doubles up to --max-interval.
-        #[arg(long, value_name = "SEC", default_value_t = 15.0, value_parser = positive)]
-        interval: f64,
-        /// The longest wait between polls, in seconds.
-        #[arg(long, value_name = "SEC", default_value_t = 120.0, value_parser = positive)]
-        max_interval: f64,
+        #[command(flatten)]
+        polling: Polling,
         /// Tracker for a target that names no repository (#PR, !IID): a git remote name or
         /// `host/repo`; default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
@@ -316,9 +316,12 @@ fn execute(cli: Cli) -> Result<Output> {
         }
         Command::Wait {
             targets,
-            timeout,
-            interval,
-            max_interval,
+            polling:
+                Polling {
+                    timeout,
+                    interval,
+                    max_interval,
+                },
             remote,
             jobs,
             merged,
@@ -338,9 +341,12 @@ fn execute(cli: Cli) -> Result<Output> {
             targets,
             on,
             until,
-            timeout,
-            interval,
-            max_interval,
+            polling:
+                Polling {
+                    timeout,
+                    interval,
+                    max_interval,
+                },
             remote,
         } => {
             if interval > max_interval {

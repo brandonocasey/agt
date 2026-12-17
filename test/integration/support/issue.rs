@@ -960,3 +960,30 @@ fn label_id(name: &str) -> u64 {
 fn mode(push: bool) -> &'static str {
     if push { "manual" } else { "off" }
 }
+
+/// Expands each scenario name into a module with a `github`, `gitlab` and `forgejo` test.
+/// Each test runs `super::<scenario>` against that fake.
+macro_rules! matrix {
+    ($($scenario:ident),* $(,)?) => {
+        $(
+            mod $scenario {
+                #[test]
+                fn github() {
+                    super::$scenario(&$crate::support::issue::Github);
+                }
+
+                #[test]
+                fn gitlab() {
+                    super::$scenario(&$crate::support::issue::Gitlab);
+                }
+
+                #[test]
+                fn forgejo() {
+                    super::$scenario(&$crate::support::issue::Forgejo);
+                }
+            }
+        )*
+    };
+}
+
+pub(crate) use matrix;

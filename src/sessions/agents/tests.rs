@@ -24,15 +24,19 @@ fn result(id: &str, size: usize) -> Value {
 }
 
 fn render(root: &Path) -> String {
-    let scope = scoped(root);
-    let mut report = Agents::new();
-    for transcript in load(
-        &scope,
+    render_needing(
+        root,
         Needs {
             agents: true,
             ..Needs::default()
         },
-    ) {
+    )
+}
+
+fn render_needing(root: &Path, needs: Needs) -> String {
+    let scope = scoped(root);
+    let mut report = Agents::new();
+    for transcript in load(&scope, needs) {
         report.feed(&transcript);
     }
     report.render(&scope)
@@ -126,22 +130,7 @@ fn claude_spawns_overlap_and_repeated_lines() {
 #[test]
 fn background_claude_results_come_back_as_notifications() {
     let dir = tempfile::tempdir().expect("temporary root");
-    let notice = format!(
-        "<task-notification>\n<tool-use-id>t1</tool-use-id>\n{}",
-        "y".repeat(800)
-    );
-    write(
-        &dir.path().join("-repo/22222222-aaaa.jsonl"),
-        &[
-            call(
-                "t1",
-                "Agent",
-                json!({"subagent_type": "worker", "prompt": "go"}),
-            ),
-            result("t1", 40),
-            json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": notice}}),
-        ],
-    );
+    write_notified_worker(dir.path());
     let out = render(dir.path());
     let row = out
         .lines()
@@ -154,35 +143,15 @@ fn background_claude_results_come_back_as_notifications() {
 #[test]
 fn notifications_count_when_hooks_are_selected_too() {
     let dir = tempfile::tempdir().expect("temporary root");
-    let notice = format!(
-        "<task-notification>\n<tool-use-id>t1</tool-use-id>\n{}",
-        "y".repeat(800)
-    );
-    write(
-        &dir.path().join("-repo/22222222-aaaa.jsonl"),
-        &[
-            call(
-                "t1",
-                "Agent",
-                json!({"subagent_type": "worker", "prompt": "go"}),
-            ),
-            result("t1", 40),
-            json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": notice}}),
-        ],
-    );
-    let scope = scoped(dir.path());
-    let mut report = Agents::new();
-    for transcript in load(
-        &scope,
+    write_notified_worker(dir.path());
+    let out = render_needing(
+        dir.path(),
         Needs {
             agents: true,
             hooks: true,
             ..Needs::default()
         },
-    ) {
-        report.feed(&transcript);
-    }
-    let out = report.render(&scope);
+    );
     let row = out
         .lines()
         .find(|line| line.starts_with("worker"))
@@ -263,22 +232,7 @@ fn a_nested_child_of_an_exec_script_counts_once() {
             Vec::new(),
         ),
     ];
-    for (id, source, records) in rollouts {
-        write(
-            &dir.path()
-                .join(format!("sessions/2026/03/01/rollout-{id}.jsonl")),
-            &rollout(id, source, &records),
-        );
-    }
-    let out = render(dir.path());
-    let spawns = |name: &str| {
-        out.lines()
-            .find(|line| line.starts_with(name))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .map(str::to_owned)
-    };
-    assert_eq!(spawns("explorer").as_deref(), Some("1"), "{out}");
-    assert_eq!(spawns("worker").as_deref(), Some("1"), "{out}");
+    assert_explorer_and_worker_spawn_once(dir.path(), rollouts);
 }
 
 #[test]
@@ -287,22 +241,17 @@ fn a_nested_child_counts_once() {
     let root = "019f0000-0000-7000-8000-00000000aaaa";
     let child = "019f0000-0000-7000-8000-00000000bbbb";
     let grandchild = "019f0000-0000-7000-8000-00000000cccc";
-    let spawn = |id: &str, kind: &str, task: &str, path: &str| {
-        vec![
-            json!({"type": "response_item", "payload": {"type": "function_call",
-                    "name": "spawn_agent", "call_id": id,
-                    "arguments": json!({"task_name": task, "agent_type": kind}).to_string()}}),
-            json!({"type": "response_item", "payload": {"type": "function_call_output",
-                    "call_id": id, "output": json!({"task_name": path}).to_string()}}),
-        ]
-    };
     let rollouts = [
-        (root, json!("cli"), spawn("c1", "explorer", "a", "/root/a")),
+        (
+            root,
+            json!("cli"),
+            spawn_records("c1", "explorer", "a", "/root/a"),
+        ),
         (
             child,
             json!({"subagent": {"thread_spawn": {"parent_thread_id": root, "depth": 1,
                     "agent_path": "/root/a", "agent_role": "explorer"}}}),
-            spawn("c2", "worker", "b", "/root/a/b"),
+            spawn_records("c2", "worker", "b", "/root/a/b"),
         ),
         (
             grandchild,
@@ -311,22 +260,7 @@ fn a_nested_child_counts_once() {
             Vec::new(),
         ),
     ];
-    for (id, source, records) in rollouts {
-        write(
-            &dir.path()
-                .join(format!("sessions/2026/03/01/rollout-{id}.jsonl")),
-            &rollout(id, source, &records),
-        );
-    }
-    let out = render(dir.path());
-    let spawns = |name: &str| {
-        out.lines()
-            .find(|line| line.starts_with(name))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .map(str::to_owned)
-    };
-    assert_eq!(spawns("explorer").as_deref(), Some("1"), "{out}");
-    assert_eq!(spawns("worker").as_deref(), Some("1"), "{out}");
+    assert_explorer_and_worker_spawn_once(dir.path(), rollouts);
 }
 
 #[test]
@@ -351,20 +285,8 @@ fn a_failed_spawn_does_not_take_its_retry_reply() {
                 "author": "/root/critic", "recipient": "/root",
                 "content": [{"type": "input_text", "text": "x".repeat(400)}]}}),
     ];
-    write(
-        &dir.path().join("sessions/2026/03/01/rollout-parent.jsonl"),
-        &rollout(parent, json!("cli"), &records),
-    );
-    let out = render(dir.path());
-    let cells = |name: &str| -> Vec<String> {
-        out.lines()
-            .find(|line| line.starts_with(name))
-            .map(|line| line.split_whitespace().map(str::to_owned).collect())
-            .unwrap_or_default()
-    };
-    // Columns: agent, spawns, prompt tok, avg, max, result tok.
-    assert_eq!(cells("beta")[5], "100", "{out}");
-    assert_eq!(cells("alpha")[5], "0", "{out}");
+    write_parent_rollout(dir.path(), parent, &records);
+    assert_only_beta_got_the_reply(&render(dir.path()));
 }
 
 #[test]
@@ -377,14 +299,10 @@ fn tied_agent_rows_keep_a_stable_order() {
     for (n, role) in roles.iter().enumerate() {
         let parent = format!("019f0000-0000-7000-8000-0000000010{n:02}");
         let child = format!("019f0000-0000-7000-8000-0000000020{n:02}");
-        write(
-            &dir.path()
-                .join(format!("sessions/2026/03/01/rollout-{parent}.jsonl")),
-            &rollout(&parent, json!("cli"), &[]),
-        );
-        write(
-            &dir.path()
-                .join(format!("sessions/2026/03/01/rollout-{child}.jsonl")),
+        write_rollout_file(dir.path(), &parent, &rollout(&parent, json!("cli"), &[]));
+        write_rollout_file(
+            dir.path(),
+            &child,
             &rollout(
                 &child,
                 json!({"subagent": {"thread_spawn": {"parent_thread_id": parent,
@@ -408,37 +326,100 @@ fn tied_agent_rows_keep_a_stable_order() {
 fn replies_match_the_spawn_by_full_agent_path() {
     let dir = tempfile::tempdir().expect("temporary root");
     let parent = "019f0000-0000-7000-8000-00000000aaaa";
-    let spawn = |id: &str, kind: &str, task: &str, path: &str| {
-        vec![
-            json!({"type": "response_item", "payload": {"type": "function_call",
-                    "name": "spawn_agent", "call_id": id,
-                    "arguments": json!({"task_name": task, "agent_type": kind}).to_string()}}),
-            json!({"type": "response_item", "payload": {"type": "function_call_output",
-                    "call_id": id, "output": json!({"task_name": path}).to_string()}}),
-        ]
-    };
     // Two spawns share a task name at different depths; the reply is the second's.
-    let mut records = spawn("c1", "alpha", "audit", "/root/audit");
-    records.extend(spawn("c2", "beta", "audit", "/root/team/audit"));
+    let mut records = spawn_records("c1", "alpha", "audit", "/root/audit");
+    records.extend(spawn_records("c2", "beta", "audit", "/root/team/audit"));
     records.push(
         json!({"type": "response_item", "payload": {"type": "agent_message",
             "author": "/root/team/audit", "recipient": "/root",
             "content": [{"type": "input_text", "text": "x".repeat(400)}]}}),
     );
+    write_parent_rollout(dir.path(), parent, &records);
+    assert_only_beta_got_the_reply(&render(dir.path()));
+}
+
+fn write_rollout_file(root: &Path, stem: &str, records: &[Value]) {
     write(
-        &dir.path().join("sessions/2026/03/01/rollout-parent.jsonl"),
-        &rollout(parent, json!("cli"), &records),
+        &root.join(format!("sessions/2026/03/01/rollout-{stem}.jsonl")),
+        records,
     );
-    let out = render(dir.path());
-    let cells = |name: &str| -> Vec<String> {
+}
+
+fn write_notified_worker(root: &Path) {
+    let notice = format!(
+        "<task-notification>\n<tool-use-id>t1</tool-use-id>\n{}",
+        "y".repeat(800)
+    );
+    write(
+        &root.join("-repo/22222222-aaaa.jsonl"),
+        &[
+            call(
+                "t1",
+                "Agent",
+                json!({"subagent_type": "worker", "prompt": "go"}),
+            ),
+            result("t1", 40),
+            json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": notice}}),
+        ],
+    );
+}
+
+fn spawn_records(id: &str, kind: &str, task: &str, path: &str) -> Vec<Value> {
+    vec![
+        json!({"type": "response_item", "payload": {"type": "function_call",
+                "name": "spawn_agent", "call_id": id,
+                "arguments": json!({"task_name": task, "agent_type": kind}).to_string()}}),
+        json!({"type": "response_item", "payload": {"type": "function_call_output",
+                "call_id": id, "output": json!({"task_name": path}).to_string()}}),
+    ]
+}
+
+fn assert_explorer_and_worker_spawn_once(root: &Path, rollouts: [(&str, Value, Vec<Value>); 3]) {
+    for (id, source, records) in rollouts {
+        write_rollout_file(root, id, &rollout(id, source, &records));
+    }
+    let out = render(root);
+    let spawns = |name: &str| {
         out.lines()
             .find(|line| line.starts_with(name))
-            .map(|line| line.split_whitespace().map(str::to_owned).collect())
-            .unwrap_or_default()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .map(str::to_owned)
     };
+    assert_eq!(spawns("explorer").as_deref(), Some("1"), "{out}");
+    assert_eq!(spawns("worker").as_deref(), Some("1"), "{out}");
+}
+
+fn write_parent_rollout(root: &Path, id: &str, records: &[Value]) {
+    write_rollout_file(root, "parent", &rollout(id, json!("cli"), records));
+}
+
+struct AuditChild<'a> {
+    id: &'a str,
+    parent: &'a str,
+    role: Value,
+}
+
+fn write_audit_child_rollout(root: &Path, child: AuditChild, records: &[Value]) {
+    let source = json!({"subagent": {"thread_spawn": {"parent_thread_id": child.parent,
+            "agent_path": "/root/audit", "agent_role": child.role}}});
+    write_rollout_file(root, "child", &rollout(child.id, source, records));
+}
+
+fn assert_only_beta_got_the_reply(out: &str) {
     // Columns: agent, spawns, prompt tok, avg, max, result tok.
-    assert_eq!(cells("beta")[5], "100", "{out}");
-    assert_eq!(cells("alpha")[5], "0", "{out}");
+    let result_tokens = |name: &str| -> String {
+        out.lines()
+            .find(|line| line.starts_with(name))
+            .map(|line| {
+                line.split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()[5]
+            .clone()
+    };
+    assert_eq!(result_tokens("beta"), "100", "{out}");
+    assert_eq!(result_tokens("alpha"), "0", "{out}");
 }
 
 fn rollout(id: &str, source: Value, records: &[Value]) -> Vec<Value> {
@@ -486,18 +467,15 @@ fn codex_child_rollouts_pair_with_the_parents_spawn() {
             "author": "/root", "recipient": "/root/audit",
             "content": [{"type": "input_text", "text": "x".repeat(4000)}]}}),
     );
-    write(
-        &dir.path().join("sessions/2026/03/01/rollout-parent.jsonl"),
-        &rollout(parent, json!("cli"), &records),
-    );
-    write(
-        &dir.path().join("sessions/2026/03/01/rollout-child.jsonl"),
-        &rollout(
-            child,
-            json!({"subagent": {"thread_spawn": {"parent_thread_id": parent,
-                    "agent_path": "/root/audit", "agent_role": "reviewer"}}}),
-            &shell("d1", "cat /home/al/src/a.rs", 4000),
-        ),
+    write_parent_rollout(dir.path(), parent, &records);
+    write_audit_child_rollout(
+        dir.path(),
+        AuditChild {
+            id: child,
+            parent,
+            role: json!("reviewer"),
+        },
+        &shell("d1", "cat /home/al/src/a.rs", 4000),
     );
     let out = render(dir.path());
     assert!(out.contains("codex: sub-agent spawns"), "{out}");
@@ -534,19 +512,13 @@ fn older_codex_replies_name_the_child_by_thread_id() {
         json!({"type": "response_item", "payload": {"type": "message", "role": "user",
             "content": [{"type": "input_text", "text": note}]}}),
     );
-    write(
-        &dir.path().join("sessions/2026/03/01/rollout-parent.jsonl"),
-        &rollout(parent, json!("cli"), &records),
-    );
-    write(
-        &dir.path().join("sessions/2026/03/01/rollout-child.jsonl"),
-        &rollout(
-            child,
-            json!({"subagent": {"thread_spawn": {"parent_thread_id": parent,
-                    "agent_path": "/root/audit", "agent_role": null}}}),
-            &[],
-        ),
-    );
+    write_parent_rollout(dir.path(), parent, &records);
+    let audit = AuditChild {
+        id: child,
+        parent,
+        role: json!(null),
+    };
+    write_audit_child_rollout(dir.path(), audit, &[]);
     let out = render(dir.path());
     let row = out
         .lines()

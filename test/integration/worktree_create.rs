@@ -87,6 +87,20 @@ fn repo_with_commit() -> (Env, String) {
     (env, first)
 }
 
+/// Creates a one-file repository `library` and adds it to the main checkout as submodule
+/// `vendor`. Passes `extra_args` to `git submodule add` and returns the library path.
+fn add_vendor_submodule(env: &Env, extra_args: &[&str]) -> PathBuf {
+    let library = env.path("library");
+    fs::create_dir_all(&library).unwrap();
+    git(env, &library, &["init", "-q", "-b", "main"]);
+    commit(env, &library, "lib.txt", "lib");
+    let mut args = vec!["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    args.extend_from_slice(extra_args);
+    args.extend([library.to_str().unwrap(), "vendor"]);
+    git(env, &env.repo, &args);
+    library
+}
+
 #[test]
 fn a_new_branch_starts_at_the_remote_default_ahead_of_the_local_one() {
     let (env, first) = repo_with_commit();
@@ -745,24 +759,8 @@ fn a_bare_main_checkout_needs_a_path() {
 #[test]
 fn submodules_are_initialized_in_the_new_worktree() {
     let (env, _) = repo_with_commit();
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(&env, &library, &["init", "-q", "-b", "main"]);
-    commit(&env, &library, "lib.txt", "lib");
+    add_vendor_submodule(&env, &[]);
     let main = env.repo.clone();
-    git(
-        &env,
-        &main,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            library.to_str().unwrap(),
-            "vendor",
-        ],
-    );
     git(&env, &main, &["commit", "-q", "-m", "add submodule"]);
     let value = agt_json(&env, &env.repo, &["create", "with-sub"]);
     assert_eq!(value["submodules"], true);
@@ -806,23 +804,7 @@ fn git_submodule_update(
 #[test]
 fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport() {
     let (env, _) = repo_with_commit();
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(&env, &library, &["init", "-q", "-b", "main"]);
-    commit(&env, &library, "lib.txt", "lib");
-    git(
-        &env,
-        &env.repo,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            library.to_str().unwrap(),
-            "vendor",
-        ],
-    );
+    add_vendor_submodule(&env, &[]);
     git(&env, &env.repo, &["commit", "-q", "-m", "add submodule"]);
 
     let refused = [
@@ -876,20 +858,7 @@ fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport()
 /// `settings` go in its config, where the submodule is not registered.
 fn submodule_policy_repo(reachable: bool, update_none: bool, settings: &[(&str, &str)]) -> Env {
     let (env, _) = repo_with_commit();
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(&env, &library, &["init", "-q", "-b", "main"]);
-    commit(&env, &library, "lib.txt", "lib");
-    let add = [
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        library.to_str().unwrap(),
-        "vendor",
-    ];
-    git(&env, &env.repo, &add);
+    add_vendor_submodule(&env, &[]);
     if !reachable {
         let private = "https://private.invalid/vendor.git";
         git(
@@ -1058,23 +1027,7 @@ submodule_policy_tests! {
 /// A repository whose origin is a network URL and whose submodule `vendor` is recorded as the
 /// relative URL `../lib.git`, which git resolves against the origin.
 fn relative_submodule_repo(env: &Env, origin: &str) {
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(env, &library, &["init", "-q", "-b", "main"]);
-    commit(env, &library, "lib.txt", "lib");
-    git(
-        env,
-        &env.repo,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            library.to_str().unwrap(),
-            "vendor",
-        ],
-    );
+    let library = add_vendor_submodule(env, &[]);
     let modules = fs::read_to_string(env.repo.join(".gitmodules")).unwrap();
     fs::write(
         env.repo.join(".gitmodules"),
@@ -1774,24 +1727,8 @@ fn offline_background_setup_does_not_install() {
 #[test]
 fn offline_create_skips_network_submodules_with_a_warning_and_still_runs_the_hooks() {
     let (env, _) = repo_with_commit();
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(&env, &library, &["init", "-q", "-b", "main"]);
-    commit(&env, &library, "lib.txt", "lib");
+    let library = add_vendor_submodule(&env, &[]);
     let main = env.repo.clone();
-    git(
-        &env,
-        &main,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            library.to_str().unwrap(),
-            "vendor",
-        ],
-    );
     // The recorded URL is a network one that this host reaches only through the local clone.
     let modules = fs::read_to_string(main.join(".gitmodules")).unwrap();
     fs::write(
@@ -1847,26 +1784,8 @@ fn offline_create_with_an_empty_gitmodules_runs_the_hooks_and_succeeds() {
 #[test]
 fn offline_create_initializes_a_file_url_submodule_whose_name_has_a_space() {
     let (env, _) = repo_with_commit();
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(&env, &library, &["init", "-q", "-b", "main"]);
-    commit(&env, &library, "lib.txt", "lib");
+    add_vendor_submodule(&env, &["--name", "my lib"]);
     let main = env.repo.clone();
-    git(
-        &env,
-        &main,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            "--name",
-            "my lib",
-            library.to_str().unwrap(),
-            "vendor",
-        ],
-    );
     git(&env, &main, &["commit", "-q", "-m", "add submodule"]);
     git(
         &env,
