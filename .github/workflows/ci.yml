@@ -54,7 +54,6 @@ jobs:
       matrix:
         # macOS runs the tests much slower than Linux, so three jobs share them.
         # Together the slices run every test once.
-        # They run on pushes to main only, like the macOS lint.
         include: ${{ fromJSON(github.event_name == 'push' && '[{"os":"ubuntu-latest"},{"os":"macos-latest","partition":"slice:1/3"},{"os":"macos-latest","partition":"slice:2/3"},{"os":"macos-latest","partition":"slice:3/3"}]' || '[{"os":"ubuntu-latest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

@@ -20,7 +20,7 @@ const POLL_SECS: u64 = 5;
 /// Seconds of polling before a call gives up; the merge itself is never cut short.
 const WAIT_SECS: u64 = 270;
 
-/// Test-only override of [`WAIT_SECS`], so a wait that gives up can be checked without all its polls.
+/// Test-only override of [`WAIT_SECS`], in seconds.
 const WAIT_OVERRIDE: &str = "AGT_AUTO_MERGE_WAIT_SECS";
 
 /// What one look at an intent found.
