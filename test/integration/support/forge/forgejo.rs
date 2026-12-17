@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::super::scenario::{Setup, ids, marked, sent, thread};
 use super::super::{Env, fixture, strs};
 use super::argv::{TEA_LOGIN, tea_bodyless, tea_get, tea_get_as, tea_is_read, tea_write};
-use super::{Call, Comment, Expect, FakeService, Item, Remote, TIME};
+use super::{Call, Comment, Expect, FakeService, Item, Remote, TIME, assert_inline_finding_body};
 
 pub const HOST: &str = "codeberg.org";
 pub const REPO: &str = "me/proj";
@@ -390,19 +390,7 @@ impl FakeService for Forgejo {
             (&json!("a.txt"), &json!(3), None)
         );
         let body = comment["body"].as_str().unwrap();
-        assert!(
-            body.starts_with(
-                "**🐛 bug (high)**\n\nIn-diff text of f1.\n\n> <sub>🔍 agt review · m1</sub>\n"
-            ),
-            "{body}"
-        );
-        assert!(body.contains(&format!(
-            "</sub>\n<!-- review-finding v1 id={f1} sha={} -->",
-            setup.head
-        )));
-        assert!(body.ends_with(&format!(
-            "<!-- agent-review id={f1}/c1 attempt=<attempt> -->"
-        )));
+        assert_inline_finding_body(body, &f1, &setup.head);
         assert_eq!(
             review["body"],
             format!("<!-- agent-review id=review/{} -->", setup.head)

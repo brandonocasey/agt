@@ -9,8 +9,8 @@ use crate::support::forge::github::{self, Github};
 use crate::support::forge::gitlab::{self, Gitlab};
 use crate::support::forge::{Call, Comment, FakeService, Remote};
 use crate::support::scenario::{
-    PUBLISH, Review, Setup, assert_never_posted, count_calls, ids, kinds, open_ids, sent, thread,
-    write_starting, write_text, writes_for,
+    PUBLISH, Review, Setup, assert_never_posted, count_calls, end_first_pass, ids, kinds, open_ids,
+    sent, thread, write_starting, write_text, writes_for,
 };
 use crate::support::{Env, OutputText, args, executable, fixture, numbered, strs};
 
@@ -1442,8 +1442,9 @@ fn gitlab_ranges_post_with_line_codes() {
         crate::support::scenario::PUBLISH.reviewers,
     );
     let run = started["run"].as_str().unwrap();
-    env.run_stdin(
-        &["pass", "end", "--run", run, "--pass", "c1p0", "--findings", "-", "--reviewer", "r1"],
+    end_first_pass(
+        env,
+        run,
         r#"[{"type":"nit","path":"a.txt","start_line":2,"line":3,"scenario":"Range in one hunk."}]"#,
     );
     svc.sync(&setup, &Remote::new());
@@ -1910,8 +1911,9 @@ fn forgejo_a_range_is_posted_on_its_last_line() {
         PUBLISH.reviewers,
     );
     let run = started["run"].as_str().unwrap();
-    env.run_stdin(
-        &["pass", "end", "--run", run, "--pass", "c1p0", "--findings", "-", "--reviewer", "r1"],
+    end_first_pass(
+        env,
+        run,
         r#"[{"type":"nit","path":"a.txt","start_line":2,"line":3,"scenario":"Range in one hunk."}]"#,
     );
     svc.link(&setup);
@@ -1932,13 +1934,8 @@ fn forgejo_a_range_is_posted_on_its_last_line() {
     assert_eq!(range["path"], "a.txt");
 }
 
-/// There is no route to reply to or resolve a review thread: a reply to Alice's thread is a general
-/// comment that quotes her, and a resolve is cleared locally, with a notice, and sent nowhere.
-#[test]
-fn forgejo_a_reply_is_a_quote_and_a_resolve_stays_local() {
-    let svc = Forgejo::new();
-    let setup = Setup::reviewed(svc.origin());
-    let env = &setup.env;
+/// Syncs Forgejo PR 5 with Alice's open review thread and returns its local id and the remote synced.
+fn pull_alices_question(svc: &Forgejo, setup: &Setup) -> (String, Remote) {
     let mut remote = Remote::by("alice");
     remote.thread(
         "301",
@@ -1946,9 +1943,20 @@ fn forgejo_a_reply_is_a_quote_and_a_resolve_stays_local() {
         3,
         vec![Comment::new(301, "alice", "Alice asks why.")],
     );
-    svc.sync(&setup, &remote);
-    env.pull(&["sync", "--pr", "5"]);
+    svc.sync(setup, &remote);
+    setup.env.pull(&["sync", "--pr", "5"]);
     let alice = svc.local_thread(301);
+    (alice, remote)
+}
+
+/// There is no route to reply to or resolve a review thread: a reply to Alice's thread is a general
+/// comment that quotes her, and a resolve is cleared locally, with a notice, and sent nowhere.
+#[test]
+fn forgejo_a_reply_is_a_quote_and_a_resolve_stays_local() {
+    let svc = Forgejo::new();
+    let setup = Setup::reviewed(svc.origin());
+    let env = &setup.env;
+    let (alice, _) = pull_alices_question(&svc, &setup);
     env.run(&["reply", &alice, "--body", "Because of X.", "--author", "me"]);
     env.run(&["resolve", &alice, "--answered"]);
     env.run(&["run", "end", "--run", &setup.run]);
@@ -2015,16 +2023,7 @@ fn forgejo_a_posted_reply_is_not_flagged_deleted_by_the_next_sync() {
     let svc = Forgejo::new();
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
-    let mut remote = Remote::by("alice");
-    remote.thread(
-        "301",
-        false,
-        3,
-        vec![Comment::new(301, "alice", "Alice asks why.")],
-    );
-    svc.sync(&setup, &remote);
-    env.pull(&["sync", "--pr", "5"]);
-    let alice = svc.local_thread(301);
+    let (alice, mut remote) = pull_alices_question(&svc, &setup);
     env.run(&["reply", &alice, "--body", "Because of X.", "--author", "me"]);
     env.run(&["run", "end", "--run", &setup.run]);
     svc.accept_nth(env, Call::PostNote, 1, 610);

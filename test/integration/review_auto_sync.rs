@@ -51,6 +51,22 @@ fn unsynced_pr() -> Setup {
     setup
 }
 
+/// Logs in on GitHub and lists PR 42 as closed, the pull request a synced branch stored.
+fn stub_closed_pr_42(setup: &Setup) {
+    let env = &setup.env;
+    github::login(env);
+    github::pulls(env, "me/repo", r#"[{"number":42,"state":"closed"}]"#);
+    github::empty_pr(
+        env,
+        "me/repo",
+        "42",
+        "CLOSED",
+        "\"2026-10-10T00:00:00Z\"",
+        &setup.head,
+        &setup.base,
+    );
+}
+
 #[test]
 fn a_review_read_finds_the_pr_and_syncs_it() {
     let setup = unsynced_pr();
@@ -466,17 +482,7 @@ fn a_bad_config_does_not_break_a_local_review_read() {
 fn a_newer_pr_of_the_branch_is_found_when_the_stored_one_is_closed() {
     let setup = Setup::synced_branch(ORIGIN);
     let env = &setup.env;
-    github::login(env);
-    github::pulls(env, "me/repo", r#"[{"number":42,"state":"closed"}]"#);
-    github::empty_pr(
-        env,
-        "me/repo",
-        "42",
-        "CLOSED",
-        "\"2026-10-10T00:00:00Z\"",
-        &setup.head,
-        &setup.base,
-    );
+    stub_closed_pr_42(&setup);
     assert_eq!(
         env.pull_with(&["sync", "--pr", "42"], &[("AGT_NOW", &NOW.to_string())])["target"],
         "gh-42"
@@ -512,17 +518,7 @@ fn a_newer_pr_of_the_branch_is_found_when_the_stored_one_is_closed() {
 fn a_closed_pr_with_nothing_newer_is_looked_up_once_per_window() {
     let setup = Setup::synced_branch(ORIGIN);
     let env = &setup.env;
-    github::login(env);
-    github::pulls(env, "me/repo", r#"[{"number":42,"state":"closed"}]"#);
-    github::empty_pr(
-        env,
-        "me/repo",
-        "42",
-        "CLOSED",
-        "\"2026-10-10T00:00:00Z\"",
-        &setup.head,
-        &setup.base,
-    );
+    stub_closed_pr_42(&setup);
     env.pull_with(&["sync", "--pr", "42"], &[("AGT_NOW", &NOW.to_string())]);
     let before = lookups(env);
     for at in [NOW + 1, NOW + 60, NOW + 299] {
@@ -549,17 +545,7 @@ fn mentions(root: &Path, needle: &str) -> bool {
 fn a_slow_forge_costs_one_cap_and_one_line_for_a_closed_pr_that_is_also_stale() {
     let setup = Setup::synced_branch(ORIGIN);
     let env = &setup.env;
-    github::login(env);
-    github::pulls(env, "me/repo", r#"[{"number":42,"state":"closed"}]"#);
-    github::empty_pr(
-        env,
-        "me/repo",
-        "42",
-        "CLOSED",
-        "\"2026-10-10T00:00:00Z\"",
-        &setup.head,
-        &setup.base,
-    );
+    stub_closed_pr_42(&setup);
     env.pull_with(&["sync", "--pr", "42"], &[("AGT_NOW", &NOW.to_string())]);
     // Past the max age both the branch lookup and the sync of PR 42 are due.
     let (tool, pid) = slow_tool(env);

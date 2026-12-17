@@ -423,6 +423,23 @@ pub trait FakeService {
     }
 }
 
+/// Asserts the body of the in-diff comment for finding `f1` of a review at `head`: the title on its own line,
+/// the footer naming agt review and the model, and the finding and attempt markers.
+pub fn assert_inline_finding_body(body: &str, f1: &str, head: &str) {
+    assert!(
+        body.starts_with(
+            "**🐛 bug (high)**\n\nIn-diff text of f1.\n\n> <sub>🔍 agt review · m1</sub>\n"
+        ),
+        "{body}"
+    );
+    assert!(body.contains(&format!(
+        "</sub>\n<!-- review-finding v1 id={f1} sha={head} -->"
+    )));
+    assert!(body.ends_with(&format!(
+        "<!-- agent-review id={f1}/c1 attempt=<attempt> -->"
+    )));
+}
+
 /// Every call to the fake was a read; the fake refuses unknown calls.
 pub fn assert_read_only(service: &dyn FakeService, env: &Env) {
     let calls = env.forge_calls();

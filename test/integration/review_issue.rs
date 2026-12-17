@@ -8,7 +8,9 @@ use crate::support::forge::github::Github;
 use crate::support::forge::github::own_review;
 use crate::support::forge::{Call, Comment, FakeService, Remote};
 use crate::support::issue::{Github as GithubIssues, IssueFake, Spec};
-use crate::support::scenario::{Review, Setup, sent, start_pass, start_review, thread, write_text};
+use crate::support::scenario::{
+    Review, Setup, qa, sent, start_failed_check, start_pass, start_review, thread, write_text,
+};
 use crate::support::{Env, OutputText, snapshot};
 
 /// A reviewed branch whose repository also tracks the issues of `o/r`, with issue 1 on the host.
@@ -31,16 +33,6 @@ fn setup_with_issue() -> Setup {
     );
     env.issue(&["sync"]);
     setup
-}
-
-fn qa(env: &Env, args: &[&str]) -> Value {
-    let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
-    assert!(
-        output.status.success(),
-        "agt qa {args:?} failed: {}",
-        output.stderr_text()
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
 }
 
 #[test]
@@ -127,25 +119,7 @@ fn comment_and_qa_finding_issue_name_a_related_issue() {
     assert_eq!(comment["issue"], "o/r#1", "{made}");
     assert_eq!(comment["resolved"], false);
 
-    let run = qa(env, &["run", "start"])["run"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let check = qa(
-        env,
-        &[
-            "check",
-            "--run",
-            &run,
-            "--name",
-            "login",
-            "--outcome",
-            "fail",
-        ],
-    )["check"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (run, check) = start_failed_check(env, "login");
     let found = qa(
         env,
         &[

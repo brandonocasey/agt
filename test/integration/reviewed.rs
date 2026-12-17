@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::support::scenario::end_first_pass;
 use crate::support::{Env, OutputText, numbered};
 
 fn matches(status: &Value) -> Vec<String> {
@@ -245,19 +246,9 @@ fn count_full_reviews_and_clean_fix_checks() {
     );
     assert_eq!(pass["pass"]["reviewers"][1]["id"], "r2");
     let run = pass["run"].as_str().unwrap().to_owned();
-    env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
+    end_first_pass(
+        &env,
+        &run,
         r#"{"type":"bug","severity":"medium","path":"a.txt","line":3,"scenario":"broken"}"#,
     );
     let at_review = env.run(&["status"]);
@@ -786,19 +777,9 @@ fn sha256_repository_reviews_and_tracks_commits() {
         r#"[{"model":"m","harness":"codex"}]"#,
     );
     let run = started["run"].as_str().unwrap().to_owned();
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
+    let ended = end_first_pass(
+        &env,
+        &run,
         r#"[{"type":"bug","severity":"high","path":"a.txt","line":3,"scenario":"broken"}]"#,
     );
     let id = ended["added"][0].as_str().unwrap().to_owned();
@@ -1360,19 +1341,9 @@ fn pass_abort_refuses_a_pass_whose_reviewer_replied() {
         .as_str()
         .unwrap()
         .to_owned();
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
+    let ended = end_first_pass(
+        &env,
+        &run,
         r#"[{"type":"bug","severity":"high","path":"a.txt","line":3,"scenario":"broken"}]"#,
     );
     let id = ended["added"][0].as_str().unwrap().to_owned();

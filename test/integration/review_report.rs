@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::support::forge::github;
 use crate::support::forge::pull::github_pull;
-use crate::support::scenario::Setup;
+use crate::support::scenario::{Setup, end_first_pass};
 use crate::support::{Env, OutputText, numbered};
 
 const REVIEWER: &str = r#"[{"model":"m","harness":"codex"}]"#;
@@ -57,21 +57,7 @@ fn reviewed_on(env: Env) -> (Env, String, String) {
         REVIEWER,
     );
     let run = started["run"].as_str().unwrap().to_owned();
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            &run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
-        FINDING,
-    );
+    let ended = end_first_pass(&env, &run, FINDING);
     let finding = ended["added"][0].as_str().unwrap().to_owned();
     env.run(&["run", "end", "--run", &run]);
     (env, run, finding)

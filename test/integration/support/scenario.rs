@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::{Env, numbered};
+use super::{Env, OutputText, numbered};
 
 /// The reviewer and findings a [`Setup`] is reviewed with.
 pub struct Review<'a> {
@@ -101,15 +101,13 @@ pub fn start_pass(env: &Env, reviewers: &str, extra: &[&str]) -> String {
         .to_owned()
 }
 
-/// Starts a run with one full pass of `review` and returns the run id. The pass ends with its
-/// findings, locked when `lock` is set.
-pub fn start_review(env: &Env, review: &Review, lock: bool) -> String {
-    let run = start_pass(env, review.reviewers, &[]);
-    let mut end = vec![
+/// Ends the first full pass of `run` with `findings` from reviewer r1, plus `extra` flags, and returns the output.
+fn end_pass_with(env: &Env, run: &str, findings: &str, extra: &[&str]) -> Value {
+    let mut args = vec![
         "pass",
         "end",
         "--run",
-        &run,
+        run,
         "--pass",
         "c1p0",
         "--findings",
@@ -117,11 +115,49 @@ pub fn start_review(env: &Env, review: &Review, lock: bool) -> String {
         "--reviewer",
         "r1",
     ];
-    if lock {
-        end.push("--lock");
-    }
-    env.run_stdin(&end, review.findings);
+    args.extend(extra);
+    env.run_stdin(&args, findings)
+}
+
+/// Ends the first full pass of `run` with `findings` from reviewer r1 and returns the output.
+pub fn end_first_pass(env: &Env, run: &str, findings: &str) -> Value {
+    end_pass_with(env, run, findings, &[])
+}
+
+/// Starts a run with one full pass of `review` and returns the run id. The pass ends with its
+/// findings, locked when `lock` is set.
+pub fn start_review(env: &Env, review: &Review, lock: bool) -> String {
+    let run = start_pass(env, review.reviewers, &[]);
+    let lock_flag: &[&str] = if lock { &["--lock"] } else { &[] };
+    end_pass_with(env, &run, review.findings, lock_flag);
     run
+}
+
+/// Runs `agt qa <args>` in the branch of `env`, asserts it succeeds and returns its JSON output.
+pub fn qa(env: &Env, args: &[&str]) -> Value {
+    let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "agt qa {args:?} failed: {}",
+        output.stderr_text()
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// Starts a QA run with one failing check called `name` and returns the run and the check id.
+pub fn start_failed_check(env: &Env, name: &str) -> (String, String) {
+    let run = qa(env, &["run", "start"])["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let check = qa(
+        env,
+        &["check", "--run", &run, "--name", name, "--outcome", "fail"],
+    )["check"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (run, check)
 }
 
 /// The text a comment carries so a later sync recognizes it as this store's own.

@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use crate::support::forge::{Call, Comment, FakeService, Remote, assert_read_only};
 use crate::support::scenario::{
-    Review, Setup, count_calls, ids, input_of, kinds, local_changes, marked, open_ids,
-    skipped_items, thread, write_starting, write_text, writes_for,
+    Review, Setup, count_calls, end_first_pass, ids, input_of, kinds, local_changes, marked,
+    open_ids, qa, skipped_items, start_failed_check, thread, write_starting, write_text,
+    writes_for,
 };
 use crate::support::{Env, OutputText, numbered, snapshot, strs, unix_now};
 
@@ -887,19 +888,9 @@ fn comments_outside_the_pr_diff_are_never_posted_unless_on_another_file(svc: Svc
         crate::support::scenario::PUBLISH.reviewers,
     );
     let run = started["run"].as_str().unwrap();
-    let ended = env.run_stdin(
-        &[
-            "pass",
-            "end",
-            "--run",
-            run,
-            "--pass",
-            "c1p0",
-            "--findings",
-            "-",
-            "--reviewer",
-            "r1",
-        ],
+    let ended = end_first_pass(
+        env,
+        run,
         r#"[
             {"type":"nit","path":"a.txt","line":9,"scenario":"Out of the diff."},
             {"type":"nit","path":"a.txt","start_line":1,"line":3,"scenario":"Range in one hunk."},
@@ -1253,17 +1244,6 @@ fn a_remote_unresolve_clears_the_fixed_outcome(svc: Svc) {
     assert!(!summary.contains("closed finding"), "{summary}");
 }
 
-/// `agt qa <args>` of the branch.
-fn qa(env: &Env, args: &[&str]) -> Value {
-    let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
-    assert!(
-        output.status.success(),
-        "agt qa {args:?} failed: {}",
-        output.stderr_text()
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
 /// A branch with a review run that found nothing, and a QA run whose one failing check found a
 /// bug. Returns the setup, the QA run and the id of the QA finding.
 fn qa_finding_setup(svc: Svc) -> (Setup, String, String) {
@@ -1273,17 +1253,7 @@ fn qa_finding_setup(svc: Svc) -> (Setup, String, String) {
     };
     let setup = Setup::branch(svc.origin(), &review, false, false);
     let env = &setup.env;
-    let run = qa(env, &["run", "start"])["run"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let check = qa(
-        env,
-        &["check", "--run", &run, "--name", "pay", "--outcome", "fail"],
-    )["check"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (run, check) = start_failed_check(env, "pay");
     let found = qa(
         env,
         &[
