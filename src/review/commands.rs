@@ -6,8 +6,8 @@ use crate::core::output::Output;
 use crate::core::text::cut;
 use crate::git::Repo;
 use crate::review::cli::{
-    AuthorArgs, Cli, Command, FindingAction, PassAction, ReportArgs, RunAction, Selection,
-    StatusArgs, StatusCli, SyncFirst,
+    AuthorArgs, Cli, Command, FindingAction, PassAction, PublishScope, ReportArgs, RunAction,
+    Selection, StatusArgs, StatusCli, SyncFirst,
 };
 use crate::store::Store;
 use crate::store::model::{
@@ -320,9 +320,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         Command::Publish {
             dry_run,
             not_own,
-            only,
-            pr,
-            remote,
+            scope: PublishScope { only, pr, remote },
             approval,
         } => {
             let mut approval_id = None;

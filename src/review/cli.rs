@@ -96,18 +96,25 @@ pub enum Command {
         /// Allow a PR/MR authored by someone else; `--only` then names the threads to post.
         #[arg(long)]
         not_own: bool,
-        /// Post only these thread ids (comma-separated) and their replies and resolves.
-        #[arg(long, value_delimiter = ',')]
-        only: Vec<String>,
-        /// PR/MR number or URL [default: the PR/MR whose head is the current branch].
-        #[arg(long)]
-        pr: Option<String>,
-        /// Tracker to use: a git remote name or `host/repo` [default: the tracker of `origin`].
-        #[arg(long)]
-        remote: Option<String>,
+        #[command(flatten)]
+        scope: PublishScope,
         #[command(flatten)]
         approval: ApprovalArgs,
     },
+}
+
+/// The threads of which PR/MR `publish` posts.
+#[derive(Args)]
+pub struct PublishScope {
+    /// Post only these thread ids (comma-separated) and their replies and resolves.
+    #[arg(long, value_delimiter = ',')]
+    pub only: Vec<String>,
+    /// PR/MR number or URL [default: the PR/MR whose head is the current branch].
+    #[arg(long)]
+    pub pr: Option<String>,
+    /// Tracker to use: a git remote name or `host/repo` [default: the tracker of `origin`].
+    #[arg(long)]
+    pub remote: Option<String>,
 }
 
 /// Which target a status report covers and how it prints.
@@ -539,15 +546,8 @@ pub enum QaCommand {
         /// summary, with its QA section, is never posted there.
         #[arg(long)]
         not_own: bool,
-        /// Post only these thread ids (comma-separated) and their replies and resolves.
-        #[arg(long, value_delimiter = ',')]
-        only: Vec<String>,
-        /// PR/MR number or URL [default: the PR/MR whose head is the current branch].
-        #[arg(long)]
-        pr: Option<String>,
-        /// Tracker to use: a git remote name or `host/repo` [default: the tracker of `origin`].
-        #[arg(long)]
-        remote: Option<String>,
+        #[command(flatten)]
+        scope: PublishScope,
     },
 }
 

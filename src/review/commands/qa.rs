@@ -20,7 +20,7 @@ use crate::core::output::Output;
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
 use crate::review::cli::{
-    AuthorArgs, CheckArgs, CommentArgs, QaCli, QaCommand, QaFindingArgs, QaRunAction,
+    AuthorArgs, CheckArgs, CommentArgs, PublishScope, QaCli, QaCommand, QaFindingArgs, QaRunAction,
 };
 use crate::store::model::{
     Author, Check, Outcome, QaApproval, QaRun, Target, Thread, ThreadType, last_number,
@@ -101,9 +101,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::Publish {
             dry_run,
             not_own,
-            only,
-            pr,
-            remote,
+            scope: PublishScope { only, pr, remote },
         } => publish::publish(
             &mut ctx,
             pr.as_deref(),
