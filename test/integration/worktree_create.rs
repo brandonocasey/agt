@@ -858,20 +858,7 @@ fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport()
 /// `settings` go in its config, where the submodule is not registered.
 fn submodule_policy_repo(reachable: bool, update_none: bool, settings: &[(&str, &str)]) -> Env {
     let (env, _) = repo_with_commit();
-    let library = env.path("library");
-    fs::create_dir_all(&library).unwrap();
-    git(&env, &library, &["init", "-q", "-b", "main"]);
-    commit(&env, &library, "lib.txt", "lib");
-    let add = [
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        library.to_str().unwrap(),
-        "vendor",
-    ];
-    git(&env, &env.repo, &add);
+    add_vendor_submodule(&env, &[]);
     if !reachable {
         let private = "https://private.invalid/vendor.git";
         git(

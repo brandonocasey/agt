@@ -1724,7 +1724,7 @@ fn delayed(mut poll: Vec<Step>, seconds: f64) -> Vec<Step> {
     poll
 }
 
-/// `--timeout 20` with the fast interval, for tests whose fake reads wait.
+/// `--timeout 30` with the fast interval.
 const QUICK_RETRIES_30S: [&str; 6] = [
     "--interval",
     "0.001",
@@ -1733,6 +1733,7 @@ const QUICK_RETRIES_30S: [&str; 6] = [
     "--timeout",
     "30",
 ];
+/// `--timeout 20` with the fast interval, for tests whose fake reads wait.
 const SLOW: [&str; 6] = [
     "--interval",
     "0.001",

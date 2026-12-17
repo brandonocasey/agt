@@ -393,10 +393,16 @@ fn write_parent_rollout(root: &Path, id: &str, records: &[Value]) {
     write_rollout_file(root, "parent", &rollout(id, json!("cli"), records));
 }
 
-fn write_audit_child_rollout(root: &Path, id: &str, parent: &str, role: Value, records: &[Value]) {
-    let source = json!({"subagent": {"thread_spawn": {"parent_thread_id": parent,
-            "agent_path": "/root/audit", "agent_role": role}}});
-    write_rollout_file(root, "child", &rollout(id, source, records));
+struct AuditChild<'a> {
+    id: &'a str,
+    parent: &'a str,
+    role: Value,
+}
+
+fn write_audit_child_rollout(root: &Path, child: AuditChild, records: &[Value]) {
+    let source = json!({"subagent": {"thread_spawn": {"parent_thread_id": child.parent,
+            "agent_path": "/root/audit", "agent_role": child.role}}});
+    write_rollout_file(root, "child", &rollout(child.id, source, records));
 }
 
 fn assert_only_beta_got_the_reply(out: &str) {
@@ -464,9 +470,11 @@ fn codex_child_rollouts_pair_with_the_parents_spawn() {
     write_parent_rollout(dir.path(), parent, &records);
     write_audit_child_rollout(
         dir.path(),
-        child,
-        parent,
-        json!("reviewer"),
+        AuditChild {
+            id: child,
+            parent,
+            role: json!("reviewer"),
+        },
         &shell("d1", "cat /home/al/src/a.rs", 4000),
     );
     let out = render(dir.path());
@@ -505,7 +513,12 @@ fn older_codex_replies_name_the_child_by_thread_id() {
             "content": [{"type": "input_text", "text": note}]}}),
     );
     write_parent_rollout(dir.path(), parent, &records);
-    write_audit_child_rollout(dir.path(), child, parent, json!(null), &[]);
+    let audit = AuditChild {
+        id: child,
+        parent,
+        role: json!(null),
+    };
+    write_audit_child_rollout(dir.path(), audit, &[]);
     let out = render(dir.path());
     let row = out
         .lines()
