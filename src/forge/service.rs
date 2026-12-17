@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::core::error::Result;
 use crate::forge::issue::{
@@ -108,6 +108,11 @@ impl Request {
             paginate: false,
             raw: false,
         }
+    }
+
+    /// A comment write: `{ "body": text }` sent to `path`.
+    pub fn comment(method: Method, path: impl Into<String>, text: &str) -> Self {
+        Self::rest(method, path, Some(json!({ "body": text })))
     }
 
     /// A POST that sends `file` to `path`; the CLI reads it from disk.
@@ -251,6 +256,63 @@ pub struct Posted {
     pub id: String,
     pub url: Option<String>,
     pub body: String,
+}
+
+impl Posted {
+    /// The comments of a listed review; an item with no id or body is skipped.
+    pub fn listed<'a>(items: impl IntoIterator<Item = &'a Value>) -> Vec<Self> {
+        items
+            .into_iter()
+            .filter_map(|item| {
+                Some(Self {
+                    id: crate::forge::id(item, "/id")?,
+                    url: crate::forge::text(item, "/html_url"),
+                    body: item["body"].as_str()?.to_owned(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// A review with a summary and `comments` on one commit, posted to `reviews_path`.
+pub fn review_batch_request(
+    reviews_path: String,
+    commit: &str,
+    summary: &str,
+    comments: &[(Position, String)],
+) -> Request {
+    let comments: Vec<Value> = comments
+        .iter()
+        .map(|(position, body)| {
+            let mut comment = position.data.clone();
+            comment["body"] = json!(body);
+            comment
+        })
+        .collect();
+    Request::rest(
+        Method::Post,
+        reviews_path,
+        Some(json!({
+            "commit_id": commit,
+            "event": "COMMENT",
+            "body": summary,
+            "comments": comments,
+        })),
+    )
+}
+
+/// An approving review of `head` posted to `reviews_path`; `event` is the host's word for it.
+pub fn approval_request(
+    reviews_path: String,
+    event: &str,
+    head: &str,
+    comment: Option<&str>,
+) -> Request {
+    let mut body = json!({ "commit_id": head, "event": event });
+    if let Some(comment) = comment {
+        body["body"] = json!(comment);
+    }
+    Request::rest(Method::Post, reviews_path, Some(body))
 }
 
 /// What every service offers, whatever the workflow: who it is, what it can do, how to reach it

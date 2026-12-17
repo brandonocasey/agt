@@ -12,6 +12,7 @@ use crate::forge::anchors;
 use crate::forge::service::{
     ApproveCap, BatchPoster, Capabilities, Inline, Kind, Method, Pagination, Placement, Position,
     Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Var, Wanted,
+    approval_request, review_batch_request,
 };
 use crate::forge::transport::{Cli, CliTransport, GraphqlPager, Transport};
 use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData};
@@ -171,6 +172,21 @@ fn review_comment_path(subject: ReviewSubject, id: &str) -> String {
     format!("{}/pulls/comments/{}", base(subject), forge::encode(id))
 }
 
+/// The route of a posted comment, or `None` for a review, which is no comment.
+fn remote_comment_path(
+    subject: ReviewSubject,
+    kind: RemoteKind,
+    comment: &RemoteComment,
+) -> Option<String> {
+    match kind {
+        RemoteKind::Review => None,
+        RemoteKind::ReviewThread => Some(review_comment_path(subject, &comment.id)),
+        RemoteKind::General | RemoteKind::Discussion => {
+            Some(issue_comment_path(subject, &comment.id))
+        }
+    }
+}
+
 impl Service for Github {
     fn forge(&self) -> Forge {
         Forge::Github
@@ -280,19 +296,11 @@ impl ReviewService for Github {
     }
 
     fn note(&self, subject: ReviewSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            comments_path(subject),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Post, comments_path(subject), text)
     }
 
     fn edit_note(&self, subject: ReviewSubject, id: &str, text: &str) -> Request {
-        Request::rest(
-            Method::Patch,
-            issue_comment_path(subject, id),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Patch, issue_comment_path(subject, id), text)
     }
 
     fn edit_comment(
@@ -302,18 +310,8 @@ impl ReviewService for Github {
         comment: &RemoteComment,
         text: &str,
     ) -> Option<Request> {
-        let path = match kind {
-            RemoteKind::Review => return None,
-            RemoteKind::ReviewThread => review_comment_path(subject, &comment.id),
-            RemoteKind::General | RemoteKind::Discussion => {
-                issue_comment_path(subject, &comment.id)
-            }
-        };
-        Some(Request::rest(
-            Method::Patch,
-            path,
-            Some(json!({ "body": text })),
-        ))
+        let path = remote_comment_path(subject, kind, comment)?;
+        Some(Request::comment(Method::Patch, path, text))
     }
 
     fn delete_comment(
@@ -322,13 +320,7 @@ impl ReviewService for Github {
         kind: RemoteKind,
         comment: &RemoteComment,
     ) -> Option<Request> {
-        let path = match kind {
-            RemoteKind::Review => return None,
-            RemoteKind::ReviewThread => review_comment_path(subject, &comment.id),
-            RemoteKind::General | RemoteKind::Discussion => {
-                issue_comment_path(subject, &comment.id)
-            }
-        };
+        let path = remote_comment_path(subject, kind, comment)?;
         Some(Request::rest(Method::Delete, path, None))
     }
 
@@ -353,11 +345,7 @@ impl ReviewService for Github {
     }
 
     fn approve(&self, subject: ReviewSubject, head: &str, comment: Option<&str>) -> Request {
-        let mut body = json!({ "commit_id": head, "event": "APPROVE" });
-        if let Some(comment) = comment {
-            body["body"] = json!(comment);
-        }
-        Request::rest(Method::Post, reviews_path(subject), Some(body))
+        approval_request(reviews_path(subject), "APPROVE", head, comment)
     }
 
     fn comment_created(
@@ -388,18 +376,7 @@ impl ReviewService for Github {
             .ok_or_else(|| Error("GitHub returned no review id".into()))?;
         let path = format!("{}/{review}/comments", reviews_path(subject));
         let listed = self.transport().json(&Request::get(path))?;
-        let posted = listed
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                Some(Posted {
-                    id: forge::id(item, "/id")?,
-                    url: forge::text(item, "/html_url"),
-                    body: item["body"].as_str()?.to_owned(),
-                })
-            })
-            .collect();
+        let posted = Posted::listed(listed.as_array().into_iter().flatten());
         Ok((review, posted))
     }
 }
@@ -412,24 +389,7 @@ impl BatchPoster for Github {
         summary: &str,
         comments: &[(Position, String)],
     ) -> Request {
-        let comments: Vec<Value> = comments
-            .iter()
-            .map(|(position, body)| {
-                let mut comment = position.data.clone();
-                comment["body"] = json!(body);
-                comment
-            })
-            .collect();
-        Request::rest(
-            Method::Post,
-            reviews_path(subject),
-            Some(json!({
-                "commit_id": commit,
-                "event": "COMMENT",
-                "body": summary,
-                "comments": comments,
-            })),
-        )
+        review_batch_request(reviews_path(subject), commit, summary, comments)
     }
 }
 
@@ -442,12 +402,7 @@ fn place(
     commit: &str,
     line: u32,
 ) -> Option<Placement> {
-    let base = review.base_sha.as_deref()?;
-    if !repo.is_ancestor(commit, &review.head_sha).ok()? {
-        return None;
-    }
-    let merge_base = repo.merge_base(base, commit).ok()??;
-    let diff = repo.diff_context(&merge_base, commit).ok()?;
+    let diff = anchors::review_diff(repo, review, commit)?;
     let found = anchors::diff_line(&diff, &anchor.path, anchor.side, line)?;
     let (line, side) = match found.new_line {
         Some(new) => (new, "RIGHT"),

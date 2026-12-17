@@ -252,18 +252,14 @@ impl ReviewService for Gitlab {
 
     // A note, not a discussion: discussions are resolvable and can block merging.
     fn note(&self, subject: ReviewSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            format!("{}/notes", base(subject)),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Post, format!("{}/notes", base(subject)), text)
     }
 
     fn edit_note(&self, subject: ReviewSubject, id: &str, text: &str) -> Request {
-        Request::rest(
+        Request::comment(
             Method::Put,
             format!("{}/notes/{}", base(subject), forge::encode(id)),
-            Some(json!({ "body": text })),
+            text,
         )
     }
 

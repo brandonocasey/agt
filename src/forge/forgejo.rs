@@ -12,7 +12,8 @@ use crate::core::clock;
 use crate::core::error::{Error, Result};
 use crate::forge::service::{
     ApproveCap, BatchPoster, Capabilities, Inline, Kind, Method, Pagination, Placement, Position,
-    Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Wanted,
+    Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Wanted, approval_request,
+    review_batch_request,
 };
 use crate::forge::transport::{CliTransport, Transport, TransportError, tea_login_for, tea_logins};
 use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData, anchors};
@@ -220,12 +221,7 @@ impl ReviewService for Forgejo {
     ) -> Option<Placement> {
         // The file and the line number on the new side, or on the old side for a removed line,
         // as the host takes them.
-        let base = review.base_sha.as_deref()?;
-        if !repo.is_ancestor(commit, &review.head_sha).ok()? {
-            return None;
-        }
-        let merge_base = repo.merge_base(base, commit).ok()??;
-        let diff = repo.diff_context(&merge_base, commit).ok()?;
+        let diff = anchors::review_diff(repo, review, commit)?;
         let found = anchors::diff_line(&diff, &anchor.path, anchor.side, line)?;
         let data = match found.new_line {
             Some(new) => json!({ "path": found.new_path, "new_position": new }),
@@ -246,19 +242,11 @@ impl ReviewService for Forgejo {
     }
 
     fn note(&self, subject: ReviewSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            comments_path(subject),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Post, comments_path(subject), text)
     }
 
     fn edit_note(&self, subject: ReviewSubject, id: &str, text: &str) -> Request {
-        Request::rest(
-            Method::Patch,
-            comment_path(subject, id),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Patch, comment_path(subject, id), text)
     }
 
     // Forgejo edits a comment on a diff line through the general route too. A review's own id
@@ -305,11 +293,7 @@ impl ReviewService for Forgejo {
     }
 
     fn approve(&self, subject: ReviewSubject, head: &str, comment: Option<&str>) -> Request {
-        let mut body = json!({ "commit_id": head, "event": "APPROVED" });
-        if let Some(comment) = comment {
-            body["body"] = json!(comment);
-        }
-        Request::rest(Method::Post, reviews_path(subject), Some(body))
+        approval_request(reviews_path(subject), "APPROVED", head, comment)
     }
 
     fn comment_created(
@@ -335,16 +319,7 @@ impl ReviewService for Forgejo {
         let review = forge::id(response, "/id")
             .ok_or_else(|| Error("Forgejo returned no review id".into()))?;
         let path = format!("{}/{review}/comments", reviews_path(subject));
-        let posted = unpaged(self.transport(), path)?
-            .iter()
-            .filter_map(|item| {
-                Some(Posted {
-                    id: forge::id(item, "/id")?,
-                    url: forge::text(item, "/html_url"),
-                    body: item["body"].as_str()?.to_owned(),
-                })
-            })
-            .collect();
+        let posted = Posted::listed(&unpaged(self.transport(), path)?);
         Ok((review, posted))
     }
 }
@@ -357,24 +332,7 @@ impl BatchPoster for Forgejo {
         summary: &str,
         comments: &[(Position, String)],
     ) -> Request {
-        let comments: Vec<Value> = comments
-            .iter()
-            .map(|(position, body)| {
-                let mut comment = position.data.clone();
-                comment["body"] = json!(body);
-                comment
-            })
-            .collect();
-        Request::rest(
-            Method::Post,
-            reviews_path(subject),
-            Some(json!({
-                "commit_id": commit,
-                "event": "COMMENT",
-                "body": summary,
-                "comments": comments,
-            })),
-        )
+        review_batch_request(reviews_path(subject), commit, summary, comments)
     }
 }
 
