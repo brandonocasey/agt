@@ -3,33 +3,10 @@
 
 use serde_json::{Value, json};
 
-use crate::support::issue::{IssueFake, Spec, Update};
+use crate::support::issue::{IssueFake, Spec, Update, matrix};
 use crate::support::{Env, OutputText, strs};
 
 type Fake<'a> = &'a dyn IssueFake;
-
-macro_rules! matrix {
-    ($($scenario:ident),* $(,)?) => {
-        $(
-            mod $scenario {
-                #[test]
-                fn github() {
-                    super::$scenario(&crate::support::issue::Github);
-                }
-
-                #[test]
-                fn gitlab() {
-                    super::$scenario(&crate::support::issue::Gitlab);
-                }
-
-                #[test]
-                fn forgejo() {
-                    super::$scenario(&crate::support::issue::Forgejo);
-                }
-            }
-        )*
-    };
-}
 
 matrix!(
     a_dry_run_renders_every_write_and_sends_none,

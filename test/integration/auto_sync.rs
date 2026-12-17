@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::issue_read::synced;
-use crate::support::issue::{Github, Gitlab, IssueFake, NOW, Spec};
+use crate::support::issue::{Github, Gitlab, IssueFake, NOW, Spec, matrix};
 use crate::support::process::{assert_gone_if_recorded, assert_signal_kills_the_tool, slow_tool};
 use crate::support::{Env, OutputText};
 
@@ -20,29 +20,6 @@ const STALE: i64 = NOW + 301;
 const FRESH: i64 = NOW + 299;
 pub(crate) const SKIPPED: &str = "agt: sync skipped (";
 pub(crate) const LOCAL: &str = "); showing local data\n";
-
-macro_rules! matrix {
-    ($($scenario:ident),* $(,)?) => {
-        $(
-            mod $scenario {
-                #[test]
-                fn github() {
-                    super::$scenario(&crate::support::issue::Github);
-                }
-
-                #[test]
-                fn gitlab() {
-                    super::$scenario(&crate::support::issue::Gitlab);
-                }
-
-                #[test]
-                fn forgejo() {
-                    super::$scenario(&crate::support::issue::Forgejo);
-                }
-            }
-        )*
-    };
-}
 
 matrix!(
     a_stale_issue_read_syncs_first_and_shows_the_new_data,
