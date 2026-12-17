@@ -1396,7 +1396,7 @@ fn a_local_pr_has_no_title_body_label_or_image_to_store() {
     }
 }
 
-/// A wait that skips its sleeps. A call that gives up does it at once.
+/// A wait that skips its sleeps and gives up after 15 counted seconds.
 fn waiting(env: &Env, args: &[&str]) -> Output {
     waiting_in(env, &env.repo, args)
 }
@@ -1404,6 +1404,7 @@ fn waiting(env: &Env, args: &[&str]) -> Output {
 fn waiting_in(env: &Env, dir: &Path, args: &[&str]) -> Output {
     env.bin(dir)
         .env("AGT_NOW", "1000000")
+        .env("AGT_AUTO_MERGE_WAIT_SECS", "15")
         .args(["pr", "--local"])
         .args(args)
         .output()
