@@ -216,11 +216,7 @@ impl ReviewService for Gitlab {
     }
 
     fn thread(&self, subject: ReviewSubject, text: &str) -> Request {
-        Request::rest(
-            Method::Post,
-            format!("{}/discussions", base(subject)),
-            Some(json!({ "body": text })),
-        )
+        Request::comment(Method::Post, format!("{}/discussions", base(subject)), text)
     }
 
     // A discussion on the whole file; GitLab before the `file` position type refuses it.
@@ -288,10 +284,10 @@ impl ReviewService for Gitlab {
     }
 
     fn reply(&self, subject: ReviewSubject, remote: &RemoteThread, text: &str) -> Request {
-        Request::rest(
+        Request::comment(
             Method::Post,
             format!("{}/discussions/{}/notes", base(subject), remote.id),
-            Some(json!({ "body": text })),
+            text,
         )
     }
 

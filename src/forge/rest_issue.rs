@@ -61,11 +61,7 @@ pub fn read_issue(transport: &dyn Transport, subject: IssueSubject) -> Result<Va
 }
 
 pub fn comment(subject: IssueSubject, text: &str) -> Request {
-    Request::rest(
-        Method::Post,
-        format!("{}/comments", base(subject)),
-        Some(json!({ "body": text })),
-    )
+    Request::comment(Method::Post, format!("{}/comments", base(subject)), text)
 }
 
 /// `labels` is what the host takes for them: names or ids.
