@@ -101,7 +101,8 @@ pub fn start_pass(env: &Env, reviewers: &str, extra: &[&str]) -> String {
         .to_owned()
 }
 
-/// Ends the first full pass of `run` with `findings` from reviewer r1, plus `extra` flags, and returns the output.
+/// Ends the first full pass of `run` with `findings` from reviewer r1 and `extra` flags. Returns
+/// the output.
 fn end_pass_with(env: &Env, run: &str, findings: &str, extra: &[&str]) -> Value {
     let mut args = vec![
         "pass",
@@ -119,7 +120,7 @@ fn end_pass_with(env: &Env, run: &str, findings: &str, extra: &[&str]) -> Value 
     env.run_stdin(&args, findings)
 }
 
-/// Ends the first full pass of `run` with `findings` from reviewer r1 and returns the output.
+/// Ends the first full pass of `run` with `findings` from reviewer r1. Returns the output.
 pub fn end_first_pass(env: &Env, run: &str, findings: &str) -> Value {
     end_pass_with(env, run, findings, &[])
 }
@@ -133,7 +134,7 @@ pub fn start_review(env: &Env, review: &Review, lock: bool) -> String {
     run
 }
 
-/// Runs `agt qa <args>` in the branch of `env`, asserts it succeeds and returns its JSON output.
+/// Runs `agt qa <args>` in the branch of `env`. Asserts it succeeds and returns its JSON output.
 pub fn qa(env: &Env, args: &[&str]) -> Value {
     let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
     assert!(
@@ -144,7 +145,7 @@ pub fn qa(env: &Env, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-/// Starts a QA run with one failing check called `name` and returns the run and the check id.
+/// Starts a QA run with one failing check called `name`. Returns the run and the check id.
 pub fn start_failed_check(env: &Env, name: &str) -> (String, String) {
     let run = qa(env, &["run", "start"])["run"]
         .as_str()

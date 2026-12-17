@@ -51,7 +51,7 @@ fn unsynced_pr() -> Setup {
     setup
 }
 
-/// Logs in on GitHub and lists PR 42 as closed, the pull request a synced branch stored.
+/// Logs in on GitHub and lists closed PR 42, which a synced branch stored.
 fn stub_closed_pr_42(setup: &Setup) {
     let env = &setup.env;
     github::login(env);

@@ -1934,7 +1934,8 @@ fn forgejo_a_range_is_posted_on_its_last_line() {
     assert_eq!(range["path"], "a.txt");
 }
 
-/// Syncs Forgejo PR 5 with Alice's open review thread and returns its local id and the remote synced.
+/// Syncs Forgejo PR 5 with Alice's open review thread. Returns the thread's local id and the
+/// remote.
 fn pull_alices_question(svc: &Forgejo, setup: &Setup) -> (String, Remote) {
     let mut remote = Remote::by("alice");
     remote.thread(

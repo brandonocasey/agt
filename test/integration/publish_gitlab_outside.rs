@@ -120,7 +120,7 @@ fn delete_draft_77(env: &Env) {
     env.respond(&strs(&write("DELETE", &format!("{MR}/draft_notes/77"))), "");
 }
 
-/// Publishes with the draft refused, and checks the finding fell back to a general thread, posted once.
+/// Publishes with the draft refused. Checks the finding fell back to a general thread, posted once.
 fn publish_after_refused_draft(svc: &Gitlab, env: &Env) -> Value {
     env.respond(
         &strs(&svc.call(Call::PostThread)),

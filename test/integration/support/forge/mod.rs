@@ -423,8 +423,9 @@ pub trait FakeService {
     }
 }
 
-/// Asserts the body of the in-diff comment for finding `f1` of a review at `head`: the title on its own line,
-/// the footer naming agt review and the model, and the finding and attempt markers.
+/// Asserts the body of the in-diff comment for finding `f1` of a review at `head`. The title
+/// sits on its own line. The footer names agt review and the model. It also has the finding and
+/// attempt markers.
 pub fn assert_inline_finding_body(body: &str, f1: &str, head: &str) {
     assert!(
         body.starts_with(

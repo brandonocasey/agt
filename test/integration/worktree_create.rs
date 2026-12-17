@@ -88,7 +88,7 @@ fn repo_with_commit() -> (Env, String) {
 }
 
 /// Creates a one-file repository `library` and adds it to the main checkout as submodule
-/// `vendor`, passing `extra_args` to `git submodule add`. Returns the library path.
+/// `vendor`. Passes `extra_args` to `git submodule add` and returns the library path.
 fn add_vendor_submodule(env: &Env, extra_args: &[&str]) -> PathBuf {
     let library = env.path("library");
     fs::create_dir_all(&library).unwrap();

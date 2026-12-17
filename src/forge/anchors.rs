@@ -213,8 +213,8 @@ pub struct DiffLine {
     pub new_pos: u32,
 }
 
-/// The diff of `commit` against its merge base with the review's base, with context; `None`
-/// when the review has no base or `commit` is not an ancestor of its head.
+/// The diff from the merge base of `commit` and the review's base, with context. `None`
+/// without a base, or when `commit` is not an ancestor of its head.
 pub fn review_diff(repo: &Repo, review: &Review, commit: &str) -> Option<String> {
     let base = review.base_sha.as_deref()?;
     if !repo.is_ancestor(commit, &review.head_sha).ok()? {

@@ -31,7 +31,8 @@ fn is_expired(task: &Value, now: i64) -> bool {
             .is_some_and(|updated| past_retention(now, updated))
 }
 
-/// Each directory entry of the task store with its file name; empty when the store does not exist.
+/// Each directory entry of the task store, with its file name. Empty when the store does not
+/// exist.
 fn store_entries() -> Result<Vec<(String, fs::DirEntry)>> {
     let root = files::root()?;
     let Some(entries) = read_dir_opt(&root)? else {

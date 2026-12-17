@@ -1724,7 +1724,6 @@ fn delayed(mut poll: Vec<Step>, seconds: f64) -> Vec<Step> {
     poll
 }
 
-/// `--timeout 30` with the fast interval.
 const QUICK_RETRIES_30S: [&str; 6] = [
     "--interval",
     "0.001",

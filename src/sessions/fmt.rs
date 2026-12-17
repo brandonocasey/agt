@@ -50,7 +50,8 @@ pub fn duration(secs: f64) -> String {
 
 pub use crate::core::table::table;
 
-/// Like [`table`] for the first `rows.len()` of `groups` groups, then a note when more were left out.
+/// Like [`table`], for the first `rows.len()` of `groups` groups. Adds a note when more were left
+/// out.
 pub fn table_of_groups(out: &mut String, headers: &[&str], rows: &[Vec<String>], groups: usize) {
     table(out, headers, rows);
     if groups > rows.len() {

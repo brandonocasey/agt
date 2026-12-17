@@ -33,7 +33,7 @@ pub struct IssueSubject<'a> {
 
 #[cfg(test)]
 impl IssueSubject<'static> {
-    /// Issue 7 of `o/r`, the subject of the issue client tests.
+    /// Issue 7 of `o/r`.
     pub fn sample() -> Self {
         Self {
             repo: "o/r",
@@ -418,7 +418,7 @@ pub trait ReviewService: Service {
         review_url: Option<&str>,
         response: &Value,
     ) -> Option<(String, Option<String>)>;
-    /// The id of a draft note a response created; only a service with drafts has one.
+    /// The id of a draft note a response created. Only a service with drafts has one.
     fn draft_created(&self, _response: &Value) -> Option<String> {
         None
     }

@@ -961,8 +961,8 @@ fn mode(push: bool) -> &'static str {
     if push { "manual" } else { "off" }
 }
 
-/// One `#[test]` per scenario and service: expands each scenario name into a module with a
-/// `github`, `gitlab` and `forgejo` test that runs `super::<scenario>` against that fake.
+/// Expands each scenario name into a module with a `github`, `gitlab` and `forgejo` test.
+/// Each test runs `super::<scenario>` against that fake.
 macro_rules! matrix {
     ($($scenario:ident),* $(,)?) => {
         $(
