@@ -100,6 +100,21 @@ fn wgit(env: &Env, dir: &Path, args: &[&str]) -> String {
         .to_owned()
 }
 
+fn assert_git_refuses_a_second_worktree_for_feat(env: &Env) {
+    let oracle = env
+        .command("git", &env.repo)
+        .args([
+            "worktree",
+            "add",
+            "-q",
+            &env.path("by-git").to_string_lossy(),
+            "feat",
+        ])
+        .output()
+        .unwrap();
+    assert!(!oracle.status.success(), "git added a second worktree");
+}
+
 #[test]
 fn remove_then_restore_returns_every_file_byte_for_byte() {
     let f = Fixture::new();
@@ -789,19 +804,7 @@ fn restore_detaches_when_the_branch_is_being_rebased_in_another_worktree() {
         !stopped.status.success(),
         "the rebase must stop on a conflict"
     );
-    let oracle = f
-        .env
-        .command("git", &f.env.repo)
-        .args([
-            "worktree",
-            "add",
-            "-q",
-            &f.env.path("by-git").to_string_lossy(),
-            "feat",
-        ])
-        .output()
-        .unwrap();
-    assert!(!oracle.status.success(), "git added a second worktree");
+    assert_git_refuses_a_second_worktree_for_feat(&f.env);
 
     let restored = f.json(&["restore", &id]);
     let warning = restored["warnings"][0].as_str().unwrap();
@@ -826,19 +829,7 @@ fn restore_detaches_when_the_branch_is_being_bisected_in_another_worktree() {
     f.env.git(&["switch", "-q", "feat"]);
     f.env.git(&["bisect", "start", "feat", "feat~3"]);
     assert_eq!(f.env.git(&["branch", "--show-current"]), "");
-    let oracle = f
-        .env
-        .command("git", &f.env.repo)
-        .args([
-            "worktree",
-            "add",
-            "-q",
-            &f.env.path("by-git").to_string_lossy(),
-            "feat",
-        ])
-        .output()
-        .unwrap();
-    assert!(!oracle.status.success(), "git added a second worktree");
+    assert_git_refuses_a_second_worktree_for_feat(&f.env);
 
     let restored = f.json(&["restore", &id]);
     let warning = restored["warnings"][0].as_str().unwrap();
@@ -2392,9 +2383,8 @@ fn many_tags_in_a_submodule_cost_a_fixed_number_of_git_processes() {
 
 const ALLOW_FILE: [&str; 2] = ["-c", "protocol.file.allow=always"];
 
-#[test]
-fn os_junk_in_a_submodule_of_a_submodule_does_not_block_removal_but_other_files_do() {
-    let f = Fixture::new();
+/// Commits submodule `outer` in the fixture worktree; `outer` itself contains the submodule `inner`.
+fn add_outer_submodule_holding_inner(f: &Fixture) {
     let inner = f.env.path("inner-origin");
     nest(&f.env, &inner);
     let outer = f.env.path("outer-origin");
@@ -2409,6 +2399,12 @@ fn os_junk_in_a_submodule_of_a_submodule_does_not_block_removal_but_other_files_
     add.extend(["submodule", "add", "-q", &outer_url, "outer"]);
     wgit(&f.env, &f.wt, &add);
     wgit(&f.env, &f.wt, &["commit", "-q", "-m", "add outer"]);
+}
+
+#[test]
+fn os_junk_in_a_submodule_of_a_submodule_does_not_block_removal_but_other_files_do() {
+    let f = Fixture::new();
+    add_outer_submodule_holding_inner(&f);
     let mut init = ALLOW_FILE.to_vec();
     init.extend(["submodule", "update", "-q", "--init", "--recursive"]);
     wgit(&f.env, &f.wt, &init);
@@ -2427,20 +2423,7 @@ fn os_junk_in_a_submodule_of_a_submodule_does_not_block_removal_but_other_files_
 #[test]
 fn files_in_an_uninitialized_submodule_of_a_submodule_block_removal() {
     let f = Fixture::new();
-    let inner = f.env.path("inner-origin");
-    nest(&f.env, &inner);
-    let outer = f.env.path("outer-origin");
-    nest(&f.env, &outer);
-    let inner_url = inner.to_string_lossy().into_owned();
-    let mut add = ALLOW_FILE.to_vec();
-    add.extend(["submodule", "add", "-q", &inner_url, "inner"]);
-    wgit(&f.env, &outer, &add);
-    wgit(&f.env, &outer, &["commit", "-q", "-m", "add inner"]);
-    let outer_url = outer.to_string_lossy().into_owned();
-    let mut add = ALLOW_FILE.to_vec();
-    add.extend(["submodule", "add", "-q", &outer_url, "outer"]);
-    wgit(&f.env, &f.wt, &add);
-    wgit(&f.env, &f.wt, &["commit", "-q", "-m", "add outer"]);
+    add_outer_submodule_holding_inner(&f);
     let wt = f.wt.to_string_lossy().into_owned();
     assert_eq!(f.json(&["remove", &wt])["plan"], true);
     fs::create_dir_all(f.wt.join("outer/inner")).unwrap();

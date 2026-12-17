@@ -46,6 +46,33 @@ impl Prune {
         Self { env: Env::new() }
     }
 
+    /// Runs `git` in `dir`, discarding its stdout, and asserts that it succeeds.
+    fn git_quietly(&self, dir: &Path, args: &[&str]) {
+        let status = self
+            .env
+            .command("git", dir)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// Runs `agt cleanup` at the `later()` clock with `pid` named in `AGT_CLEANUP_PID`.
+    fn cleanup_report_for_orphan(&self, pid: &str, args: &[&str]) -> Value {
+        let output = self
+            .env
+            .bin(&self.env.repo)
+            .arg("cleanup")
+            .args(args)
+            .env("AGT_NOW", later().to_string())
+            .env("AGT_CLEANUP_PID", pid)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", output.stderr_text());
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
     fn agents(&self) -> PathBuf {
         self.env.path("state").join("agents")
     }
@@ -1063,19 +1090,7 @@ fn orphan_processes_are_signalled_only_when_named() {
     let prune = Prune::new();
     let mut child = spawn_orphan();
     let pid = child.id().to_string();
-    let run = |args: &[&str]| {
-        let output = prune
-            .env
-            .bin(&prune.env.repo)
-            .arg("cleanup")
-            .args(args)
-            .env("AGT_NOW", later().to_string())
-            .env("AGT_CLEANUP_PID", &pid)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", output.stderr_text());
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
+    let run = |args: &[&str]| prune.cleanup_report_for_orphan(&pid, args);
     // The environment is readable a moment after the spawn, once the child has exec'd.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let listed = loop {
@@ -1115,19 +1130,7 @@ fn a_confirmed_plan_does_not_signal_a_process_whose_pid_was_reused() {
     let prune = Prune::new();
     let mut child = spawn_orphan();
     let pid = child.id().to_string();
-    let run = |args: &[&str]| {
-        let output = prune
-            .env
-            .bin(&prune.env.repo)
-            .arg("cleanup")
-            .args(args)
-            .env("AGT_NOW", later().to_string())
-            .env("AGT_CLEANUP_PID", &pid)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", output.stderr_text());
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
+    let run = |args: &[&str]| prune.cleanup_report_for_orphan(&pid, args);
     // The environment is readable a moment after the spawn, once the child has exec'd.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let preview = || loop {
@@ -1245,16 +1248,7 @@ fn manual_leftovers_are_listed_and_saved_never_deleted() {
     let home = prune.env.path("home");
     let repo = home.join("projects/owner/app");
     fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        let status = prune
-            .env
-            .command("git", &repo)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
+    let git = |args: &[&str]| prune.git_quietly(&repo, args);
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -1347,16 +1341,7 @@ fn a_merged_branch_with_a_signed_tip_is_listed_when_git_shows_signatures() {
     let repo = home.join("projects/owner/app");
     fs::create_dir_all(&repo).unwrap();
     let key = prune.env.signing_key();
-    let git = |args: &[&str]| {
-        let status = prune
-            .env
-            .command("git", &repo)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
+    let git = |args: &[&str]| prune.git_quietly(&repo, args);
     git(&["init", "-q", "-b", "main"]);
     git(&["config", "gpg.format", "ssh"]);
     git(&["config", "user.signingkey", key.to_str().unwrap()]);
@@ -1715,16 +1700,7 @@ fn the_sweep_plan_skips_a_worktree_changed_in_the_last_3_days() {
     let prune = Prune::new();
     let repo = prune.env.path("home/projects/owner/app");
     fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        let status = prune
-            .env
-            .command("git", &repo)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
+    let git = |args: &[&str]| prune.git_quietly(&repo, args);
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     git(&["worktree", "add", "-q", ".worktrees/fresh", "-b", "fresh"]);
@@ -1781,16 +1757,7 @@ fn the_sweep_plan_lists_a_worktree_inside_an_ignored_folder_only_with_its_outer_
     let prune = Prune::new();
     let repo = prune.env.path("home/projects/owner/app");
     fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        let status = prune
-            .env
-            .command("git", &repo)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
+    let git = |args: &[&str]| prune.git_quietly(&repo, args);
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     fs::write(repo.join(".git/info/exclude"), "build/\n").unwrap();
@@ -1814,16 +1781,7 @@ fn the_sweep_plan_skips_a_worktree_with_a_process_running_in_it() {
     let prune = Prune::new();
     let repo = prune.env.path("home/projects/owner/app");
     fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        let status = prune
-            .env
-            .command("git", &repo)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
+    let git = |args: &[&str]| prune.git_quietly(&repo, args);
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     git(&["worktree", "add", "-q", ".worktrees/done", "-b", "done"]);
@@ -1849,16 +1807,7 @@ fn the_sweep_plan_lists_the_other_rows_when_one_worktree_has_an_unreadable_direc
     let prune = Prune::new();
     let repo = prune.env.path("home/projects/owner/app");
     fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        let status = prune
-            .env
-            .command("git", &repo)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
+    let git = |args: &[&str]| prune.git_quietly(&repo, args);
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     git(&["worktree", "add", "-q", ".worktrees/a-open", "-b", "a-open"]);
