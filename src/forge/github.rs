@@ -363,10 +363,6 @@ impl ReviewService for Github {
         }
     }
 
-    fn draft_created(&self, _response: &Value) -> Option<String> {
-        None
-    }
-
     fn review_posted(
         &self,
         subject: ReviewSubject,

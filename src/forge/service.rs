@@ -418,7 +418,10 @@ pub trait ReviewService: Service {
         review_url: Option<&str>,
         response: &Value,
     ) -> Option<(String, Option<String>)>;
-    fn draft_created(&self, response: &Value) -> Option<String>;
+    /// The id of a draft note a response created; only a service with drafts has one.
+    fn draft_created(&self, _response: &Value) -> Option<String> {
+        None
+    }
     /// The id of a posted review and the comments it holds.
     fn review_posted(
         &self,

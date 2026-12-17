@@ -307,10 +307,6 @@ impl ReviewService for Forgejo {
         ))
     }
 
-    fn draft_created(&self, _response: &Value) -> Option<String> {
-        None
-    }
-
     fn review_posted(
         &self,
         subject: ReviewSubject,
