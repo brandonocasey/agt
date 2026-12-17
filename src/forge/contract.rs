@@ -11,9 +11,11 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::forge::Fetched;
-use crate::forge::service::{ApproveCap, Inline, Pagination, ReplyCap, Request, ReviewService};
+use crate::forge::service::{
+    ApproveCap, Inline, Pagination, ReplyCap, Request, ReviewService, ReviewSubject,
+};
 use crate::forge::transport::{Response, Transport, TransportError};
-use crate::store::model::RemoteComment;
+use crate::store::model::{RemoteComment, RemoteKind};
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,6 +33,24 @@ pub fn posted(id: &str, review_id: Option<&str>) -> RemoteComment {
         editor: None,
         review_id: review_id.map(str::to_owned),
     }
+}
+
+/// Asserts that `service` cannot edit or delete a comment in a review's body alone.
+pub fn assert_review_body_comment_is_immutable(
+    service: &dyn ReviewService,
+    subject: ReviewSubject,
+) {
+    let comment = posted("8000", None);
+    assert!(
+        service
+            .edit_comment(subject, RemoteKind::Review, &comment, "text")
+            .is_none()
+    );
+    assert!(
+        service
+            .delete_comment(subject, RemoteKind::Review, &comment)
+            .is_none()
+    );
 }
 
 /// A response of the host, from a fixture (JSON, or the pages of a paginated list) whose `{{NAME}}` placeholders are replaced.

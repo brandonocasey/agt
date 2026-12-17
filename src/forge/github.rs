@@ -843,26 +843,7 @@ mod tests {
 
     #[test]
     fn a_comment_in_a_review_body_is_neither_edited_nor_deleted_alone() {
-        let github = github();
-        assert!(
-            github
-                .edit_comment(
-                    subject(),
-                    RemoteKind::Review,
-                    &contract::posted("8000", None),
-                    "text"
-                )
-                .is_none()
-        );
-        assert!(
-            github
-                .delete_comment(
-                    subject(),
-                    RemoteKind::Review,
-                    &contract::posted("8000", None)
-                )
-                .is_none()
-        );
+        contract::assert_review_body_comment_is_immutable(&github(), subject());
     }
 
     #[test]

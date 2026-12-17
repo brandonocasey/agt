@@ -323,6 +323,27 @@ mod tests {
         json!({"type": "attachment", "attachment": body}).to_string()
     }
 
+    fn write_transcript(root: &Path, name: &str, lines: &[String]) {
+        let path = root.join(format!("-repo/{name}.jsonl"));
+        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        fs::write(&path, lines.join("\n") + "\n").expect("write transcript");
+    }
+
+    fn render(root: &Path) -> String {
+        let scope = scoped(root);
+        let mut report = Hooks::new();
+        for transcript in load(
+            &scope,
+            Needs {
+                hooks: true,
+                ..Needs::default()
+            },
+        ) {
+            report.feed(&transcript);
+        }
+        report.render(&scope)
+    }
+
     #[test]
     fn only_hook_output_that_reaches_the_model_counts_as_tokens() {
         let dir = tempfile::tempdir().expect("temporary root");
@@ -358,21 +379,8 @@ mod tests {
             json!({"type": "attachment", "attachment": {"type": "skill_listing", "content": long}})
                 .to_string(),
         ];
-        let path = dir.path().join("-repo/33333333-aaaa.jsonl");
-        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
-        fs::write(&path, lines.join("\n") + "\n").expect("write transcript");
-        let scope = scoped(dir.path());
-        let mut report = Hooks::new();
-        for transcript in load(
-            &scope,
-            Needs {
-                hooks: true,
-                ..Needs::default()
-            },
-        ) {
-            report.feed(&transcript);
-        }
-        let out = report.render(&scope);
+        write_transcript(dir.path(), "33333333-aaaa", &lines);
+        let out = render(dir.path());
         let row = |event: &str| {
             out.lines()
                 .find(|line| line.starts_with(event))
@@ -405,23 +413,9 @@ mod tests {
     fn report(files: &[(&str, Vec<String>)]) -> String {
         let dir = tempfile::tempdir().expect("temporary root");
         for (name, lines) in files {
-            let path = dir.path().join(format!("-repo/{name}.jsonl"));
-            fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
-            fs::write(&path, lines.join("\n") + "\n").expect("write transcript");
+            write_transcript(dir.path(), name, lines);
         }
-        let scope = scoped(dir.path());
-        let mut report = Hooks::new();
-        for transcript in load(
-            &scope,
-            Needs {
-                hooks: true,
-                ..Needs::default()
-            },
-        ) {
-            report.feed(&transcript);
-        }
-        report
-            .render(&scope)
+        render(dir.path())
             .lines()
             .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
             .collect::<Vec<_>>()

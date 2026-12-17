@@ -632,26 +632,7 @@ mod tests {
 
     #[test]
     fn a_comment_in_a_review_body_is_neither_edited_nor_deleted_alone() {
-        let forgejo = forgejo();
-        assert!(
-            forgejo
-                .edit_comment(
-                    subject(),
-                    RemoteKind::Review,
-                    &contract::posted("8000", None),
-                    "text"
-                )
-                .is_none()
-        );
-        assert!(
-            forgejo
-                .delete_comment(
-                    subject(),
-                    RemoteKind::Review,
-                    &contract::posted("8000", None)
-                )
-                .is_none()
-        );
+        contract::assert_review_body_comment_is_immutable(&forgejo(), subject());
     }
 
     #[test]

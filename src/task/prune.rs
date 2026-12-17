@@ -31,16 +31,24 @@ fn is_expired(task: &Value, now: i64) -> bool {
             .is_some_and(|updated| past_retention(now, updated))
 }
 
-/// The expired task records, by id. A record that cannot be read is left alone.
-pub fn expired(now: i64) -> Result<Vec<Expired>> {
+/// Each directory entry of the task store with its file name; empty when the store does not exist.
+fn store_entries() -> Result<Vec<(String, fs::DirEntry)>> {
     let root = files::root()?;
     let Some(entries) = read_dir_opt(&root)? else {
         return Ok(Vec::new());
     };
+    entries
+        .map(|entry| {
+            let entry = entry.map_err(ctx(format!("read {}", root.display())))?;
+            Ok((entry.file_name().to_string_lossy().into_owned(), entry))
+        })
+        .collect()
+}
+
+/// The expired task records, by id. A record that cannot be read is left alone.
+pub fn expired(now: i64) -> Result<Vec<Expired>> {
     let mut found = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(ctx(format!("read {}", root.display())))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, entry) in store_entries()? {
         let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) else {
             continue;
         };
@@ -83,14 +91,8 @@ pub fn remove(task: &Expired, now: i64) -> Result<Removal> {
 
 /// Task lock files whose record does not exist, sorted.
 pub fn orphan_locks() -> Result<Vec<PathBuf>> {
-    let root = files::root()?;
-    let Some(entries) = read_dir_opt(&root)? else {
-        return Ok(Vec::new());
-    };
     let mut found = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(ctx(format!("read {}", root.display())))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, entry) in store_entries()? {
         let Some(id) = orphan_id(&name) else {
             continue;
         };

@@ -170,6 +170,16 @@ impl Plan {
         self.add(category, path, key, reason, bytes, action);
     }
 
+    /// Adds the lock file at `path`, keyed by its file name.
+    fn add_lock(&mut self, path: PathBuf, reason: &str, action: Action) {
+        let key = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.add_doc("locks", path, key, reason.to_owned(), action);
+    }
+
     /// The value, or `None` after recording a warning, so one unreadable place does not stop
     /// the rest of the pass.
     fn attempt<T>(&mut self, place: &std::path::Path, result: Result<T>) -> Option<T> {
@@ -408,14 +418,9 @@ impl Plan {
         }
         let locks = orphan_locks();
         for path in self.attempt(&root, locks).unwrap_or_default() {
-            self.add_doc(
-                "locks",
+            self.add_lock(
                 path.clone(),
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                "task lock file whose record no longer exists".into(),
+                "task lock file whose record no longer exists",
                 Action::TaskLock(path),
             );
         }
@@ -434,14 +439,9 @@ impl Plan {
             if inside {
                 continue;
             }
-            self.add_doc(
-                "locks",
+            self.add_lock(
                 path.clone(),
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                "lock file whose document no longer exists".into(),
+                "lock file whose document no longer exists",
                 Action::Lock {
                     root: store.root().to_path_buf(),
                     namespace,
