@@ -1,7 +1,8 @@
 name: rerun-ci
 
-# When no hosted macOS runner takes a job, GitHub cancels the job and the ci run fails.
-# Such a job has no runner and no steps. This reruns those jobs, up to twice per run.
+# GitHub cancels a macOS job that no hosted runner takes. The ci run then fails.
+# Such a job has no runner and no steps. When no other job failed, this reruns
+# those jobs, up to twice per run.
 on:
   workflow_run:
     workflows: [ci]
