@@ -203,13 +203,6 @@ mod tests {
         Github::new(Box::new(Scripted::new(move |_| Ok(body.clone()))))
     }
 
-    fn subject() -> IssueSubject<'static> {
-        IssueSubject {
-            repo: "o/r",
-            number: 7,
-        }
-    }
-
     #[test]
     fn update_sends_only_the_changed_fields() {
         let changes = Changes {
@@ -218,7 +211,9 @@ mod tests {
             labels: Some(vec!["bug".into()]),
             ..Changes::default()
         };
-        let request = github(json!(null)).update(subject(), &changes).unwrap();
+        let request = github(json!(null))
+            .update(IssueSubject::sample(), &changes)
+            .unwrap();
         assert_eq!(request.method, Method::Patch);
         assert_eq!(
             request.body.unwrap(),
@@ -229,7 +224,7 @@ mod tests {
             ..Changes::default()
         };
         let body = github(json!(null))
-            .update(subject(), &reopen)
+            .update(IssueSubject::sample(), &reopen)
             .unwrap()
             .body
             .unwrap();

@@ -183,13 +183,6 @@ mod tests {
         })))
     }
 
-    fn subject() -> IssueSubject<'static> {
-        IssueSubject {
-            repo: "o/r",
-            number: 7,
-        }
-    }
-
     #[test]
     fn update_sends_only_the_changed_fields() {
         let changes = Changes {
@@ -198,7 +191,7 @@ mod tests {
             assignees: Some(vec!["a".into()]),
             ..Changes::default()
         };
-        let request = forgejo().update(subject(), &changes).unwrap();
+        let request = forgejo().update(IssueSubject::sample(), &changes).unwrap();
         assert_eq!(request.method, Method::Patch);
         assert_eq!(
             request.body.unwrap(),
@@ -212,14 +205,14 @@ mod tests {
             labels: Some(vec!["bug".into()]),
             ..Changes::default()
         };
-        let request = forgejo().update(subject(), &labels).unwrap();
+        let request = forgejo().update(IssueSubject::sample(), &labels).unwrap();
         assert_eq!(request.method, Method::Put);
         assert_eq!(request.body.unwrap(), json!({"labels": ["bug"]}));
         let both = Changes {
             title: Some("T".into()),
             ..labels
         };
-        assert!(forgejo().update(subject(), &both).is_err());
+        assert!(forgejo().update(IssueSubject::sample(), &both).is_err());
     }
 
     fn new_issue(labels: &[String]) -> NewIssue<'_> {

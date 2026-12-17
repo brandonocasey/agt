@@ -31,6 +31,17 @@ pub struct IssueSubject<'a> {
     pub number: u64,
 }
 
+#[cfg(test)]
+impl IssueSubject<'static> {
+    /// Issue 7 of `o/r`, the subject of the issue client tests.
+    pub fn sample() -> Self {
+        Self {
+            repo: "o/r",
+            number: 7,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {
     Get,
