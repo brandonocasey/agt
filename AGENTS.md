@@ -59,17 +59,16 @@ Tests must opt in when checking automatic behavior and isolate HOME/XDG/git/forg
 Bump `version` in `Cargo.toml`, land it on `main`, wait for its `ci` run on `main` to pass, then push a
 `v<version>` tag; the release workflow refuses a commit without that run, and builds `agt-<tag>-<target>.tar.gz`, one `agt` file each. Hosts install the version pinned in
 the dotfiles mise config (`home/dot_config/mise/config.toml` in the chezmoi
-source), so bump that pin, and the minimum version in the skill file `shared/agt.md`
-(`home/dot_config/exact_agents/exact_skills/exact_shared/agt.md` in the chezmoi source) when
-the skills' rules need the release, in one dotfiles commit. That file holds the one minimum:
-it names the number in its first paragraph and again in each install step, so change every
-occurrence. No other skill keeps its own.
+source), so bump that pin, and, when a skill starts to rely on the release, the minimum
+version that skill names (skills live under `home/dot_config/exact_agents/exact_skills/` in
+the chezmoi source), in one dotfiles commit. Each skill or reference that links the skill file
+`shared/agt.md` names its own minimum next to that link; `shared/agt.md` names none.
 
 What these mean for agt: the pin decides which agt version every host runs, so a change on
-`main` reaches hosts only after a release and a pin bump. The minimum version in
-`shared/agt.md` is the oldest agt whose commands, flags and store schema (`VERSION` in
-`src/store/model.rs`) the skills' instructions rely on; raise it in the same release that adds
-or changes what a skill uses, and never to a version that is not yet tagged.
+`main` reaches hosts only after a release and a pin bump. A skill's minimum version is the
+oldest agt whose commands, flags and store schema (`VERSION` in `src/store/model.rs`) that
+skill relies on; raise it in the same release that adds or changes what the skill uses, and
+never to a version that is not yet tagged.
 
 ## Conventions
 
