@@ -30,15 +30,20 @@ A `v*` tag publishes release archives through the [release workflow](../.github/
 
 ## Output and errors
 
-Piped output is JSON, compact; a terminal gets the table where a command has one (indented JSON where it has none).
+Piped output is JSON, compact. A terminal gets the table where a command has one, and indented JSON otherwise.
 `--format json|table|text` forces the form, and `--json` is the same as `--format json`.
 Both go before or after the subcommand.
-`table` and `text` differ only for a command with both (`--tsv` of `sessions report` stays as it is);
-a command with no text form always prints JSON and ignores them.
-Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list` (`--format text`, also spelled `prompt`, prints the agent prompt) and `worktree port` (`--env`).
+
+`table` and `text` differ only for a command with both.
+A command with no text form always prints JSON and ignores them.
+Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list` and `worktree port` (`--env`).
+`review list --format text`, also spelled `prompt`, prints the agent prompt.
 `wait`, `cleanup --count`, `ci log`, `review view` prompts and `completions` print text only.
-`sessions report` in JSON mode prints the cost rows as JSON; with several sections it prints an object of section name to those rows, or to the section's table text where it has no JSON form yet.
-`--tsv` keeps the friction text.
+
+`sessions report` in JSON mode prints the cost rows as JSON.
+With several sections it prints an object of section name to those rows.
+A section with no JSON form yet appears as its table text.
+A single section other than cost prints that object too, such as `{"tools": "<text>"}`.
 Timestamps are RFC 3339 in UTC, such as `2026-10-16T12:00:00Z`.
 
 ### Exit status
@@ -49,7 +54,7 @@ One table for every command:
 | --- | --- |
 | 0 | ok (`doctor` with only warnings is 0) |
 | 1 | a negative result: `ci` needs action, `secrets` found something, `doctor` has a failed check |
-| 2 | usage: an unknown flag or a bad argument |
+| 2 | usage: an argument error clap rejects, or one `ci`, `wait`, tracker selection, `sessions report` (`--by`, `--since`), `issue` (`--reason`, `--comment`, `link`) or a non-numeric `--pr` finds; other invalid values exit 6 |
 | 3 | timeout: `wait`, `ci`, `pr --auto` or `worktree prepare --wait` ran past its limit |
 | 4 | `branch check`: the branch is not pushed |
 | 5 | `branch check`: merging the branch conflicts |
@@ -77,9 +82,17 @@ A usage error clap finds (an unknown flag) is a `usage` line too when stdout is 
 
 ### Durations
 
-Every timeout, interval and age flag (`wait --timeout --interval`, `ci wait` and `ci watch --timeout --interval --max-interval`, `worktree prepare --timeout`, `ps --interval`, `sessions report --gap`) takes `90s`, `5m`, `1h` or plain seconds, with fractions allowed (`0.5`, `1.5m`).
-The one exception to "plain is seconds" is `sessions report --gap`, where a plain number stays minutes.
-`sessions report --days` stays a count of days.
+These flags take a duration:
+
+- `wait --timeout` and `--interval`
+- `ci wait` and `ci watch --timeout`, `--interval` and `--max-interval`
+- `worktree prepare --timeout`
+- `ps --interval`
+- `sessions report --gap`, the idle gap that counts as a cache gap
+
+A duration is `90s`, `5m`, `1h` or plain seconds.
+Fractions are allowed (`0.5`, `1.5m`).
+A plain number is seconds, except for `sessions report --gap`, where it is minutes.
 A duration over one year is refused.
 
 A reader that closes stdout early, such as `head`, ends the command quietly.
@@ -108,7 +121,9 @@ A top-level array has no keys to name.
 The exit status is 6. Do not retry such a write.
 A `*` path fails when one item lacks the key.
 
-`--pick` on a command that prints text (a table, a prompt, a message) prints nothing, says so on stderr and exits 6; pair it with `--format json` where the command has a JSON form.
+`--pick` on a command that prints text (a table, a prompt, a message) prints nothing.
+It says so on stderr and exits 6.
+Pair it with `--format json` where the command has a JSON form.
 Commands that stream lines print as they do without `--pick`.
 
 ```sh
@@ -1620,8 +1635,7 @@ checks of each under `failed`. A result's `reason` is, for instance, `merged`,
 `required_checks_passed`, `checks_pending`, `check_failed`, `check_cancelled`,
 `manual_action_required`, `required_checks_missing`, `head_changed`, `closed` or `query_error`. Defaults: 3600 seconds, a
 15 second interval doubling up to 120 seconds. A GitHub head whose status check rollup holds no checks at all is `checks_pending` during the first 120 seconds of the wait (right after a push the checks may not exist yet) and `no_required_checks` after; a rollup that has checks but none required waits for all checks and passes or fails from their results. Exit status: 0 all targets passed or merged, 1 a
-target needs action (failed, canceled, skipped or manual, head changed, closed), 2 usage or
-query error, 3 timeout, 130 or 143 after SIGINT or SIGTERM. If a reader closes stdout (`| head -1`), the wait stops at its next event.
+target needs action (failed, canceled, skipped or manual, head changed, closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or SIGTERM. If a reader closes stdout (`| head -1`), the wait stops at its next event.
 It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
 
@@ -2165,13 +2179,13 @@ create = ["npm run build"]   # after `create` makes a new worktree (not a reused
 remove = ["docker compose down"]  # before `remove --yes` or `cleanup --yes` backs the worktree up
 ```
 
-Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 1 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `remove` plan (no `--yes`) lists the commands under `hooks`; `remove --no-hooks` skips them and `agt cleanup --only worktrees` always runs them.
+Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 6 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `remove` plan (no `--yes`) lists the commands under `hooks`; `remove --no-hooks` skips them and `agt cleanup --only worktrees` always runs them.
 
 Repository hooks are gated like `mise trust`: the global hooks always run, but `[worktree.hooks]` in a repository's `.config/agt.toml` run only while that file is trusted. `agt worktree trust [PATH]` (PATH is any checkout, default the current directory) records the main checkout's file with the SHA-256 of its exact bytes in `$XDG_STATE_HOME/agents/worktrees/trust.json` and prints `file`, `sha256`, and the `create` and `remove` commands it trusts; it fails when the file is missing or has no `[worktree.hooks]`. Trust is keyed on the canonical main checkout joined with the literal `.config/agt.toml`; when `.config` or `.config/agt.toml` is a symlink its hooks are untrusted (reported with a `reason`) and `trust` refuses. Any edit untrusts the file. `--remove` forgets it; `--list` prints every trusted file with its hash and `current` (`true`, `false` or `missing`). Trust covers only hooks; other repository keys apply untrusted. An untrusted file's hooks are skipped (the global hooks alone apply, per key) without failing, and the result reports `hooks.untrusted` with `file`, the skipped `create` and `remove` commands, and `next` (a note to ask the user to review the commands, with the quoted trust command), or `reason` when the file cannot be trusted: on `create` (also the background child's report), on `remove` (the plan's `hooks` is `{"remove": [commands], "untrusted": {...}}`, `untrusted` only when present) and on `agt cleanup --only worktrees` plan rows (`hooks.error` when the config or trust file cannot be read; the plan continues).
 
-`agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 1 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
+`agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 6 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
 
-`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout SECS]` (default 270) waits until the setup is done, prints the stored report and exits 1 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
+`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout SECS]` (default 270) waits until the setup is done, prints the stored report and exits 6 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
 
 `list` prints per worktree its `path`, `branch` (or `detached`), `head`, `locked`, counts of `modified` tracked, `untracked` files and `ignored` paths that are not disposable (removal deletes them; no backup keeps them), `ahead` and `behind` the default branch, and `merged` (HEAD is an ancestor of it) (a worktree on a branch with no commit yet has `unborn: true` and `null` for those three), and `agents`: the live Claude Code sessions whose working directory is inside it, each with `pid`, `name`, `status` and `session` (the sessions `agt ps` lists). The default branch is the one `refs/remotes/origin/HEAD` names, else `main`, else `master`. `--all-repos` scans the roots in `$XDG_CONFIG_HOME/agt/config.toml` (a repository it cannot read becomes an entry of `warnings` and the rest are still listed, as `agt cleanup --only worktrees --all-repos` does); globs and `~` are allowed, and the default is the layout `agt cleanup` assumes:
 

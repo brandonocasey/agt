@@ -13,8 +13,8 @@ const NOW_OVERRIDE: &str = "AGT_NOW";
 /// Seconds `sleep` skipped while the clock is overridden.
 static SLEPT: AtomicI64 = AtomicI64::new(0);
 
-/// Waits `duration`. With the clock overridden it advances that clock instead, so loops that poll
-/// by time run at once under test.
+/// Waits `duration`.
+/// With an overridden clock, it advances that clock, so time-based loops run at once.
 pub fn sleep(duration: Duration) {
     if std::env::var_os(NOW_OVERRIDE).is_some() {
         let whole_seconds = duration.as_secs() + u64::from(duration.subsec_nanos() > 0);

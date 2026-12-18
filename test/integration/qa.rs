@@ -417,7 +417,7 @@ fn pick_prints_one_field_of_the_json_result() {
     );
     let flag = picked(&["status", "--pick", "qa.approved"]);
     assert_eq!(flag, "false\n");
-    // Several paths print one line each, in order; `*` maps the rest of a path over an array.
+    // Several paths print one line each. `*` maps the rest over an array.
     assert_eq!(
         picked(&["list", "--pick", "checks,runs.0.id"]),
         format!("[]\n{run}\n")
@@ -428,7 +428,7 @@ fn pick_prints_one_field_of_the_json_result() {
     );
     let unmapped = exec(&env, &["list", "--pick", "runs.*.no_such_key"]);
     assert_eq!(unmapped.status.code(), Some(6));
-    // A miss still prints the whole result, so a write's id is not lost, then exits 6.
+    // A miss prints the whole result, then exits 6.
     let started = exec(&env, &["run", "start", "--pick", "no.such.field"]);
     assert_eq!(started.status.code(), Some(6));
     let error = String::from_utf8(started.stderr).unwrap();

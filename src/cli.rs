@@ -30,12 +30,12 @@ pub struct Cli {
     directory: Option<PathBuf>,
     /// Print only this field of a JSON result: a dotted path such as `run` or `thread.id`.
     /// Strings print raw, numbers and booleans as text, objects and arrays as compact JSON.
-    /// Name several, comma separated, to print one line each; `*` maps the rest of a path over
-    /// an array (`issues.*.key`). Fails on a command that prints text.
+    /// Name several paths, comma separated, to print one line each.
+    /// `*` maps the rest of a path over an array (`issues.*.key`). It fails on a command that prints text.
     #[arg(long, global = true, value_name = "PATH")]
     pick: Option<String>,
-    /// How to print the result: `json`, `table` or `text`. Left out, a pipe gets JSON and a
-    /// terminal gets the table. A command with no text form always prints JSON.
+    /// How to print the result: `json`, `table` or `text`. Left out, a pipe gets JSON; a terminal
+    /// gets the table where one exists. A command with no text form always prints JSON.
     #[arg(long, global = true, value_enum, value_name = "FORMAT")]
     format: Option<Format>,
     /// Same as `--format json`.

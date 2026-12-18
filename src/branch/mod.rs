@@ -31,7 +31,7 @@ enum Command {
     /// Check push state and merge conflicts, retaining each report and exit status.
     ///
     /// Prints `checks` keyed by check name, each with `status` and `report` (or `error`).
-    /// Exit priority is 6 for errors, then 5 for conflicts, then 4 for not pushed, then 0.
+    /// Exit priority: 6 for errors, 5 for conflicts, 4 for not pushed, 0 otherwise.
     Check {
         /// Branch to check; default: the current branch.
         branch: Option<String>,

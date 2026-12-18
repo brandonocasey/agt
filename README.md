@@ -87,7 +87,9 @@ These reports help you find earlier decisions and understand where agent time an
 
 [Running agents](docs/reference.md#ps) · [Session reports](docs/reference.md#sessions)
 
-Every command prints JSON when piped and a table at a terminal; `--format json|table|text` chooses. Exit status 0 is ok, 1 a negative result, 2 usage, 3 timeout, 6 a runtime error. [Output, errors and exit statuses](docs/reference.md#output-and-errors)
+Piped output is JSON. A terminal gets a table where a command has one, and indented JSON otherwise. `--format json|table|text` chooses.
+
+Exit status: 0 ok, 1 negative result, 2 usage, 3 timeout, 6 runtime error. [Output, errors and exit statuses](docs/reference.md#output-and-errors)
 
 ### Routine checks and GitHub/GitLab/Forgejo workflows
 

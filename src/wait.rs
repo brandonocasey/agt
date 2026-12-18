@@ -24,7 +24,8 @@ Examples:
   agt wait --gone 4242                # until process 4242 ends
   agt wait -- test -d dist            # until the command succeeds")]
 pub struct Cli {
-    /// Give up after this long (`90s`, `5m`, `1h` or plain seconds), stopping any check still running and its children.
+    /// Give up after this long (`90s`, `5m`, `1h` or plain seconds).
+    /// Stop any check still running, with its children.
     #[arg(long, default_value = "270s", value_parser = duration::parse_positive)]
     timeout: Duration,
     /// Time between checks.
