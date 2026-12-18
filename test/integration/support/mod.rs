@@ -537,6 +537,17 @@ impl Env {
         String::from_utf8(output.stderr).unwrap()
     }
 
+    /// Runs a command that must fail with exit 2 and returns its stderr.
+    pub fn usage_fail(&self, args: &[&str]) -> String {
+        let output = self.exec(args, None, &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "agt review {args:?} should be a usage error"
+        );
+        String::from_utf8(output.stderr).unwrap()
+    }
+
     /// Starts a run with one reviewer, runs one full pass and returns the run id.
     pub fn review(&self, kind: &str) -> String {
         self.review_named(kind, &[])

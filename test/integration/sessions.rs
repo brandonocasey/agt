@@ -290,10 +290,10 @@ fn bad_input_fails_with_a_reason() {
         &env,
         &["cost", "--by", "colour", "--root", "projects"],
     ));
-    assert_eq!(code, Some(6));
+    assert_eq!(code, Some(2));
     assert!(err.contains("--by takes agent, model"), "{err}");
     let (code, _, err) = run(bare(&env, &["cost", "--since", "2026-02-30"]));
-    assert_eq!(code, Some(6));
+    assert_eq!(code, Some(2));
     assert!(err.contains("--since needs YYYY-MM-DD"), "{err}");
     let (code, _, err) = run(sessions(&env, &["cost", "/nonexistent/run.jsonl"]));
     assert_eq!(code, Some(6));

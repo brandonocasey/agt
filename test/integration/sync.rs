@@ -919,14 +919,11 @@ fn forge_comes_from_the_host_never_a_guess() {
         !env.forge_calls().iter().any(|call| call.contains("user")),
         "nothing is asked of an unknown host"
     );
-    let bitbucket = env.fail(
-        &[
-            "sync",
-            "--pr",
-            "https://bitbucket.org/me/repo/pull-requests/5",
-        ],
-        None,
-    );
+    let bitbucket = env.usage_fail(&[
+        "sync",
+        "--pr",
+        "https://bitbucket.org/me/repo/pull-requests/5",
+    ]);
     assert!(
         bitbucket.contains("--pr must be a number or a"),
         "{bitbucket}"
