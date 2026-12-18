@@ -47,9 +47,9 @@ A section with no JSON form yet appears as its table text.
 A single section other than cost prints that object too, such as `{"tools": "<text>"}`.
 Timestamps are RFC 3339 in UTC with seconds, such as `2026-10-16T12:00:00Z`.
 Every time key ends in `_at`, and a missing time is `null`.
-Some keys were renamed to fit: task `at` is `recorded_at`, backup and prune `created` is `created_at`.
-Session `timestamp` is `created_at`, an issue error `at` is `failed_at`, and event `at` is `occurred_at`.
-A status `--all` row's `mr` is `number`.
+Task records use `recorded_at`; backup and prune records use `created_at`.
+Sessions use `created_at`, issue errors use `failed_at` and events use `occurred_at`.
+Each `status --all` entry in `targets` has `number`, the PR or MR number.
 
 ### Lists, names and arguments
 
@@ -60,6 +60,7 @@ Three more: `findings` (`secrets`), `results` (`sessions search`) and `targets` 
 
 Each list command takes `--limit N`, a whole number of at least 1.
 `pr list` takes 1 to 100.
+`sessions search` takes 1 to 1000.
 On `ci failures`, `--limit` is the number of pipelines to compare.
 
 A flag with several values accepts commas and repeats.
@@ -80,9 +81,7 @@ The verbs are `show`, `edit` and `delete`.
 The old verbs still work but are hidden from help.
 They are `pr view`, `pr update`, `task update`, `issue discard`,
 `worktree remove` and `worktree backups rm`.
-Old flags and argument forms still work too, and are hidden the same way.
-They are `cleanup --only` (now `--kind`), `cleanup --count` (now `cleanup count`)
-and `ci retry --all` (now `--all-jobs`).
+Hidden aliases: `cleanup --only` for `--kind`, `cleanup --count` for `cleanup count`, `ci retry --all` for `--all-jobs`.
 They also include `worktree trust --list` and `--remove`, and `worktree backups ID`.
 `worktree backups ID` prints `{count, backups}`; `backups show ID` prints the record.
 
@@ -110,8 +109,7 @@ So do `worktree trust remove`, `worktree backups list`, `cleanup count` and `ses
 Every leaf command has an example and its exit codes in `--help`.
 A global flag that does nothing for a command is hidden from its help.
 `--format` and `--json` show only on commands with a table or text form.
-`--pick` is hidden on commands that print text.
-It is still accepted.
+`--pick` is hidden on commands with no JSON output, such as `completions`, `ci log` and `cleanup count`.
 
 ### Exit status
 
@@ -1567,7 +1565,7 @@ for uncommitted work. The output lists the new ids under `added` and
 `agt task` takes `create`, `list`, `show` and `edit`; `agt task --help` lists them. The id is
 the one positional argument: `agt task create <id> --objective ...`, `agt task edit <id> --revision N ...`.
 `update` is the old name of `edit`. `list` prints `{count, tasks}` and takes `--limit`.
-Times print as `created_at`, `updated_at` and, on each check and correction, `recorded_at` (the old `at`).
+Times print as `created_at`, `updated_at` and, on each check and correction, `recorded_at`.
 `edit` also records a completed check with `--check-name` and `--check-result` (both required
 together), optionally `--check-code-revision` (default: the task's HEAD as this update records it),
 `--check-inputs` and `--check-environment` (default: the platform and host name); the update and

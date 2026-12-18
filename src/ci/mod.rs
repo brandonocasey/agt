@@ -99,8 +99,8 @@ enum Command {
     /// Poll PRs, MRs and pipelines until their checks finish, fail or change, or PRs merge.
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR[@SHA], GitLab GROUP/PROJECT!IID[@SHA], a PR or MR URL,
-    /// a bare number, #PR or !IID in the current repository, or `pipeline:ID` or a pipeline URL (GitLab only;
-    /// `pipeline:ID` is a usage error on GitHub and Forgejo).
+    /// a bare number, #PR or !IID in the current repository, or `pipeline:ID`, or a GitLab pipeline URL.
+    /// `pipeline:ID` is GitLab only; on GitHub and Forgejo it is a usage error.
     /// A bare number is a PR or MR, never a pipeline. Without @SHA, the
     /// head read at the start is pinned. Right after a push, pass `<target>@HEAD` to
     /// wait for that commit on a PR or MR. `@HEAD` is the commit checked out in the current

@@ -219,7 +219,7 @@ pub fn dirty(root: &Path) -> Result<(usize, usize)> {
 }
 
 /// Untracked, non-ignored paths, except files the operating system recreates: work that no
-/// backup keeps, so a plain `worktree remove` refuses it.
+/// backup keeps, so a plain `worktree delete` refuses it.
 pub fn untracked(root: &Path) -> Result<Vec<String>> {
     Ok(status(root)?
         .into_iter()
