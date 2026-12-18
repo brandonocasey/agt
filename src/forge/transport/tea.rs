@@ -96,6 +96,7 @@ pub(super) fn tea_refusal(stderr: &str, body: &[u8]) -> Option<TransportError> {
     Some(TransportError {
         status: Some(as_seen_by_retries(status, &body)),
         message: format!("tea api failed: {text} (HTTP {status}): {}", body.trim()),
+        timed_out: false,
     })
 }
 

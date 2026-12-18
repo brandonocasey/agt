@@ -109,14 +109,14 @@ fn candidates_suffix(ids: &[ReviewerId]) -> String {
 fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
     let env = flag.trim_start_matches("--").to_uppercase();
     if workflow == Workflow::Qa {
-        return Error(format!(
+        return Error::new(format!(
             "an agent author needs {flag} (or AGT_{env}); QA takes --model and --harness"
         ));
     }
     let mut message =
         format!("an agent author needs {flag} (or AGT_{env}), or a stored --reviewer");
     message.push_str(&candidates_suffix(&open_reviewers(target)));
-    Error(message)
+    Error::new(message)
 }
 
 fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
@@ -185,7 +185,7 @@ fn detected_author(target: &Target, workflow: Workflow) -> Result<Author> {
             let agent = needs_agent_flag(target, flag, workflow);
             fail(format!(
                 "no author: a human passes --author or sets git user.name; {}",
-                agent.0
+                agent.message
             ))
         }
     }
@@ -237,9 +237,9 @@ pub(super) fn author(
             } else {
                 have.join(", ")
             };
-            Error(format!(
+            Error::new(format!(
                 "--reviewer {run}.{pass}.{id}: pass {run}.{pass} has no reviewer {id} (it has {have}); {}",
-                needs_agent_flag(target, flag, workflow).0
+                needs_agent_flag(target, flag, workflow).message
             ))
         }
         _ => needs_agent_flag(target, flag, workflow),
@@ -269,7 +269,7 @@ pub(super) fn author(
 pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("finding {id} not found"));
+        return Err(Error::not_found(format!("finding {id}")));
     }
     let reason = limited(reason.to_owned(), "--reason")?;
     let killed = ctx.update(&scope, |target, now| {
@@ -277,7 +277,7 @@ pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
             .threads
             .iter()
             .position(|thread| thread.id == id && thread.finding.is_some())
-            .ok_or_else(|| Error(format!("finding {id} not found")))?;
+            .ok_or_else(|| Error::not_found(format!("finding {id}")))?;
         let thread = &target.threads[index];
         let sent = thread.remote.is_some()
             || thread
@@ -295,7 +295,7 @@ pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
         let thread = target.threads.remove(index);
         let finding = thread
             .finding
-            .ok_or_else(|| Error(format!("finding {id} not found")))?;
+            .ok_or_else(|| Error::not_found(format!("finding {id}")))?;
         let killed = KilledFinding {
             id: thread.id,
             kind: thread.kind,
@@ -365,7 +365,7 @@ pub(super) fn parse_findings(value: Value, allow_empty: bool) -> Result<Vec<Find
     let mut findings = Vec::new();
     for (index, item) in items.into_iter().enumerate() {
         let finding: FindingInput = serde_json::from_value(item)
-            .map_err(|error| Error(format!("finding {index}: {error}; {FINDING_FIELDS}")))?;
+            .map_err(|error| Error::new(format!("finding {index}: {error}; {FINDING_FIELDS}")))?;
         check_finding(index, &finding)?;
         findings.push(finding);
     }
@@ -429,7 +429,7 @@ pub(super) fn add_findings(
             .find(|reviewer| reviewer.id == reviewer_id)
             .ok_or_else(|| {
                 let known: Vec<&str> = pass.reviewers.iter().map(|r| r.id.as_str()).collect();
-                Error(format!(
+                Error::new(format!(
                     "reviewer {reviewer_id} is not in pass {pass_id}; its reviewers: {}",
                     known.join(", ")
                 ))
@@ -470,7 +470,7 @@ pub(super) fn add_findings(
                 commit.clone(),
                 tree.clone(),
             )
-            .map_err(|error| Error(format!("finding {id}: {error}")))?;
+            .map_err(|error| Error::new(format!("finding {id}: {error}")))?;
             if let Some(reason) = finding.reason {
                 killed.push(KilledFinding {
                     id,
@@ -623,7 +623,9 @@ pub(super) fn issue_key(ctx: &Ctx, text: &str) -> Result<String> {
         }
     }
     match hits.as_slice() {
-        [] => fail(format!("no issue {text}; run `agt issue sync` first")),
+        [] => {
+            Err(Error::not_found(format!("issue {text}")).with_hint("run `agt issue sync` first"))
+        }
         [issue] if issue.remote.is_none() => fail(format!(
             "issue {text} is not on the host yet; run `agt issue push` first"
         )),
@@ -672,7 +674,7 @@ pub(super) fn link_review(ctx: &Ctx, issue: &str, key: &str) -> Result<()> {
 pub(super) fn reply(ctx: &Ctx, args: &ReplyArgs, qa: bool) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("thread {} not found", args.id));
+        return Err(Error::not_found(format!("thread {}", args.id)));
     }
     let body = read_body(&args.body, "--body")?;
     let default = ctx.default_author()?;
@@ -712,7 +714,7 @@ fn fixed_reply(sha: &str, subject: &str, review: Option<&Review>) -> String {
 pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("thread {} not found", args.ids[0]));
+        return Err(Error::not_found(format!("thread {}", args.ids[0])));
     }
     // Each outcome flag sets the triage, resolution and default reply of its case; no flag
     // resolves the thread as it is.

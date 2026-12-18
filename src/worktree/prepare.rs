@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::Args;
 use serde_json::{Value, json};
@@ -12,9 +13,9 @@ use super::emit;
 use super::info::{dir_or_cwd, main_checkout, toplevel};
 use super::setup::{self, Step};
 use super::steps::run_step;
+use crate::core::duration;
 use crate::core::error::{Result, ctx, fail};
 use crate::core::output::Output;
-use crate::core::process;
 use crate::forge::auto::Offline;
 use crate::git::Repo;
 
@@ -28,15 +29,15 @@ pub struct Cli {
     #[arg(long)]
     clone_deps: bool,
     /// Wait for the background setup `create --background` started, then print its report; exit
-    /// 1 when it failed and 3 when `--timeout` passes first.
+    /// 6 when it failed and 3 when `--timeout` passes first.
     #[arg(long, conflicts_with = "clone_deps")]
     wait: bool,
     /// Run only the `[worktree.hooks] create` commands, no install steps (to rerun hooks that failed).
     #[arg(long, conflicts_with_all = ["wait", "clone_deps"])]
     hooks: bool,
-    /// Give up waiting after this many seconds.
-    #[arg(long, default_value_t = 270, requires = "wait", value_parser = clap::value_parser!(u64).range(1..=process::MAX_WAIT_SECS))]
-    timeout: u64,
+    /// Give up waiting after this long (`90s`, `5m`, `1h` or plain seconds).
+    #[arg(long, default_value = "270s", requires = "wait", value_parser = duration::parse_positive)]
+    timeout: Duration,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
@@ -73,7 +74,7 @@ pub(super) fn prepare(dir: &Path, clone_deps: bool) -> Result<(Value, bool)> {
             "path": root,
             "deps_from": if clone_deps { "clone" } else { "install" },
             "cloned": [],
-            "steps": [{"command": "agt worktree prepare", "exit": null, "ok": false, "error": refusal.0}],
+            "steps": [{"command": "agt worktree prepare", "exit": null, "ok": false, "error": refusal.message}],
             "clone_available": false,
             "ok": false,
         });

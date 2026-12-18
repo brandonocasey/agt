@@ -75,7 +75,7 @@ impl Repo {
         ])? {
             (Some(0), _) => Ok(true),
             (Some(2), _) => Ok(false),
-            (_, error) => Err(Error(error)),
+            (_, error) => Err(Error::new(error)),
         }
     }
 
@@ -143,7 +143,7 @@ impl Repo {
             })
         };
         let missing = |name: &str| {
-            Error(format!(
+            Error::new(format!(
                 "fetch of {name} from {remote} left no FETCH_HEAD line for it"
             ))
         };

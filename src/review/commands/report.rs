@@ -4,13 +4,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::io::IsTerminal;
 
 use serde_json::{Value, json};
 
 use crate::core::clock;
 use crate::core::error::{Result, fail};
-use crate::core::output::Output;
+use crate::core::output::{self, Output};
 use crate::core::table::table;
 use crate::forge::auto::Offline;
 use crate::forge::landed::Source;
@@ -106,7 +105,7 @@ pub(super) fn run(
         check_review_name(name)?;
         return Ok(Output::Json(review_entry(ctx, head, name)?));
     }
-    let text = !report.json && std::io::stdout().is_terminal();
+    let text = !output::json_mode();
     if report.all {
         let summary = summary(ctx, section)?;
         return Ok(if text {
@@ -610,7 +609,7 @@ fn rows(ctx: &Ctx) -> Result<(Vec<Row>, Option<String>)> {
         match chosen.map(|origin| {
             origin.map(|origin| origin.open_pulls().map(|pulls| (origin, pulls)))
         }) {
-            Err(why) if why.0.contains(crate::forge::select::AMBIGUOUS) => (
+            Err(why) if why.message.contains(crate::forge::select::AMBIGUOUS) => (
                 None,
                 Some(
                     "several pull request trackers and none is origin: PRs/MRs come from stored reviews"

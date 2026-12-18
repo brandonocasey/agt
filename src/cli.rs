@@ -8,7 +8,7 @@ use crate::check;
 use crate::ci;
 use crate::cleanup;
 use crate::core::error::{Result, ctx};
-use crate::core::output::{Output, pick};
+use crate::core::output::{self, Format, Output, pick};
 use crate::doctor;
 use crate::issue;
 use crate::pr;
@@ -30,8 +30,17 @@ pub struct Cli {
     directory: Option<PathBuf>,
     /// Print only this field of a JSON result: a dotted path such as `run` or `thread.id`.
     /// Strings print raw, numbers and booleans as text, objects and arrays as compact JSON.
+    /// Name several, comma separated, to print one line each; `*` maps the rest of a path over
+    /// an array (`issues.*.key`). Fails on a command that prints text.
     #[arg(long, global = true, value_name = "PATH")]
     pick: Option<String>,
+    /// How to print the result: `json`, `table` or `text`. Left out, a pipe gets JSON and a
+    /// terminal gets the table. A command with no text form always prints JSON.
+    #[arg(long, global = true, value_enum, value_name = "FORMAT")]
+    format: Option<Format>,
+    /// Same as `--format json`.
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -69,9 +78,9 @@ enum Command {
     ///
     /// Reads tracked and unignored text files (binary files are skipped). Prints `path:line rule`
     /// per hit (`--json`: rows of path, line, rule), never the matched text. Exit 0 when clean,
-    /// 1 on any match, 2 on an error. A line containing `agt-secrets: allow` is skipped.
+    /// 1 on any match, 6 on an error. A line containing `agt-secrets: allow` is skipped.
     Secrets(secrets::Cli),
-    /// Check that this host and repository are set up for agt. Read-only; exit 0 ok, 1 a check failed, 2 warnings only.
+    /// Check that this host and repository are set up for agt. Read-only; exit 0 ok or warnings only, 1 a check failed.
     Doctor(doctor::Cli),
     /// Wait for a path, file text, process or check, up to `--timeout` seconds (exit 3). With no condition, sleep `--timeout` seconds.
     Wait(wait::Cli),
@@ -105,6 +114,7 @@ impl pr::Gates for DomainGates {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
+    output::choose(cli.format, cli.json, cli.pick.is_some());
     cli.offline.install();
     crate::core::cwd::record_start();
     if let Some(directory) = &cli.directory {

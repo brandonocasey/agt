@@ -121,7 +121,7 @@ pub fn orphans(now: i64) -> Result<Vec<Orphan>> {
         Ok(value) => {
             let pid: i32 = value
                 .parse()
-                .map_err(|_| Error(format!("{PID_OVERRIDE} must be a pid, got {value}")))?;
+                .map_err(|_| Error::new(format!("{PID_OVERRIDE} must be a pid, got {value}")))?;
             if pid > 0 { vec![pid] } else { Vec::new() }
         }
         Err(_) => pids(),

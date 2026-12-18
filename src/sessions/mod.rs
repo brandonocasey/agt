@@ -15,14 +15,17 @@ mod tools;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use clap::{Args, Subcommand, ValueEnum};
+use serde_json::Value;
 
 use crate::core::clock;
+use crate::core::duration;
 use crate::core::error::{Result, fail};
 use crate::core::harness::Harness;
 use crate::core::local;
-use crate::core::output::{Output, write_stdout};
+use crate::core::output::{self, Output};
 
 /// Cost, time, tools, cache gaps, errors, friction, sub-agent spawns and hook context from Claude Code and Codex transcripts in
 /// `~/.claude*/projects` and `~/.codex`. Prices are built in;
@@ -127,12 +130,9 @@ struct ReportArgs {
     /// Cost and time grouping, comma list of agent, model, project, session, file, harness.
     #[arg(long, default_value = "agent,model")]
     by: String,
-    /// Idle minutes that count as a cache gap [default: 5].
-    #[arg(long)]
-    gap: Option<f64>,
-    /// Print the cost rows as JSON.
-    #[arg(long)]
-    json: bool,
+    /// Idle time that counts as a cache gap: `90s`, `5m`, `1h`; a plain number is minutes [default: 5m].
+    #[arg(long, value_parser = duration::parse_minutes)]
+    gap: Option<Duration>,
     /// Print every user message in the friction report: date, project, session, text.
     #[arg(long)]
     tsv: bool,
@@ -260,8 +260,10 @@ fn shared(prices: &mut Option<Rc<prices::Prices>>) -> Result<Rc<prices::Prices>>
 
 /// Runs the selected sections over one transcript scan. A single section prints bare, so
 /// its output (JSON or TSV included) can be parsed; several print under their headings.
-fn report(args: ReportArgs) -> Result<String> {
+fn report(args: ReportArgs) -> Result<Output> {
     let scope = scope(args.common, args.files)?;
+    // `--tsv` asks for the friction text, so it keeps the text form.
+    let json = output::json_mode() && !args.tsv;
     let mut prices = None;
     let mut reports = args
         .sections
@@ -270,7 +272,7 @@ fn report(args: ReportArgs) -> Result<String> {
             Ok(match section {
                 Section::Cost => (
                     "Cost",
-                    Report::Cost(spend::Cost::new(&args.by, shared(&mut prices)?)?, args.json),
+                    Report::Cost(spend::Cost::new(&args.by, shared(&mut prices)?)?, json),
                 ),
                 Section::Time => ("Time", Report::Time(timing::Time::new(&args.by)?)),
                 Section::Tools => ("Tools", Report::Tools(tools::Tools::new())),
@@ -305,25 +307,41 @@ fn report(args: ReportArgs) -> Result<String> {
         }
     }
     let bare = reports.len() == 1;
-    reports
+    let parts = reports
         .into_iter()
-        .map(|(heading, report)| {
-            let text = report.render(&scope)?;
-            Ok(if bare {
-                text
-            } else {
-                format!("{heading}:\n{text}")
+        .map(|(heading, report)| Ok((heading, report.render(&scope)?)))
+        .collect::<Result<Vec<_>>>()?;
+    if !json {
+        let texts: Vec<String> = parts
+            .into_iter()
+            .map(|(heading, text)| {
+                if bare {
+                    text
+                } else {
+                    format!("{heading}:\n{text}")
+                }
             })
-        })
-        .collect::<Result<Vec<_>>>()
-        .map(|parts| parts.join("\n"))
+            .collect();
+        return Ok(Output::Text(texts.join("\n")));
+    }
+    // Only the cost rows have a JSON form; the other sections ride along as their table text.
+    let mut sections = serde_json::Map::new();
+    for (heading, text) in parts {
+        if bare && heading == "Cost" {
+            return Ok(Output::Text(text));
+        }
+        let value = match serde_json::from_str::<Value>(&text) {
+            Ok(rows) if heading == "Cost" => rows,
+            _ => Value::String(text),
+        };
+        sections.insert(heading.to_lowercase().replace(' ', "-"), value);
+    }
+    Ok(Output::Json(Value::Object(sections)))
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    let text = match cli.command {
-        Command::Report(args) => report(args)?,
-        Command::Search(args) => return index::search(&args),
-    };
-    write_stdout(text.as_bytes())?;
-    Ok(Output::Exit(0))
+    match cli.command {
+        Command::Report(args) => report(args),
+        Command::Search(args) => index::search(&args),
+    }
 }

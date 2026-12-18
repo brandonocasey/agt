@@ -6,14 +6,14 @@ use serde_json::{Map, Value, json};
 use crate::core::error::{Error, Result, ctx};
 use crate::forge::anchors::{self, FileDiff, Location};
 use crate::git::Repo;
-use crate::review::cli::{Format, ListArgs};
+use crate::review::cli::ListArgs;
 use crate::store::model::{
     Anchor, Author, CODE_REVIEW, Comment, KilledFinding, Severity, Target, Thread, ThreadType,
 };
 
 use super::Ctx;
 use super::approve::is_open;
-use crate::core::output::Output;
+use crate::core::output::{self, Format, Output};
 
 /// Maps anchors to the current head, caching one diff per anchor commit or tree.
 pub(super) struct Locator<'a> {
@@ -112,7 +112,11 @@ pub(super) fn list(ctx: &Ctx, args: &ListArgs) -> Result<Output> {
         },
         diffs: HashMap::new(),
     };
-    if let Format::Prompt = args.format {
+    // Only an explicit `--format text` prints the prompt: a terminal's default stays JSON here.
+    if matches!(
+        output::explicit_format(),
+        Some(Format::Text | Format::Table)
+    ) {
         return Ok(Output::Text(prompt(
             &scope.key,
             &selected,
@@ -289,7 +293,7 @@ pub(super) fn indent(text: &str) -> String {
 
 pub(super) fn show(ctx: &Ctx, id: &str) -> Result<Value> {
     let scope = ctx.scope()?;
-    let not_found = || Error(format!("{id} not found in target {}", scope.key));
+    let not_found = || Error::not_found_in(id, format!("target {}", scope.key));
     let target = scope.existing.as_ref().ok_or_else(not_found)?;
     let mut locator = Locator {
         repo: &ctx.repo,

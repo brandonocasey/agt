@@ -543,6 +543,7 @@ mod tests {
         let error = |status, message: &str| TransportError {
             status,
             message: message.to_owned(),
+            timed_out: false,
         };
         let reason = |status, message: &str| failure(&error(status, message)).0["reason"].clone();
         assert_eq!(

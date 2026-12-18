@@ -68,7 +68,10 @@ pub(super) fn run_end(
 ) -> Result<Value> {
     let scope = ctx.scope_at(head)?;
     let Some(existing) = &scope.existing else {
-        return fail(format!("run {run_id} not found in target {}", scope.key));
+        return Err(Error::not_found_in(
+            format!("run {run_id}"),
+            format!("target {}", scope.key),
+        ));
     };
     let adoption = ctx.adoption(&scope)?;
     let repair = match existing.runs.iter().find(|run| run.id == run_id) {
@@ -503,9 +506,9 @@ impl PassMeta {
         }
         for rev in revs {
             let sha = ctx.repo.commit(rev).map_err(|cause| {
-                Error(format!(
+                Error::new(format!(
                     "--cover {rev} is not a commit of {range}: {}",
-                    cause.0
+                    cause.message
                 ))
             })?;
             let Some(commit) = commits.iter().find(|commit| commit.sha == sha) else {
@@ -732,7 +735,7 @@ pub(super) fn pass_abort(ctx: &Ctx, run_id: &str, pass_id: Option<&str>) -> Resu
                 .passes
                 .iter()
                 .position(|pass| pass.ended_at.is_none())
-                .ok_or_else(|| Error(format!("run {run_id} has no open pass")))?,
+                .ok_or_else(|| Error::new(format!("run {run_id} has no open pass")))?,
         };
         let id = run.passes[index].id.clone();
         // A fix-check reviewer can reopen a thread or reply while its pass is still open.
@@ -810,7 +813,7 @@ pub(super) fn pass_end(
             .take()
             .or_else(|| reviewer.map(str::to_owned))
             .ok_or_else(|| {
-                Error(format!(
+                Error::new(format!(
                     "finding {index}: no reviewer; add one or --reviewer"
                 ))
             })?;
@@ -935,7 +938,7 @@ fn record_usage(pass: &mut Pass, usage: &[UsageInput], pass_id: &str) -> Result<
             .reviewers
             .iter_mut()
             .find(|reviewer| reviewer.id == id)
-            .ok_or_else(|| Error(format!("usage: reviewer {id} is not in pass {pass_id}")))?;
+            .ok_or_else(|| Error::new(format!("usage: reviewer {id} is not in pass {pass_id}")))?;
         reviewer.usage = Some(spent.usage());
     }
     Ok(())

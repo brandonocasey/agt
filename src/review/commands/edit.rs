@@ -39,13 +39,13 @@ pub(super) fn locate(target: &Target, id: &str) -> Result<(usize, usize)> {
             let comment = found.comments.iter().position(|comment| comment.id == id)?;
             Some((thread, comment))
         })
-        .ok_or_else(|| Error(format!("comment {id} not found")))
+        .ok_or_else(|| Error::not_found(format!("comment {id}")))
 }
 
 pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("comment {} not found", args.id));
+        return Err(Error::not_found(format!("comment {}", args.id)));
     }
     let body = read_body(&args.body, "--body")?;
     let thread = ctx.update(&scope, |target, now| {
@@ -73,7 +73,7 @@ pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
     }
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("comment {} not found", args.id));
+        return Err(Error::not_found(format!("comment {}", args.id)));
     }
     let (posted, thread_removed) = ctx.update(&scope, |target, now| {
         let (at, index) = locate(target, &args.id)?;

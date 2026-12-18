@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::sync::{self, Connection};
 use super::{Ctx, random_id};
 use crate::core::config::{Config, Kind, Mode};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::forge::auto;
 use crate::forge::service::Capabilities;
 use crate::store::model::{PostState, RemoteKind, RemoteThread, Target};
@@ -70,7 +70,7 @@ pub(super) fn publish(
         Some(
             ctx.store
                 .try_publish_lock(&ctx.dir, &connection.key)?
-                .ok_or_else(|| Error("publish is busy".into()))?,
+                .ok_or_else(|| Error::of(ErrorKind::Conflict, "publish is busy"))?,
         )
     } else {
         Some(ctx.store.publish_lock(&ctx.dir, &connection.key)?)
@@ -96,7 +96,7 @@ pub(super) fn publish(
         let url = target
             .review
             .as_ref()
-            .ok_or_else(|| Error("synced target has no PR/MR".into()))?
+            .ok_or_else(|| Error::new("synced target has no PR/MR"))?
             .url
             .clone();
         exec::change(ctx, &target, |target| select_run(target, selected, url))?;
@@ -132,7 +132,7 @@ pub(super) fn publish(
 
 /// Marks the completed run `selected` as published to the PR/MR at `url`.
 fn select_run(target: &mut Target, selected: &str, url: String) -> Result<()> {
-    let missing = || Error(format!("completed run {selected} not found"));
+    let missing = || Error::not_found(format!("completed run {selected}"));
     let publication = match target
         .runs
         .iter_mut()
@@ -155,7 +155,7 @@ fn select_run(target: &mut Target, selected: &str, url: String) -> Result<()> {
 fn load(ctx: &Ctx, connection: &Connection) -> Result<Target> {
     ctx.store
         .load(&ctx.dir, &connection.key)?
-        .ok_or_else(|| Error(format!("target {} vanished during publish", connection.key)))
+        .ok_or_else(|| Error::new(format!("target {} vanished during publish", connection.key)))
 }
 
 fn planner<'a>(

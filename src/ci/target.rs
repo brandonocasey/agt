@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::core::config::{Config, Kind, forge_of};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, usage};
 use crate::forge::landed::Source;
 use crate::forge::select::require_tracker;
 use crate::forge::{self, PrRef, github, gitlab, service};
@@ -133,7 +133,7 @@ pub struct Resolved {
 fn number(text: &str) -> Result<u64> {
     match text.parse() {
         Ok(number) if number > 0 => Ok(number),
-        _ => fail(format!("invalid target number: {text}")),
+        _ => usage(format!("invalid target number: {text}")),
     }
 }
 
@@ -149,7 +149,7 @@ pub fn parse_as(arg: &str, bare_pipeline: bool) -> Result<Target> {
     };
     if let Some((found, count)) = numbered_target(value, bare_pipeline) {
         if sha.is_some() && found.platform == Forge::Github && found.pipeline {
-            return fail("an Actions run takes no @SHA");
+            return usage("an Actions run takes no @SHA");
         }
         return found.numbered(&count, sha);
     }
@@ -158,7 +158,7 @@ pub fn parse_as(arg: &str, bare_pipeline: bool) -> Result<Target> {
     {
         return Ok(commit_target(value, sha));
     }
-    fail(format!(
+    usage(format!(
         "invalid target: {arg} (expected OWNER/REPO#PR, GROUP/PROJECT!IID, OWNER/REPO@SHA, @SHA, @HEAD, #PR, !IID, a pipeline id or a URL)"
     ))
 }
@@ -258,7 +258,7 @@ fn commit_target(repo: &str, sha: &str) -> Target {
 
 fn gitlab_host() -> Result<String> {
     gitlab::configured_host()
-        .ok_or_else(|| Error("no GitLab host: set GITLAB_HOST or configure glab's host".into()))
+        .ok_or_else(|| Error::usage("no GitLab host: set GITLAB_HOST or configure glab's host"))
 }
 
 /// Whether a target written for `platform` can name a pull request on `found`: a bare `#N`
@@ -287,7 +287,7 @@ pub fn tracker(platform: Option<Forge>, remote: Option<&str>) -> Result<(String,
         } else {
             ""
         };
-        return fail(format!(
+        return usage(format!(
             "{}/{} is {}, but the target is a {} reference{hint}",
             source.host,
             source.repo,
@@ -324,7 +324,7 @@ pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
         target.sha = Some(Repo::discover()?.head()?);
     }
     if target.platform == Forge::Forgejo && target.pipeline {
-        return fail("agt ci wait takes a Forgejo pull request, not an Actions run URL");
+        return usage("agt ci wait takes a Forgejo pull request, not an Actions run URL");
     }
     let (host, repo) = match (target.host.clone(), target.repo.clone()) {
         (Some(host), Some(repo)) => (host, repo),
@@ -337,7 +337,7 @@ pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
             let host = match target.platform {
                 Forge::Github => github::default_host(),
                 Forge::Gitlab => gitlab_host()?,
-                Forge::Forgejo => return fail("a Forgejo target needs a pull request URL"),
+                Forge::Forgejo => return usage("a Forgejo target needs a pull request URL"),
             };
             (host, repo)
         }
@@ -415,7 +415,7 @@ mod tests {
         let run = parse("https://codeberg.org/o/r/actions/runs/4").unwrap();
         assert!(run.pipeline);
         let error = resolve(run, None).err().unwrap();
-        assert!(error.0.contains("Actions run"), "{}", error.0);
+        assert!(error.message.contains("Actions run"), "{}", error.message);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! GitHub pull requests through GraphQL reads and REST writes.
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use super::provider::{At, Filter, NewPr, Outcome, Provider};
@@ -126,7 +128,7 @@ pub fn list(
     let nodes = reply
         .pointer("/data/repository/pullRequests/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| Error(format!("GitHub returned no pull requests for {repo}")))?;
+        .ok_or_else(|| Error::new(format!("GitHub returned no pull requests for {repo}")))?;
     Ok(nodes.iter().map(pr).collect())
 }
 
@@ -165,7 +167,7 @@ fn search_mine(
     let nodes = reply
         .pointer("/data/search/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| Error(format!("GitHub returned no pull requests for {repo}")))?;
+        .ok_or_else(|| Error::new(format!("GitHub returned no pull requests for {repo}")))?;
     Ok(nodes
         .iter()
         .filter(|node| node["number"].is_u64())
@@ -192,7 +194,7 @@ pub fn create(
     ))?;
     created["number"]
         .as_u64()
-        .ok_or_else(|| Error("GitHub did not return the new pull request's number".into()))
+        .ok_or_else(|| Error::new("GitHub did not return the new pull request's number"))
 }
 
 /// The repository's numeric id, which the upload endpoint asks for.
@@ -200,7 +202,7 @@ pub fn repository_id(t: &dyn Transport, repo: &str) -> Result<u64> {
     t.json(&Request::get(format!("repos/{repo}")))
         .map_err(refused)?["id"]
         .as_u64()
-        .ok_or_else(|| Error(format!("GitHub returned no repository id for {repo}")))
+        .ok_or_else(|| Error::new(format!("GitHub returned no repository id for {repo}")))
 }
 
 /// Uploads through GitHub's undocumented `user-attachments` endpoint, which takes a user token
@@ -217,7 +219,7 @@ pub fn upload(t: &dyn Transport, repository_id: u64, image: &Image) -> Result<Up
     let url = reply["url"]
         .as_str()
         .filter(|url| !url.is_empty())
-        .ok_or_else(|| Error("GitHub did not return the uploaded image's URL".into()))?;
+        .ok_or_else(|| Error::new("GitHub did not return the uploaded image's URL"))?;
     Ok(Uploaded {
         markdown: format!("![{}]({url})", image.alt()),
         url: url.to_owned(),
@@ -226,7 +228,7 @@ pub fn upload(t: &dyn Transport, repository_id: u64, image: &Image) -> Result<Up
 
 fn refused(error: TransportError) -> Error {
     match error.status {
-        Some(401 | 403) => Error(format!(
+        Some(401 | 403) => Error::new(format!(
             "{error}\nGitHub image uploads need a user token (a user's `gh` login or GH_TOKEN), not an app or installation token"
         )),
         _ => error.into(),
@@ -332,7 +334,7 @@ fn await_merge_state(t: &dyn Transport, repo: &str, pr: &Pr) -> Result<Pr> {
         if current.merge_state != UNKNOWN_STATE || clock::now_secs()? >= deadline {
             break;
         }
-        clock::sleep(MERGE_STATE_DELAY_SECS);
+        clock::sleep(Duration::from_secs(MERGE_STATE_DELAY_SECS));
         current = view(t, repo, pr.forge_number())?;
     }
     Ok(current)
@@ -401,7 +403,7 @@ impl Provider for Github {
     fn enable_auto(&self, pr: &Pr, sha: &str, how: Option<How>) -> Result<Outcome> {
         let how = how
             .or_else(|| pr.auto_merge.as_deref().and_then(How::named))
-            .ok_or_else(|| Error("GitHub auto-merge needs --method".into()))?;
+            .ok_or_else(|| Error::new("GitHub auto-merge needs --method"))?;
         let (t, repo) = self.0.api();
         let reread;
         let pr = if pr.merge_state == UNKNOWN_STATE && !queue_required(pr) {
@@ -420,7 +422,7 @@ impl Provider for Github {
         }
         enable_auto(t, pr, sha, how).map_err(|error| {
             if pr.merge_state == UNKNOWN_STATE && !queue_required(pr) {
-                Error(format!(
+                Error::new(format!(
                     "{error}\nGitHub had not computed the merge state after waiting for it; it offers auto-merge only to a PR that cannot merge yet, so run the command again once it is computed"
                 ))
             } else {

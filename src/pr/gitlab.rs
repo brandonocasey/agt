@@ -120,7 +120,7 @@ pub fn list(
     let reply = t.json(&Request::get(path))?;
     let mut found: Vec<Pr> = reply
         .as_array()
-        .ok_or_else(|| Error(format!("GitLab returned no merge requests for {repo}")))?
+        .ok_or_else(|| Error::new(format!("GitLab returned no merge requests for {repo}")))?
         .iter()
         .map(mr)
         .collect();
@@ -153,7 +153,7 @@ pub fn create(
     let created = t.json(&Request::rest(Method::Post, base(repo), Some(body)))?;
     created["iid"]
         .as_u64()
-        .ok_or_else(|| Error("GitLab did not return the new merge request's number".into()))
+        .ok_or_else(|| Error::new("GitLab did not return the new merge request's number"))
 }
 
 /// Uploads to the project; GitLab answers with Markdown that resolves inside the project.

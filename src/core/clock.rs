@@ -13,13 +13,17 @@ const NOW_OVERRIDE: &str = "AGT_NOW";
 /// Seconds `sleep` skipped while the clock is overridden.
 static SLEPT: AtomicI64 = AtomicI64::new(0);
 
-/// Waits `secs`. With the clock overridden it advances that clock instead, so loops that poll
+/// Waits `duration`. With the clock overridden it advances that clock instead, so loops that poll
 /// by time run at once under test.
-pub fn sleep(secs: u64) {
+pub fn sleep(duration: Duration) {
     if std::env::var_os(NOW_OVERRIDE).is_some() {
-        SLEPT.fetch_add(i64::try_from(secs).unwrap_or(i64::MAX), Ordering::Relaxed);
+        let whole_seconds = duration.as_secs() + u64::from(duration.subsec_nanos() > 0);
+        SLEPT.fetch_add(
+            i64::try_from(whole_seconds).unwrap_or(i64::MAX),
+            Ordering::Relaxed,
+        );
     } else {
-        std::thread::sleep(Duration::from_secs(secs));
+        std::thread::sleep(duration);
     }
 }
 
@@ -29,12 +33,12 @@ pub fn now_secs() -> Result<i64> {
         return value
             .parse::<i64>()
             .map(|secs| secs + SLEPT.load(Ordering::Relaxed))
-            .map_err(|_| Error(format!("{NOW_OVERRIDE} must be Unix seconds, got {value}")));
+            .map_err(|_| Error::new(format!("{NOW_OVERRIDE} must be Unix seconds, got {value}")));
     }
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error(format!("system clock is before 1970: {error}")))?;
-    i64::try_from(elapsed.as_secs()).map_err(|_| Error("system clock is out of range".into()))
+        .map_err(|error| Error::new(format!("system clock is before 1970: {error}")))?;
+    i64::try_from(elapsed.as_secs()).map_err(|_| Error::new("system clock is out of range"))
 }
 
 pub fn now() -> Result<String> {
@@ -61,9 +65,9 @@ pub fn mtime_secs(meta: &fs::Metadata) -> Option<i64> {
 pub fn now_iso_millis() -> Result<String> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error(format!("system clock is before 1970: {error}")))?;
-    let secs = i64::try_from(elapsed.as_secs())
-        .map_err(|_| Error("system clock is out of range".into()))?;
+        .map_err(|error| Error::new(format!("system clock is before 1970: {error}")))?;
+    let secs =
+        i64::try_from(elapsed.as_secs()).map_err(|_| Error::new("system clock is out of range"))?;
     let stamp = format(secs);
     Ok(format!(
         "{}.{:03}Z",
@@ -112,7 +116,7 @@ pub fn ago(now: i64, then: i64) -> String {
 /// Parses an RFC 3339 timestamp (`T` separator, optional fraction, `Z` or `±HH:MM`) into Unix
 /// seconds.
 pub fn parse(text: &str) -> Result<i64> {
-    let invalid = || Error(format!("invalid timestamp: {text}"));
+    let invalid = || Error::new(format!("invalid timestamp: {text}"));
     let bytes = text.as_bytes();
     if bytes.len() < 20
         || bytes[4] != b'-'

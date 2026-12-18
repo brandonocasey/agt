@@ -18,6 +18,7 @@ mod wait;
 mod worktree;
 
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -36,10 +37,10 @@ fn main() -> ExitCode {
             };
             match core::output::print(output) {
                 Ok(()) => ExitCode::from(code),
-                Err(error) => failed(&error, 1),
+                Err(error) => failed(&error, error.kind.exit_code()),
             }
         }
-        Err(error) => failed(&error, 1),
+        Err(error) => failed(&error, error.kind.exit_code()),
     }
 }
 
@@ -56,7 +57,7 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
         Vec::new()
     };
     if joined.is_empty() {
-        error.exit();
+        exit_with_parse_error(&error);
     }
     let split = split_elements(args);
     match cli::Cli::try_parse_from(&split) {
@@ -87,6 +88,17 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
             std::process::exit(error.exit_code());
         }
     }
+}
+
+/// Exits like clap does, except that a usage error goes out as a JSON error line when stdout is
+/// not a terminal.
+fn exit_with_parse_error(error: &clap::Error) -> ! {
+    if error.use_stderr() && !std::io::stdout().is_terminal() {
+        let message = error.render().to_string();
+        core::output::report_error(&core::error::Error::usage(message.trim_end()));
+        std::process::exit(i32::from(core::output::USAGE));
+    }
+    error.exit()
 }
 
 fn note_split(joined: &[String]) {
@@ -136,6 +148,6 @@ fn split_elements(args: &[OsString]) -> Vec<OsString> {
 }
 
 fn failed(error: &core::error::Error, code: u8) -> ExitCode {
-    eprintln!("agt: error: {error}");
+    core::output::report_error(error);
     ExitCode::from(code)
 }

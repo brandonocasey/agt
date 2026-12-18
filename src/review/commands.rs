@@ -558,9 +558,12 @@ fn open_ids<T: RunRecord>(runs: &[T]) -> Vec<&str> {
 /// Names the open runs, so a wrong id costs no second lookup.
 fn run_missing<T: RunRecord>(target_key: &str, runs: &[T], id: &str) -> Error {
     let kind = T::KIND;
-    Error(format!(
-        "{kind} {} not found in target {target_key}; open {kind}s: {}",
-        cut(id, 40, 37),
+    Error::not_found_in(
+        format!("{kind} {}", cut(id, 40, 37)),
+        format!("target {target_key}"),
+    )
+    .with_hint(format!(
+        "open {kind}s: {}",
         list_or_none(open_ids(runs).into_iter())
     ))
 }
@@ -584,9 +587,8 @@ fn find_in_mut<'a, T: RunRecord>(
 
 /// Names the run's passes, so a wrong id costs no second lookup.
 fn pass_missing(run: &Run, pass: &str) -> Error {
-    Error(format!(
-        "pass {}.{pass} not found; its passes: {}",
-        run.id,
+    Error::not_found(format!("pass {}.{pass}", run.id)).with_hint(format!(
+        "its passes: {}",
         list_or_none(run.passes.iter().map(|pass| pass.id.as_str()))
     ))
 }
@@ -618,7 +620,7 @@ fn find_pass_mut<'a>(target: &'a mut Target, run: &str, pass: &str) -> Result<&'
 fn find_thread_mut<'a>(target: &'a mut Target, id: &str) -> Result<&'a mut Thread> {
     target
         .thread_mut(id)
-        .ok_or_else(|| Error(format!("thread {id} not found")))
+        .ok_or_else(|| Error::not_found(format!("thread {id}")))
 }
 
 fn is_major(kind: ThreadType, severity: Option<Severity>) -> bool {

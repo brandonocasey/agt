@@ -8,7 +8,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::core::error::{Result, fail};
-use crate::core::output::Output;
+use crate::core::output::{Output, RUNTIME_ERROR};
 use crate::forge::auto::Offline;
 use crate::git::Repo;
 use crate::git::base::Candidate;
@@ -31,7 +31,7 @@ enum Command {
     /// Check push state and merge conflicts, retaining each report and exit status.
     ///
     /// Prints `checks` keyed by check name, each with `status` and `report` (or `error`).
-    /// Exit priority is 1 for errors, then 5 for conflicts, then 4 for not pushed, then 0.
+    /// Exit priority is 6 for errors, then 5 for conflicts, then 4 for not pushed, then 0.
     Check {
         /// Branch to check; default: the current branch.
         branch: Option<String>,
@@ -119,12 +119,13 @@ pub fn run(cli: Cli) -> Result<Output> {
         let result = check.run(&mut request);
         let (report, code) = match result {
             Ok((value, code)) => (json!({"status": code, "report": value}), code),
-            Err(error) => (json!({"status": 1, "error": error.to_string()}), 1),
+            Err(error) => (
+                json!({"status": RUNTIME_ERROR, "error": error.to_string()}),
+                RUNTIME_ERROR,
+            ),
         };
         reports.insert(check.name().to_owned(), report);
-        if status != 1 {
-            status = if code == 1 { 1 } else { status.max(code) };
-        }
+        status = status.max(code);
     }
     Ok(Output::Json(json!({"checks": reports, "status": status})).exiting(status))
 }

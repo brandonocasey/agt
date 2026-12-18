@@ -15,7 +15,7 @@ use crate::core::output::{INTERRUPTED, TERMINATED, TIMED_OUT, write_stdout};
 /// Exit status when a target needs action.
 const BLOCKED: u8 = 1;
 /// Exit status when a target could not be read.
-const QUERY_ERROR: u8 = crate::core::output::FAILED;
+const QUERY_ERROR: u8 = crate::core::output::RUNTIME_ERROR;
 
 /// Transient failures in a row after which a target is reported as a query error.
 const TRANSIENT_LIMIT: u32 = 5;

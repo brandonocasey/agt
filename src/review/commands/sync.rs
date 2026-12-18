@@ -186,11 +186,11 @@ pub(super) fn connect_chosen(ctx: &Ctx, chosen: Chosen) -> Result<Connection> {
                     let branch = ctx
                         .repo
                         .current_branch()?
-                        .ok_or_else(|| Error("HEAD is detached; pass --pr <number|url>".into()))?;
+                        .ok_or_else(|| Error::new("HEAD is detached; pass --pr <number|url>"))?;
                     service
                         .find_review(&selected.repo, &branch)?
                         .ok_or_else(|| {
-                            Error(format!(
+                            Error::new(format!(
                                 "no PR/MR found for branch {branch} in {}",
                                 selected.repo
                             ))
@@ -269,7 +269,7 @@ fn known_forge(ctx: &Ctx, host: &str) -> Result<Option<Forge>> {
 /// The forge of `host`, never guessed; see [`known_forge`].
 fn detect(ctx: &Ctx, host: &str) -> Result<Forge> {
     known_forge(ctx, host)?.ok_or_else(|| {
-        Error(format!(
+        Error::new(format!(
             "unsupported forge {host}: sync and publish need github.com or a host `gh auth \
              status` knows, or gitlab.com, GITLAB_HOST, glab's configured host, a host \
              `glab auth status` knows, codeberg.org, a host `tea logins list` shows, or an entry \

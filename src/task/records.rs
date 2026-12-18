@@ -39,9 +39,9 @@ pub(super) fn read_task(id: &str) -> Result<Value> {
     let missing = |error: &std::io::Error| error.kind() == ErrorKind::NotFound;
     let metadata = fs::symlink_metadata(&file).map_err(|error| {
         if missing(&error) {
-            Error(format!("task {id} does not exist"))
+            Error::not_found(format!("task {id}"))
         } else {
-            Error(format!("read {}: {error}", file.display()))
+            Error::new(format!("read {}: {error}", file.display()))
         }
     })?;
     if metadata.file_type().is_symlink() {
@@ -55,7 +55,7 @@ pub(super) fn read_task(id: &str) -> Result<Value> {
         .and_then(|mut handle| handle.read_to_string(&mut raw))
         .map_err(ctx(format!("read {}", file.display())))?;
     let task: Value =
-        serde_json::from_str(&raw).map_err(|_| Error(format!("task {id} is invalid")))?;
+        serde_json::from_str(&raw).map_err(|_| Error::new(format!("task {id} is invalid")))?;
     if task.get("id").and_then(Value::as_str) != Some(id)
         || task.get("revision").and_then(Value::as_i64).is_none()
     {

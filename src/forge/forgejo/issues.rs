@@ -64,8 +64,8 @@ impl IssueService for Forgejo {
         _parent: Option<&str>,
         _previous: Option<&str>,
     ) -> Result<Request> {
-        Err(Error(
-            "Forgejo has no parent for an issue; the parent stays local".into(),
+        Err(Error::new(
+            "Forgejo has no parent for an issue; the parent stays local",
         ))
     }
 
@@ -86,9 +86,8 @@ impl IssueService for Forgejo {
                 || changes.state.is_some()
                 || changes.assignees.is_some();
             if with_others {
-                return Err(Error(
-                    "Forgejo sets labels apart from other fields: push the label change on its own"
-                        .into(),
+                return Err(Error::new(
+                    "Forgejo sets labels apart from other fields: push the label change on its own",
                 ));
             }
             return Ok(Request::rest(
@@ -148,7 +147,7 @@ impl Forgejo {
                     .iter()
                     .find(|label| label["name"] == name.as_str())
                     .and_then(|label| label["id"].as_u64())
-                    .ok_or_else(|| Error(format!("{repo} has no label {name}")))
+                    .ok_or_else(|| Error::new(format!("{repo} has no label {name}")))
             })
             .collect()
     }

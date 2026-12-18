@@ -501,7 +501,7 @@ fn config_row(name: &str, path: &Path, loaded: crate::core::error::Result<Config
         Ok(_) => Row::ok(name, format!("{} absent (defaults)", path.display())),
         Err(error) => Row::fail(
             name,
-            error.0,
+            error.message,
             format!("fix the error in {}", path.display()),
         ),
     }

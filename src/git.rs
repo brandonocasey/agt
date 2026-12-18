@@ -254,7 +254,7 @@ impl Repo {
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| PathBuf::from("."));
-            Error(format!(
+            Error::new(format!(
                 "{} is not inside a git work tree; run agt in a repository or pass -C <repository>",
                 dir.display()
             ))
@@ -383,9 +383,9 @@ impl Repo {
     /// it after this process runs `git worktree add`, `remove` or `move`.
     pub fn worktrees_once(&self) -> Result<Vec<Worktree>> {
         self.listing
-            .get_or_init(|| self.worktrees().map_err(|error| error.0))
+            .get_or_init(|| self.worktrees().map_err(|error| error.message))
             .clone()
-            .map_err(Error)
+            .map_err(Error::new)
     }
 
     pub fn main_checkout_root(&self) -> Result<PathBuf> {
@@ -399,7 +399,7 @@ impl Repo {
             .worktrees_once()?
             .into_iter()
             .next()
-            .ok_or_else(|| Error("git did not report its main checkout".into()))?;
+            .ok_or_else(|| Error::new("git did not report its main checkout"))?;
         let root = fs::canonicalize(first.path).map_err(ctx("main checkout is unavailable"))?;
         // Bare is judged at the main root. From a linked worktree, `rev-parse --is-bare-repository`
         // says `false` even when the main root is bare. The main entry of the worktree list tells

@@ -244,7 +244,7 @@ impl Store {
                 Ok(Some(entries)) => entries,
                 Ok(None) => continue,
                 Err(error) => {
-                    note(&mut warnings, error.0)?;
+                    note(&mut warnings, error.message)?;
                     continue;
                 }
             };

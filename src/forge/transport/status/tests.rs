@@ -36,6 +36,7 @@ fn numbers_in_urls_and_ports_are_not_statuses() {
     let eof = TransportError {
         status: status_in("Post https://x/pulls/412/reviews: EOF"),
         message: String::new(),
+        timed_out: false,
     };
     assert!(!eof.refused());
 }
@@ -68,6 +69,7 @@ fn a_rate_limit_is_transient() {
     let error = TransportError {
         status: limited,
         message: String::new(),
+        timed_out: false,
     };
     assert!(!error.refused());
     let forbidden = status_in("gh: Resource not accessible (HTTP 403)");
@@ -79,6 +81,7 @@ fn only_real_refusals_are_refused() {
     let status = |status| TransportError {
         status,
         message: String::new(),
+        timed_out: false,
     };
     for refused in [400, 401, 403, 404, 405, 409, 422] {
         assert!(status(Some(refused)).refused(), "{refused}");

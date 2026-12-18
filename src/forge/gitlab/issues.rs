@@ -101,18 +101,18 @@ impl IssueService for Gitlab {
     fn parent_updated(&self, response: &Value) -> Result<()> {
         let payload = response
             .pointer("/data/workItemUpdate")
-            .ok_or_else(|| Error("GitLab returned no workItemUpdate result".into()))?;
+            .ok_or_else(|| Error::new("GitLab returned no workItemUpdate result"))?;
         let errors = payload["errors"]
             .as_array()
-            .ok_or_else(|| Error("GitLab returned no workItemUpdate errors list".into()))?;
+            .ok_or_else(|| Error::new("GitLab returned no workItemUpdate errors list"))?;
         if !errors.is_empty() {
-            return Err(Error(format!(
+            return Err(Error::new(format!(
                 "GitLab refused parent update: {}",
                 payload["errors"]
             )));
         }
         if payload["workItem"].is_null() {
-            return Err(Error("GitLab returned no updated work item".into()));
+            return Err(Error::new("GitLab returned no updated work item"));
         }
         Ok(())
     }
@@ -187,7 +187,7 @@ impl Gitlab {
                     .as_array()
                     .and_then(|users| users.first())
                     .and_then(|user| user["id"].as_u64())
-                    .ok_or_else(|| Error(format!("GitLab has no user {login}")))
+                    .ok_or_else(|| Error::new(format!("GitLab has no user {login}")))
             })
             .collect()
     }
@@ -258,6 +258,7 @@ mod tests {
                 return Err(TransportError {
                     status,
                     message: message.into(),
+                    timed_out: false,
                 });
             }
             Ok(if path.contains("discussions") {

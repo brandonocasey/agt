@@ -161,7 +161,7 @@ pub fn parse_issue(item: &Value, what: &str, at: &IssuePointers) -> Result<Issue
     Ok(IssueData {
         number: item[at.number]
             .as_u64()
-            .ok_or_else(|| Error(format!("{what} has no {}", at.number)))?,
+            .ok_or_else(|| Error::new(format!("{what} has no {}", at.number)))?,
         id: field(item, at.id, what)?,
         url: field(item, at.url, what)?,
         title: forge::text(item, "/title").unwrap_or_default(),
@@ -198,12 +198,12 @@ pub fn related_key(
         .map(|(_, path)| path);
     let repo = path
         .and_then(|path| path.rsplit_once(marker).map(|(repo, _)| repo))
-        .ok_or_else(|| Error(format!("invalid related issue URL: {url}")))?;
+        .ok_or_else(|| Error::new(format!("invalid related issue URL: {url}")))?;
     let number = item[number_field]
         .as_u64()
         .or_else(|| item[number_field].as_str()?.parse().ok())
         .filter(|number| *number > 0)
-        .ok_or_else(|| Error("related issue has no number".into()))?;
+        .ok_or_else(|| Error::new("related issue has no number"))?;
     Ok(format!("{}#{number}", repo.to_ascii_lowercase()))
 }
 
@@ -216,6 +216,6 @@ pub fn parent_subject<'a>(
         .parse::<u64>()
         .ok()
         .filter(|number| *number > 0)
-        .ok_or_else(|| Error(format!("parent {key} has not been published yet")))?;
+        .ok_or_else(|| Error::new(format!("parent {key} has not been published yet")))?;
     Ok(crate::forge::service::IssueSubject { repo, number })
 }

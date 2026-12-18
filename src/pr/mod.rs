@@ -348,7 +348,7 @@ fn branch_of(repo: &Repo, branch: Option<String>) -> Result<String> {
         Some(branch) => Ok(branch),
         None => repo
             .current_branch()?
-            .ok_or_else(|| Error("HEAD is detached; pass --branch or a number".into())),
+            .ok_or_else(|| Error::new("HEAD is detached; pass --branch or a number")),
     }
 }
 
@@ -459,7 +459,7 @@ fn execute(
                 Some(base) => base,
                 None => {
                     let full = repo.find_default_branch(None)?.ok_or_else(|| {
-                        Error("cannot find the default branch; pass --base <branch>".into())
+                        Error::new("cannot find the default branch; pass --base <branch>")
                     })?;
                     crate::git::branch_name(&full).to_owned()
                 }
@@ -638,7 +638,7 @@ fn settle(outcome: Outcome, shown: Value) -> Result<Output> {
     output::print(Output::Json(shown))?;
     let waiting = gates.join("; ");
     Ok(Output::Failure(
-        Error(format!(
+        Error::new(format!(
             "not merged yet, waiting on: {waiting}\nthe auto-merge is kept: run the command or `auto-merge on` again to keep waiting"
         )),
         TIMED_OUT,

@@ -1,11 +1,16 @@
 use std::io::{IsTerminal, Write};
+use std::sync::OnceLock;
 
-use serde_json::Value;
+use clap::ValueEnum;
+use serde_json::{Value, json};
 
-use super::error::{Error, Result, ctx};
+use super::error::{Error, ErrorKind, Result, ctx};
 
-/// Exit status of a command that failed on a usage or query error rather than a finding.
-pub const FAILED: u8 = 2;
+/// Exit status of a command given arguments it cannot use.
+pub const USAGE: u8 = 2;
+
+/// Exit status of a command that stopped on an error: a failed call, a missing thing, a refusal.
+pub const RUNTIME_ERROR: u8 = 6;
 
 /// Exit status when a wait passes its time limit before the awaited thing happens.
 pub const TIMED_OUT: u8 = 3;
@@ -23,7 +28,7 @@ pub enum Output {
     Exit(u8),
     /// Print the inner output, then exit with this status.
     Report(Box<Output>, u8),
-    /// Print `agt: error: <message>` to stderr and exit with this status.
+    /// Print the error to stderr (see [`report_error`]) and exit with this status.
     Failure(Error, u8),
 }
 
@@ -45,17 +50,75 @@ pub fn pretty(value: &Value) -> Result<String> {
     Ok(text)
 }
 
-/// The value `path` (dotted keys; a number indexes an array) names in `value`.
-fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.').try_fold(value, |value, key| match value {
-        Value::Object(map) => map.get(key),
-        Value::Array(items) => items.get(key.parse::<usize>().ok()?),
-        _ => None,
+/// How a command prints its result. `Text` and `Table` differ only in commands that have both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Json,
+    Table,
+    #[value(alias = "prompt")]
+    Text,
+}
+
+/// The `--format` or `--json` the user gave, and whether `--pick` is in use.
+static CHOICE: OnceLock<(Option<Format>, bool)> = OnceLock::new();
+
+/// Records the output flags once, before the command runs. `--json` is `--format json`.
+pub fn choose(format: Option<Format>, json: bool, picking: bool) {
+    let explicit = if json { Some(Format::Json) } else { format };
+    let _ = CHOICE.set((explicit, picking));
+}
+
+/// The format the user asked for, `None` when they left it to the terminal check.
+pub fn explicit_format() -> Option<Format> {
+    CHOICE.get().and_then(|(explicit, _)| *explicit)
+}
+
+/// The format to print: the explicit one, JSON for `--pick` and for a pipe, a table at a terminal.
+pub fn format() -> Format {
+    let picking = CHOICE.get().is_some_and(|(_, picking)| *picking);
+    explicit_format().unwrap_or(if picking || !std::io::stdout().is_terminal() {
+        Format::Json
+    } else {
+        Format::Table
     })
 }
 
+/// Whether errors and results go out as JSON.
+pub fn json_mode() -> bool {
+    format() == Format::Json
+}
+
+/// The error line on stderr: one JSON object in JSON mode, `agt: error: <message>` otherwise.
+pub fn report_error(error: &Error) {
+    if json_mode() {
+        let line = json!({"error": {"kind": error.kind.name(), "message": error.message}});
+        eprintln!("{line}");
+    } else {
+        eprintln!("agt: error: {error}");
+    }
+}
+
+/// The value `path` (dotted keys; a number indexes an array; `*` maps the rest over an array)
+/// names in `value`.
+fn lookup(value: &Value, keys: &[&str]) -> Option<Value> {
+    let Some((key, rest)) = keys.split_first() else {
+        return Some(value.clone());
+    };
+    match value {
+        Value::Array(items) if *key == "*" => items
+            .iter()
+            .map(|item| lookup(item, rest))
+            .collect::<Option<Vec<_>>>()
+            .map(Value::Array),
+        Value::Array(items) => lookup(items.get(key.parse::<usize>().ok()?)?, rest),
+        Value::Object(map) => lookup(map.get(*key)?, rest),
+        _ => None,
+    }
+}
+
 fn pick_value(value: &Value, path: &str) -> Result<String> {
-    let Some(found) = lookup(value, path) else {
+    let keys: Vec<&str> = path.split('.').collect();
+    let Some(found) = lookup(value, &keys) else {
         let keys = match value {
             Value::Object(map) => {
                 let keys: Vec<&str> = map.keys().map(String::as_str).collect();
@@ -63,7 +126,10 @@ fn pick_value(value: &Value, path: &str) -> Result<String> {
             }
             _ => "the output is not an object".to_owned(),
         };
-        return Err(Error(format!("--pick {path}: not found; {keys}")));
+        return Err(Error::of(
+            ErrorKind::NotFound,
+            format!("--pick {path} not found; {keys}"),
+        ));
     };
     Ok(match found {
         Value::String(text) => format!("{text}\n"),
@@ -71,26 +137,42 @@ fn pick_value(value: &Value, path: &str) -> Result<String> {
     })
 }
 
-/// Reduces `output` to the value at `path`; text that is not JSON passes through. A missing
-/// `path` errors to stderr and prints the whole output with status 1.
-pub fn pick(output: Output, path: &str) -> Output {
+/// One line per comma-separated path in `paths`, in order.
+fn pick_values(value: &Value, paths: &str) -> Result<String> {
+    paths
+        .split(',')
+        .map(|path| pick_value(value, path.trim()))
+        .collect()
+}
+
+/// Reduces `output` to the value at each path of `paths` (comma separated). Output that is
+/// not JSON fails with status 6, and so does a missing path, which also prints the whole output.
+pub fn pick(output: Output, paths: &str) -> Output {
     if let Output::Report(inner, code) = output {
-        return Output::Report(Box::new(pick(*inner, path)), code);
+        return match pick(*inner, paths) {
+            failure @ Output::Failure(..) => failure,
+            picked => Output::Report(Box::new(picked), code),
+        };
     }
     let picked = match &output {
-        Output::Json(value) => pick_value(value, path),
+        Output::Json(value) => pick_values(value, paths),
         // Some commands render their JSON document to text first.
         Output::Text(text) => match serde_json::from_str::<Value>(text) {
-            Ok(value @ (Value::Object(_) | Value::Array(_))) => pick_value(&value, path),
-            _ => return output,
+            Ok(value @ (Value::Object(_) | Value::Array(_))) => pick_values(&value, paths),
+            _ => {
+                return Output::Failure(
+                    Error::new("--pick needs JSON output, and this command printed text"),
+                    RUNTIME_ERROR,
+                );
+            }
         },
         _ => return output,
     };
     match picked {
         Ok(text) => Output::Text(text),
         Err(error) => {
-            eprintln!("agt: error: {error}");
-            output.exiting(1)
+            report_error(&error);
+            output.exiting(RUNTIME_ERROR)
         }
     }
 }

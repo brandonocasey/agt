@@ -63,7 +63,7 @@ impl Github {
         let removing = parent.is_none();
         let parent = parent
             .or(previous)
-            .ok_or_else(|| Error("issue has no parent to remove".into()))?;
+            .ok_or_else(|| Error::new("issue has no parent to remove"))?;
         let target = parent_subject(parent, subject.repo)?;
         let child = self.transport().json(&Request::get(format!(
             "repos/{}/issues/{}",
@@ -71,7 +71,7 @@ impl Github {
         )))?;
         let id = child["id"]
             .as_u64()
-            .ok_or_else(|| Error("GitHub issue has no numeric id".into()))?;
+            .ok_or_else(|| Error::new("GitHub issue has no numeric id"))?;
         let mut body = json!({"sub_issue_id": id});
         let method = if removing {
             Method::Delete

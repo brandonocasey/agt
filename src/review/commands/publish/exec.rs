@@ -474,7 +474,7 @@ pub(super) fn save(
         | Item::Reply { comment } => {
             let (id, url) = service
                 .comment_created(review_url, response)
-                .ok_or_else(|| Error(format!("no comment id returned for {comment}")))?;
+                .ok_or_else(|| Error::new(format!("no comment id returned for {comment}")))?;
             change(ctx, target, |target| {
                 if let Some(local) = target.comment_mut(comment) {
                     local.delivery.post = PostState::Posted;
@@ -500,7 +500,7 @@ pub(super) fn save(
         }
         Item::Draft { comment } => {
             let draft = service.draft_created(response).ok_or_else(|| {
-                Error(format!(
+                Error::new(format!(
                     "{} returned no draft id for {comment}",
                     service.name()
                 ))
@@ -531,7 +531,7 @@ pub(super) fn save(
         Item::Summary { runs, .. } => {
             let (id, url) = service
                 .comment_created(review_url, response)
-                .ok_or_else(|| Error("no comment id returned for the summary".into()))?;
+                .ok_or_else(|| Error::new("no comment id returned for the summary"))?;
             change(ctx, target, |target| {
                 for (run, _) in runs {
                     if let Some(Some(record)) = target.record_mut(run) {
@@ -548,7 +548,7 @@ pub(super) fn save(
             let (id, url) = service
                 .comment_created(review_url, response)
                 .ok_or_else(|| {
-                    Error(format!("no comment id returned for summary part {number}"))
+                    Error::new(format!("no comment id returned for summary part {number}"))
                 })?;
             change(ctx, target, |target| {
                 for run in runs {

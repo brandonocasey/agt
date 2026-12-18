@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::target::{self, actions_url, forgejo_job_path};
 use crate::core::config::{Config, Kind};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, usage};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::select::at_location;
 use crate::forge::transport::TransportError;
@@ -77,7 +77,7 @@ pub fn locate_with_index(
         let run = id(arg)?;
         let (host, repo, forge) = target::tracker(None, remote)?;
         if forge != Forge::Forgejo {
-            return fail("run number and job index are only used on Forgejo");
+            return usage("run number and job index are only used on Forgejo");
         }
         return Ok(Located {
             forge,
@@ -142,10 +142,10 @@ pub fn locate_with_index(
         let run = id(run_str)?;
         let job_index: u64 = idx_str
             .parse()
-            .map_err(|_| Error(format!("invalid job index: {idx_str}")))?;
+            .map_err(|_| Error::usage(format!("invalid job index: {idx_str}")))?;
         let (host, repo, forge) = target::tracker(None, remote)?;
         if forge != Forge::Forgejo {
-            return fail("run/job_index is only used on Forgejo");
+            return usage("run/job_index is only used on Forgejo");
         }
         return Ok(Located {
             forge,
@@ -168,7 +168,7 @@ pub fn locate_with_index(
 }
 
 fn unexpected_job<T>(arg: &str) -> Result<T> {
-    fail(format!(
+    usage(format!(
         "expected a GitLab job URL, a GitHub Actions job URL, a Forgejo Actions job URL or a job id, got '{arg}'; accepted: {ACCEPTED_JOBS}"
     ))
 }
@@ -176,7 +176,7 @@ fn unexpected_job<T>(arg: &str) -> Result<T> {
 fn id(text: &str) -> Result<u64> {
     match text.parse() {
         Ok(id) if id > 0 => Ok(id),
-        _ => fail(format!("invalid job id: {text}")),
+        _ => usage(format!("invalid job id: {text}")),
     }
 }
 
@@ -192,12 +192,9 @@ fn subject_name(at: &Located) -> String {
 
 /// The error for a run or job the host does not know. `detail` follows the name.
 fn explain_missing(at: &Located, detail: &str) -> Error {
-    Error(format!(
-        "{} was not found in {}/{}{detail}",
-        subject_name(at),
-        at.host,
-        at.repo
-    ))
+    let mut error = Error::not_found_in(subject_name(at), format!("{}/{}", at.host, at.repo));
+    error.message.push_str(detail);
+    error
 }
 
 /// Fails when every rerun route answers 404, so the host has no rerun API.
@@ -205,7 +202,7 @@ fn ensure_rerun_sent(sent: bool, at: &Located) -> Result<()> {
     if sent {
         return Ok(());
     }
-    Err(Error(format!(
+    Err(Error::new(format!(
         "{}/{} has no API to rerun {} (Forgejo and Gitea releases before the rerun API lack it)",
         at.host,
         at.repo,
@@ -225,7 +222,7 @@ fn explain(error: TransportError, at: &Located, detail: &str) -> Error {
 pub fn log(at: &Located, tail: usize) -> Result<String> {
     let text = match (at.forge, at.subject) {
         (_, Subject::Run(_)) => {
-            return fail("agt ci log takes a job, not a run: give a job URL or id");
+            return usage("agt ci log takes a job, not a run: give a job URL or id");
         }
         (Forge::Gitlab, Subject::Job(job)) => gitlab::connect(&at.host)
             .job_trace(&gitlab::project_path(&at.repo), job)
@@ -247,7 +244,7 @@ pub fn log(at: &Located, tail: usize) -> Result<String> {
                 .map_err(|error| explain(error, at, NO_LOG))?
         }
         (_, Subject::RunJob { .. }) => {
-            return fail("run number and job index are only used on Forgejo");
+            return usage("run number and job index are only used on Forgejo");
         }
     };
     Ok(last_lines(&text, tail))
@@ -282,12 +279,12 @@ fn allow_write(what: &str, at: &Located) -> Result<()> {
 /// Retries the job `at` names, or the jobs of the run or pipeline it names that `scope` picks.
 pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
     if at.forge == Forge::Forgejo && scope == Scope::Failed {
-        return fail(
+        return usage(
             "Forgejo reruns a whole run, not only its failed jobs; drop --failed, or retry one job",
         );
     }
     if scope != Scope::Default && !matches!(at.subject, Subject::Run(_)) {
-        return fail("--all and --failed apply to a run or pipeline, not a job");
+        return usage("--all and --failed apply to a run or pipeline, not a job");
     }
     allow_write("agt ci retry", at)?;
     let mut done = json!({"forge": at.forge, "host": at.host, "repo": at.repo});
@@ -302,7 +299,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
         }
         (Forge::Gitlab, Subject::Run(pipeline)) => {
             if scope == Scope::All {
-                return fail(
+                return usage(
                     "GitLab can only retry the failed jobs of a pipeline; drop --all, or retry jobs one by one",
                 );
             }
@@ -368,7 +365,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
             done["run"] = json!(run);
         }
         (_, Subject::RunJob { .. }) => {
-            return fail("run number and job index are only used on Forgejo");
+            return usage("run number and job index are only used on Forgejo");
         }
     }
     Ok(done)

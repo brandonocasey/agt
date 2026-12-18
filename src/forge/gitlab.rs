@@ -326,7 +326,7 @@ impl ReviewService for Gitlab {
         _subject: ReviewSubject,
         _response: &Value,
     ) -> Result<(String, Vec<Posted>)> {
-        Err(Error("GitLab takes no review batches".into()))
+        Err(Error::new("GitLab takes no review batches"))
     }
 }
 
@@ -508,7 +508,7 @@ fn state(text: &str) -> ReviewState {
 }
 
 fn note(note: &Value, mr_url: &str) -> Result<CommentData> {
-    let id = forge::id(note, "/id").ok_or_else(|| Error("GitLab note has no id".into()))?;
+    let id = forge::id(note, "/id").ok_or_else(|| Error::new("GitLab note has no id"))?;
     let created = forge::required(note, "/created_at", "GitLab note")?;
     Ok(CommentData {
         url: Some(format!("{mr_url}#note_{id}")),
@@ -631,7 +631,7 @@ fn fetch(glab: &dyn Transport, project: &str, iid: u64) -> Result<Fetched> {
         head_branch: forge::required(&mr, "/source_branch", "GitLab MR")?,
         head_sha: forge::text(&mr, "/diff_refs/head_sha")
             .or_else(|| forge::text(&mr, "/sha"))
-            .ok_or_else(|| Error("GitLab MR has no head sha".into()))?,
+            .ok_or_else(|| Error::new("GitLab MR has no head sha"))?,
         base_sha: forge::text(&mr, "/diff_refs/base_sha"),
         start_sha: forge::text(&mr, "/diff_refs/start_sha"),
         author: forge::text(&mr, "/author/username"),

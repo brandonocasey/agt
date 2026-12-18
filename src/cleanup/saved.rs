@@ -101,10 +101,10 @@ impl Saved {
     pub fn load(id: &str, now: i64) -> Result<Self> {
         let path = plan_path(id)?;
         let text = fs::read_to_string(&path).map_err(|error| match error.kind() {
-            ErrorKind::NotFound => Error(format!(
+            ErrorKind::NotFound => Error::new(format!(
                 "no saved cleanup plan {id}; run `agt cleanup` without --yes to make one"
             )),
-            _ => Error(format!("read {}: {error}", path.display())),
+            _ => Error::new(format!("read {}: {error}", path.display())),
         })?;
         let saved: Self = serde_json::from_str(&text).map_err(ctx(format!(
             "{} is not a readable cleanup plan",

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::core::config::{self, Config, Kind};
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, Result, fail};
 use crate::forge::service;
 use crate::store::Store;
 use crate::store::issues::{Issue, TRACKER_FILE, TrackerDoc, parse_ref};
@@ -196,7 +196,7 @@ pub fn find(store: &Store, filter: Option<&str>, text: &str) -> Result<(Tracker,
         }
     }
     match hits.len() {
-        0 => fail(format!("no issue {text}; run `agt issue sync` first")),
+        0 => Err(Error::not_found(format!("issue {text}")).with_hint("run `agt issue sync` first")),
         1 => Ok(hits.remove(0)),
         _ => fail(format!(
             "{text} is in several trackers; pass --tracker or owner/repo#<number>"

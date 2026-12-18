@@ -67,7 +67,7 @@ fn path() -> Result<(PathBuf, bool)> {
 }
 
 fn failed(path: &Path, reason: &str) -> Error {
-    Error(format!(
+    Error::new(format!(
         "cannot read prices from {}: {reason} (docs/reference.md describes the file)",
         path.display()
     ))
@@ -91,8 +91,8 @@ impl Prices {
     /// A missing default file leaves only the built-in table. An unreadable or invalid file,
     /// or a missing `AGT_PRICES` one, is an error.
     pub fn load() -> Result<Self> {
-        let built_in =
-            models_of(BUILT_IN).map_err(|reason| Error(format!("built-in prices: {reason}")))?;
+        let built_in = models_of(BUILT_IN)
+            .map_err(|reason| Error::new(format!("built-in prices: {reason}")))?;
         let (path, named) = path()?;
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,

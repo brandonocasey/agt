@@ -32,7 +32,7 @@ use clap::{Args, Subcommand};
 use serde_json::Value;
 
 use crate::core::error::Result;
-use crate::core::output::Output;
+use crate::core::output::{Output, RUNTIME_ERROR};
 
 #[derive(Args)]
 #[command(after_help = "\
@@ -83,7 +83,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     }
 }
 
-/// Prints `value`; a failed step still prints its report but exits 1.
+/// Prints `value`; a failed step still prints its report but exits 6.
 fn emit(value: Value, ok: bool) -> Result<Output> {
-    Ok(Output::Json(value).exiting(u8::from(!ok)))
+    Ok(Output::Json(value).exiting(if ok { 0 } else { RUNTIME_ERROR }))
 }

@@ -154,7 +154,7 @@ fn child(dir: &Path, steps: &[Step]) -> Result<Output> {
     let ok = match execute(&root, steps, &mut done) {
         Ok(ok) => ok,
         Err(error) => {
-            done["error"] = json!(error.0);
+            done["error"] = json!(error.message);
             false
         }
     };
@@ -195,10 +195,10 @@ fn live(pid: u64, file: &Path) -> bool {
 }
 
 /// Waits for the background setup of the worktree containing `dir` and prints its report.
-pub(super) fn wait(dir: &Path, timeout: u64) -> Result<Output> {
+pub(super) fn wait(dir: &Path, timeout: Duration) -> Result<Output> {
     let root = toplevel(dir)?;
     let file = status_path(&root)?;
-    let polled = process::poll_until(Duration::from_secs(timeout), Duration::from_secs(1), |_| {
+    let polled = process::poll_until(timeout, Duration::from_secs(1), |_| {
         let Some(status) = read_json::<Value>(&file)? else {
             return fail(format!("no background setup for {}", root.display()));
         };
@@ -210,7 +210,7 @@ pub(super) fn wait(dir: &Path, timeout: u64) -> Result<Output> {
             return Ok(None);
         }
         let log = status["log"].as_str().unwrap_or("(none)");
-        Err(Error(if pid == 0 {
+        Err(Error::new(if pid == 0 {
             format!("the background setup never started; see its log {log}")
         } else {
             format!("the background setup (pid {pid}) is gone without finishing; see its log {log}")
@@ -219,7 +219,8 @@ pub(super) fn wait(dir: &Path, timeout: u64) -> Result<Output> {
     Ok(match polled {
         Polled::Done(output) => output,
         Polled::TimedOut => Output::Text(format!(
-            "agt worktree prepare --wait: setup still running after {timeout}s; wait again\n"
+            "agt worktree prepare --wait: setup still running after {}s; wait again\n",
+            timeout.as_secs_f64()
         ))
         .exiting(TIMED_OUT),
     })

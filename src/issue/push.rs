@@ -139,7 +139,7 @@ fn push_names(
             Some(
                 store
                     .try_publish_lock(&tracker.dir, "push")?
-                    .ok_or_else(|| Error("another agt is pushing issues".into()))?,
+                    .ok_or_else(|| Error::new("another agt is pushing issues"))?,
             )
         } else {
             Some(store.publish_lock(&tracker.dir, "push")?)
@@ -316,7 +316,7 @@ impl Push<'_> {
     fn subject<'a>(&'a self, doc: &Issue) -> Result<IssueSubject<'a>> {
         let number = doc
             .number
-            .ok_or_else(|| Error(format!("issue {} has no number yet", doc.key)))?;
+            .ok_or_else(|| Error::new(format!("issue {} has no number yet", doc.key)))?;
         Ok(IssueSubject {
             repo: self.repo(),
             number,
@@ -426,7 +426,7 @@ impl Push<'_> {
         *doc = self
             .store
             .load_doc(&self.tracker.dir, name)?
-            .ok_or_else(|| Error(format!("issue {name} vanished")))?;
+            .ok_or_else(|| Error::new(format!("issue {name} vanished")))?;
         self.index.remember(doc.clone());
         Ok(())
     }
@@ -560,7 +560,7 @@ impl Push<'_> {
             self.tracker
                 .doc
                 .forge
-                .ok_or_else(|| Error("local tracker has no remote destination".into()))?,
+                .ok_or_else(|| Error::new("local tracker has no remote destination"))?,
         )
         .issue_caps;
         // Record what the service gets: a close with no reason is sent with its default.
@@ -697,7 +697,7 @@ impl Push<'_> {
                 let (remote_id, url) = self
                     .service()
                     .issue_comment_created(&response.body)
-                    .ok_or_else(|| Error(format!("no comment id returned for {id}")))?;
+                    .ok_or_else(|| Error::new(format!("no comment id returned for {id}")))?;
                 let (me, local) = (self.login.clone(), id.to_owned());
                 self.mutate(name, doc, |issue| {
                     if let Some(comment) = issue.comments.iter_mut().find(|c| c.id == local) {

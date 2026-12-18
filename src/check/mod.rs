@@ -102,7 +102,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         .map(|arg| {
             arg.to_str()
                 .map(str::to_owned)
-                .ok_or_else(|| crate::core::error::Error("command arguments must be UTF-8".into()))
+                .ok_or_else(|| crate::core::error::Error::new("command arguments must be UTF-8"))
         })
         .collect::<Result<Vec<_>>>()?;
     let repo = Repo::discover()?;

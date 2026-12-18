@@ -83,7 +83,7 @@ fn stage(
         temp.persist(path)
     };
     let verb = if noclobber { "create" } else { "replace" };
-    persisted.map_err(|error| Error(format!("{verb} {}: {}", path.display(), error.error)))?;
+    persisted.map_err(|error| Error::new(format!("{verb} {}: {}", path.display(), error.error)))?;
     if durable {
         sync_dir(dir)?;
     }
@@ -217,7 +217,7 @@ pub fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| Error("HOME is not set".into()))
+        .ok_or_else(|| Error::new("HOME is not set"))
 }
 
 /// Takes the exclusive lock on `path`, retrying when the file was replaced while waiting so two
@@ -252,7 +252,8 @@ pub fn try_lock_file(path: &Path) -> Result<Option<File>> {
 /// fails with `busy` when it still does. The lock is released when the file is dropped, also
 /// when the process dies.
 pub fn lock_file_or_busy(path: &Path, wait: Option<Duration>, busy: &str) -> Result<File> {
-    lock_file_within(path, wait)?.ok_or_else(|| Error(busy.to_owned()))
+    lock_file_within(path, wait)?
+        .ok_or_else(|| Error::of(crate::core::error::ErrorKind::Conflict, busy))
 }
 
 /// [`try_lock_file`] polling for `wait` (`None`: one try) while another process holds the lock.
@@ -393,7 +394,7 @@ mod tests {
         assert!(try_lock_file(&path).unwrap().is_none());
         let started = Instant::now();
         let error = lock_file_or_busy(&path, Some(Duration::from_millis(100)), "busy now");
-        assert_eq!(error.unwrap_err().0, "busy now");
+        assert_eq!(error.unwrap_err().message, "busy now");
         assert!(started.elapsed() >= Duration::from_millis(100));
         drop(held);
         let again = lock_file_within(&path, Some(Duration::from_millis(100))).unwrap();
@@ -408,7 +409,11 @@ mod tests {
         let link = dir.path().join("link.json");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let error = read_json::<Map>(&link).unwrap_err();
-        assert!(error.0.contains("must be a regular file"), "{}", error.0);
+        assert!(
+            error.message.contains("must be a regular file"),
+            "{}",
+            error.message
+        );
         assert!(
             read_json::<Map>(&dir.path().join("none.json"))
                 .unwrap()
@@ -454,7 +459,7 @@ mod tests {
         let path = dir.path().join("identity");
         write_new(&path, b"one").unwrap();
         let error = write_new(&path, b"two").unwrap_err();
-        assert!(error.0.starts_with("create "), "{}", error.0);
+        assert!(error.message.starts_with("create "), "{}", error.message);
         assert_eq!(fs::read(&path).unwrap(), b"one");
     }
 

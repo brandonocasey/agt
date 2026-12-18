@@ -346,7 +346,9 @@ pub(super) fn check_run<'a>(target: &'a Target, check: &str) -> Result<&'a QaRun
         .qa_runs
         .iter()
         .find(|run| run.checks.iter().any(|known| known.id == check))
-        .ok_or_else(|| Error(format!("check {check} not found in target {}", target.key)))
+        .ok_or_else(|| {
+            Error::not_found_in(format!("check {check}"), format!("target {}", target.key))
+        })
 }
 
 pub(super) fn qa_author(
@@ -610,7 +612,7 @@ fn approve(ctx: &Ctx) -> Result<Value> {
         let run = target
             .qa_runs
             .last_mut()
-            .ok_or_else(|| Error("no QA run to approve".into()))?;
+            .ok_or_else(|| Error::new("no QA run to approve"))?;
         let approval = QaApproval {
             head: head.clone(),
             approved_at: now.to_owned(),

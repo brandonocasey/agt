@@ -14,7 +14,7 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::core::error::Error;
+use crate::core::error::{Error, ErrorKind};
 use crate::forge::service::Request;
 
 pub use api::CliTransport;
@@ -35,6 +35,8 @@ pub struct TransportError {
     /// The HTTP status when the host answered, else `None` (the tool or network failed).
     pub status: Option<u16>,
     pub message: String,
+    /// The tool ran past its time limit.
+    pub timed_out: bool,
 }
 
 impl TransportError {
@@ -42,6 +44,7 @@ impl TransportError {
         Self {
             status: None,
             message: message.into(),
+            timed_out: false,
         }
     }
 
@@ -62,7 +65,15 @@ impl fmt::Display for TransportError {
 
 impl From<TransportError> for Error {
     fn from(error: TransportError) -> Self {
-        Self(error.message)
+        let kind = match error.status {
+            _ if error.timed_out => ErrorKind::Timeout,
+            Some(404) => ErrorKind::NotFound,
+            Some(409) => ErrorKind::Conflict,
+            Some(401 | 403) => ErrorKind::Refused,
+            Some(408) => ErrorKind::Timeout,
+            _ => ErrorKind::Other,
+        };
+        Error::of(kind, error.message)
     }
 }
 
@@ -92,6 +103,6 @@ impl dyn Transport + '_ {
 
 impl From<Error> for TransportError {
     fn from(error: Error) -> Self {
-        Self::new(error.0)
+        Self::new(error.message)
     }
 }

@@ -119,7 +119,7 @@ fn require_directory(path: &Path) -> Result<()> {
         Ok(meta) if !meta.is_dir() => fail(format!("{} must be a plain directory", path.display())),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(crate::core::error::Error(format!(
+        Err(error) => Err(crate::core::error::Error::new(format!(
             "stat {}: {error}",
             path.display()
         ))),

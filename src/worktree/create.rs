@@ -296,7 +296,7 @@ fn finish(dir: &Path, branch: Option<&str>, mut value: Value) -> Result<Value> {
             ]) {
                 warnings.push(format!(
                     "submodule {path} not initialized offline; run `git submodule update --init` online: {}",
-                    error.0.lines().last().unwrap_or_default()
+                    error.message.lines().last().unwrap_or_default()
                 ));
             }
         }

@@ -316,7 +316,7 @@ impl Github {
                 subject: vec![Var::typed("number", number.to_string())],
                 root: "/data/repository/pullRequest",
                 contexts: "/commits/nodes/0/commit/statusCheckRollup/contexts",
-                not_found: format!("{repo}#{number} was not found"),
+                not_found: format!("{repo}#{number} not found"),
             },
         )?;
         Ok(Pull {
@@ -341,7 +341,7 @@ impl Github {
                 subject: vec![Var::text("sha", sha)],
                 root: "/data/repository/object",
                 contexts: "/statusCheckRollup/contexts",
-                not_found: format!("{repo}@{sha} was not found"),
+                not_found: format!("{repo}@{sha} not found"),
             },
         )?;
         if rollup.root.typename.as_deref() != Some("Commit") {

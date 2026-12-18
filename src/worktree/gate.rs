@@ -384,7 +384,7 @@ fn advertised_tags(gitdir: &Path) -> Result<Vec<(String, String)>> {
         .lines()
         .find(|name| *name == "origin")
         .or_else(|| remotes.lines().next())
-        .ok_or_else(|| crate::core::error::Error("it has no remote".to_owned()))?;
+        .ok_or_else(|| crate::core::error::Error::new("it has no remote"))?;
     let dir = gitdir.to_string_lossy();
     let output = Repo::at(gitdir).git_within(
         &at_gitdir(&dir, &["ls-remote", "--tags", remote]),
@@ -480,7 +480,7 @@ fn commits_held(name: &str, gitdir: &Path, elsewhere: &[PathBuf], online: bool) 
                         .filter_map(|tip| tip.commit.clone()),
                 );
             }
-            Err(error) => failure = format!(" (the remote could not tell: {})", error.0),
+            Err(error) => failure = format!(" (the remote could not tell: {})", error.message),
         }
     }
     let Some(reference) = leads_to_unheld(&kept, &not)? else {

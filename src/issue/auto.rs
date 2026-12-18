@@ -30,7 +30,7 @@ pub fn sync_stale(
     let destinations = match trackers::destinations(&policy.config, repo, filter, true) {
         Ok(destinations) => destinations,
         Err(error) => {
-            auto::skipped(&error.0);
+            auto::skipped(&error.message);
             return Ok(());
         }
     };
@@ -79,7 +79,7 @@ enum Stop {
 }
 
 fn sync_one(store: &Store, configured: &Tracker, dir: &std::path::Path) -> Result<(), Stop> {
-    let busy = |why: &str| Stop::Busy(Error(why.into()));
+    let busy = |why: &str| Stop::Busy(Error::new(why));
     let _locks = auto::lock_for_sync(
         store,
         dir,
@@ -192,10 +192,10 @@ pub fn push_changed(
             for name in index.family(&issue.doc_name()) {
                 let parent = store
                     .load_doc::<crate::store::issues::Issue>(&source.dir, &name)?
-                    .ok_or_else(|| Error(format!("issue {name} vanished")))?;
+                    .ok_or_else(|| Error::new(format!("issue {name} vanished")))?;
                 target = Some(attach(store, configured, &source, &parent)?);
             }
-            target.ok_or_else(|| Error("changed issue vanished".into()))?
+            target.ok_or_else(|| Error::new("changed issue vanished"))?
         } else {
             let all = config.trackers_for(repo, Kind::Issues)?;
             let mut pushes = false;

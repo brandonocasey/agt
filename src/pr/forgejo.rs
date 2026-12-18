@@ -115,7 +115,7 @@ pub fn create(t: &dyn Transport, repo: &str, new: &NewPr) -> Result<u64> {
     let created = t.json(&Request::rest(Method::Post, base(repo), Some(body)))?;
     created["number"]
         .as_u64()
-        .ok_or_else(|| Error("Forgejo did not return the new pull request's number".into()))
+        .ok_or_else(|| Error::new("Forgejo did not return the new pull request's number"))
 }
 
 pub fn update(t: &dyn Transport, repo: &str, current: &Pr, changes: &Changes) -> Result<()> {

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::Args;
 use serde::Serialize;
@@ -14,10 +15,11 @@ use super::prices::Prices;
 use super::spend::{SessionCost, session_cost};
 use crate::core::agents::{self, CodexProc};
 use crate::core::clock;
+use crate::core::duration;
 use crate::core::error::{Result, ctx};
 use crate::core::harness::Harness;
 use crate::core::local;
-use crate::core::output::{Output, write_stdout};
+use crate::core::output::{self, Output, write_stdout};
 use crate::core::parallel::{parallel, workers};
 use crate::core::transcripts::json::{SHORT_ID, head};
 use crate::core::transcripts::{codex_sessions, session_files};
@@ -37,15 +39,12 @@ use crate::git::Repo;
 /// `new_prompt`) and `ended` (a session's process is gone).
 #[derive(Args)]
 pub struct Cli {
-    /// Print rows as JSON.
-    #[arg(long)]
-    json: bool,
     /// Print an event line when a session is blocked, unblocked or ended, until interrupted.
-    #[arg(long, conflicts_with = "json")]
+    #[arg(long)]
     watch: bool,
-    /// Seconds between polls.
-    #[arg(long, default_value_t = 5, requires = "watch")]
-    interval: u64,
+    /// Time between polls: `90s`, `5m`, `1h` or plain seconds.
+    #[arg(long, default_value = "5s", value_parser = duration::parse_positive, requires = "watch")]
+    interval: Duration,
     /// Stop after this many polls.
     #[arg(long, hide = true, requires = "watch")]
     max_polls: Option<u64>,
@@ -124,7 +123,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             std::cmp::Reverse(row.status_secs),
         )
     });
-    if cli.json {
+    if output::json_mode() {
         return Ok(Output::Json(json!({ "agents": rows })));
     }
     Ok(Output::Text(render(&rows, &home)))
@@ -367,7 +366,7 @@ impl Costs {
         }
         let prices = self
             .prices
-            .get_or_insert_with(|| Prices::load().map_err(|error| error.0));
+            .get_or_insert_with(|| Prices::load().map_err(|error| error.message));
         let spend = match prices {
             Ok(prices) => Ok(into_spend(session_cost(found, prices))),
             Err(error) => Err(error.clone()),

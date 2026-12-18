@@ -37,11 +37,11 @@ impl Gitlab {
                 .pointer("/workItemType/name")
                 .and_then(Value::as_str)
                 .filter(|kind| !kind.is_empty())
-                .ok_or_else(|| Error("GitLab work item has no type".into()))?;
+                .ok_or_else(|| Error::new("GitLab work item has no type"))?;
             result.task = kind == "Task";
             let widgets = item["widgets"]
                 .as_array()
-                .ok_or_else(|| Error("GitLab work item has no hierarchy widget".into()))?;
+                .ok_or_else(|| Error::new("GitLab work item has no hierarchy widget"))?;
             let Some(widget) = widgets.iter().find(|widget| widget["type"] == "HIERARCHY") else {
                 if !matches!(kind, "Issue" | "Task") && !pager.started() {
                     return Ok(Some(result));
@@ -56,7 +56,7 @@ impl Gitlab {
             let children = widget
                 .pointer("/children/nodes")
                 .and_then(Value::as_array)
-                .ok_or_else(|| Error("GitLab hierarchy has no children list".into()))?;
+                .ok_or_else(|| Error::new("GitLab hierarchy has no children list"))?;
             for child in children {
                 result.children.push(work_item_key(child)?);
             }
@@ -74,7 +74,7 @@ impl Gitlab {
     ) -> Result<Request> {
         let child = self
             .hierarchy_page(subject)?
-            .ok_or_else(|| Error("GitLab child is no longer available".into()))?;
+            .ok_or_else(|| Error::new("GitLab child is no longer available"))?;
         if child.pointer("/workItemType/name").and_then(Value::as_str) != Some("Task") {
             return fail(
                 "GitLab children must be Tasks; convert the Issue to a Task on GitLab, then run `agt issue sync`",
@@ -82,12 +82,12 @@ impl Gitlab {
         }
         let id = child["id"]
             .as_str()
-            .ok_or_else(|| Error("GitLab work item has no id".into()))?;
+            .ok_or_else(|| Error::new("GitLab work item has no id"))?;
         let mut vars = vec![Var::text("child", id)];
         if let Some(parent) = parent {
             let parent = self
                 .hierarchy_page(parent_subject(parent, subject.repo)?)?
-                .ok_or_else(|| Error("GitLab parent is no longer available".into()))?;
+                .ok_or_else(|| Error::new("GitLab parent is no longer available"))?;
             if parent.pointer("/workItemType/name").and_then(Value::as_str) != Some("Issue") {
                 return fail("a GitLab Task needs an Issue as its parent");
             }
@@ -95,7 +95,7 @@ impl Gitlab {
                 "parent",
                 parent["id"]
                     .as_str()
-                    .ok_or_else(|| Error("GitLab parent has no id".into()))?,
+                    .ok_or_else(|| Error::new("GitLab parent has no id"))?,
             ));
         } else {
             vars.push(Var::typed("parent", "null"));
@@ -118,7 +118,7 @@ fn work_item(response: &Value) -> Result<Option<Value>> {
     let nodes = response
         .pointer("/data/project/workItems/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| Error("GitLab returned no work items list".into()))?;
+        .ok_or_else(|| Error::new("GitLab returned no work items list"))?;
     Ok(nodes.first().cloned())
 }
 
@@ -127,12 +127,12 @@ fn work_item_key(item: &Value) -> Result<String> {
         .pointer("/project/fullPath")
         .and_then(Value::as_str)
         .filter(|repo| !repo.is_empty())
-        .ok_or_else(|| Error("GitLab related work item has no project".into()))?;
+        .ok_or_else(|| Error::new("GitLab related work item has no project"))?;
     let iid = item["iid"]
         .as_str()
         .and_then(|iid| iid.parse::<u64>().ok())
         .or_else(|| item["iid"].as_u64())
         .filter(|iid| *iid > 0)
-        .ok_or_else(|| Error("GitLab related work item has no iid".into()))?;
+        .ok_or_else(|| Error::new("GitLab related work item has no iid"))?;
     Ok(format!("{}#{iid}", repo.to_ascii_lowercase()))
 }

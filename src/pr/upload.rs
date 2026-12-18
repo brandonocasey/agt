@@ -41,8 +41,9 @@ impl Image {
         let shown = given.display();
         // An absolute path also keeps glab from reading stdin for a file named `-`. A symlink
         // keeps its own name, which names the upload and decides its type.
-        let path = path::absolute(given).map_err(|error| Error(format!("{shown}: {error}")))?;
-        let meta = fs::metadata(&path).map_err(|error| Error(format!("{shown}: {error}")))?;
+        let path =
+            path::absolute(given).map_err(|error| Error::new(format!("{shown}: {error}")))?;
+        let meta = fs::metadata(&path).map_err(|error| Error::new(format!("{shown}: {error}")))?;
         if !meta.is_file() {
             return fail(format!("{shown} is not a file"));
         }
@@ -109,7 +110,10 @@ pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
                     output::print(Output::Json(Value::Array(done)))?;
                 }
                 // The cause comes first, with the login or install hint it carries.
-                return fail(format!("{}\nupload of {} failed", error.0, image.name));
+                return fail(format!(
+                    "{}\nupload of {} failed",
+                    error.message, image.name
+                ));
             }
         }
     }

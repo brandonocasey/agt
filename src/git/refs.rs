@@ -31,7 +31,7 @@ impl Repo {
     pub fn head(&self) -> Result<String> {
         self.remember_head()?;
         self.ref_fact(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?
-            .ok_or_else(|| Error("repository has no commits".into()))
+            .ok_or_else(|| Error::new("repository has no commits"))
     }
 
     /// The object `spec` names, `None` when it does not exist.
@@ -41,7 +41,7 @@ impl Repo {
 
     pub fn commit(&self, rev: &str) -> Result<String> {
         self.verify(&format!("{rev}^{{commit}}"))?
-            .ok_or_else(|| Error(format!("unknown commit: {rev}")))
+            .ok_or_else(|| Error::new(format!("unknown commit: {rev}")))
     }
 
     /// The first line of the message of `commit`.
@@ -268,7 +268,7 @@ impl Repo {
         roots
             .first()
             .map(|root| (*root).to_owned())
-            .ok_or_else(|| Error(format!("no root commit for {head}")))
+            .ok_or_else(|| Error::new(format!("no root commit for {head}")))
     }
 
     /// Missing objects count as "not an ancestor", since stored commits may have been collected.
@@ -288,7 +288,7 @@ impl Repo {
         let count = self.git(&["rev-list", "--count", "--end-of-options", &range])?;
         count
             .parse()
-            .map_err(|_| Error(format!("git rev-list --count printed {count}")))
+            .map_err(|_| Error::new(format!("git rev-list --count printed {count}")))
     }
 
     pub fn object_exists(&self, spec: &str) -> Result<bool> {

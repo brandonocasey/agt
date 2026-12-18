@@ -288,7 +288,7 @@ fn reapply_sparse(
             }
             warnings.push(format!(
                 "could not reapply the sparse checkout ({}); the worktree is a full checkout, the saved patterns are in {}",
-                error.0,
+                error.message,
                 kept.display()
             ));
             false
@@ -308,7 +308,7 @@ fn disable_inherited(repo: &Repo, warnings: &mut Vec<String>) {
     if let Err(error) = repo.git(&["sparse-checkout", "disable"]) {
         warnings.push(format!(
             "could not turn off the sparse checkout inherited from the main checkout ({})",
-            error.0
+            error.message
         ));
     }
 }
@@ -366,7 +366,7 @@ fn restage_deletions(repo: &Repo, deleted: &[Vec<u8>], warnings: &mut Vec<String
     if let Err(error) = attempt() {
         warnings.push(format!(
             "could not stage again the deletions outside the sparse checkout ({})",
-            error.0
+            error.message
         ));
     }
 }

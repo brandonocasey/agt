@@ -175,7 +175,7 @@ fn newer_version_is_refused_with_an_upgrade_hint() {
     let error = read_target(&path, Namespace::Reviews.schema())
         .err()
         .unwrap()
-        .0;
+        .message;
     assert!(error.contains("newer"), "{error}");
     assert!(error.contains("upgrade agt"), "{error}");
     assert!(
@@ -253,7 +253,7 @@ fn writing_refuses_to_drop_unknown_fields() {
     let error = read_target_for_write(&path, Namespace::Reviews.schema())
         .err()
         .unwrap()
-        .0;
+        .message;
     assert!(error.contains("from_the_future"), "{error}");
     let mut document = stored(VERSION.into());
     document["runs"] = json!([]);
@@ -305,7 +305,7 @@ fn each_namespace_refuses_a_newer_schema_version() {
         let newer = stored(u64::from(namespace.schema().version) + 1);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("k.json"), newer.to_string()).unwrap();
-        let error = store.load(&dir, "k").err().unwrap().0;
+        let error = store.load(&dir, "k").err().unwrap().message;
         assert!(error.contains("upgrade agt"), "{namespace:?}: {error}");
     }
 }

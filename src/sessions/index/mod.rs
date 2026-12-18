@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Result, ctx, fail};
+use crate::core::error::{Error, Result, ctx};
 use crate::core::json_keys::snake_case_keys;
 use crate::core::local::{error_code, lock_file_or_busy};
 use crate::core::output::Output;
@@ -270,7 +270,7 @@ fn index_sessions(options: &SearchArgs, session: Option<&str>) -> Result<Indexed
             Err(error) => {
                 coverage.unreadable.push(Unreadable {
                     source: file.clone(),
-                    error: error.0,
+                    error: error.message,
                 });
                 continue;
             }
@@ -336,7 +336,7 @@ fn resolve(indexed: &Indexed, session: &str) -> Result<Output> {
             "{}",
             json!({ "coverage": coverage_value(&indexed.coverage)? })
         );
-        return fail(format!("session {session} was not found"));
+        return Err(Error::not_found(format!("session {session}")));
     };
     let sources = unique(turns.iter().flat_map(|merged| merged.sources.clone()));
     Ok(Output::Json(json!({

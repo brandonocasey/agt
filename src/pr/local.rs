@@ -39,7 +39,7 @@ pub struct Local<'a> {
 impl<'a> Local<'a> {
     pub fn new(repo: &'a Repo, gates: &'a dyn Gates) -> Result<Self> {
         let common = fs::canonicalize(repo.common_dir()?)
-            .map_err(|error| Error(format!("resolve the git directory: {error}")))?;
+            .map_err(|error| Error::new(format!("resolve the git directory: {error}")))?;
         Ok(Self {
             repo,
             gates,
@@ -50,14 +50,14 @@ impl<'a> Local<'a> {
     /// The local default branch, found from local refs only.
     fn target(&self) -> Result<String> {
         self.repo.local_default_branch()?.ok_or_else(|| {
-            Error("no local default branch: the repository has none of main, master or init.defaultBranch yet".into())
+            Error::new("no local default branch: the repository has none of main, master or init.defaultBranch yet")
         })
     }
 
     fn tip(&self, branch: &str) -> Result<String> {
         self.repo
             .branch_tip(branch)?
-            .ok_or_else(|| Error(format!("no local branch {branch}")))
+            .ok_or_else(|| Error::new(format!("no local branch {branch}")))
     }
 
     /// The PR of `branch` against `target` at `target_tip`, with its messages as body.
@@ -287,9 +287,8 @@ impl Provider for Local<'_> {
         let me = if filter.mine {
             let name = self.repo.user_name()?;
             Some(name.ok_or_else(|| {
-                Error(
-                    "--mine needs an author name: set one with `git config user.name <name>`"
-                        .into(),
+                Error::new(
+                    "--mine needs an author name: set one with `git config user.name <name>`",
                 )
             })?)
         } else {

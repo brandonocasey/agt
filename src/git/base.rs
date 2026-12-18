@@ -29,12 +29,12 @@ pub fn candidates(repo: &Repo, flag: &str, known: Option<&Candidate>) -> Result<
             found.push(known.clone());
             continue;
         }
-        let named = |error: Error| Error(format!("remote {remote}: {error}"));
+        let named = |error: Error| Error::new(format!("remote {remote}: {error}"));
         let heads = repo
             .git(&["ls-remote", "--symref", remote, "HEAD"])
             .map_err(named)?;
         let branch = symref_default_branch(&heads)
-            .ok_or_else(|| Error(format!("remote {remote}: no default branch advertised")))?;
+            .ok_or_else(|| Error::new(format!("remote {remote}: no default branch advertised")))?;
         let commit = repo
             .fetch_commit(remote, &format!("refs/heads/{branch}"))
             .map_err(named)?;
