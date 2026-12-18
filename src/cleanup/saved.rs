@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::Only;
 use super::plan::{Action, Item, Plan};
 use crate::core::clock;
-use crate::core::error::{Error, Result, ctx, fail};
+use crate::core::error::{Error, Result, ctx, fail, usage};
 use crate::core::local;
 use crate::core::random;
 use crate::worktree::cleanup::{Row, Rows, Scope, not_in_plan};
@@ -78,7 +78,7 @@ fn plan_path(id: &str) -> Result<PathBuf> {
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
     if !well_formed {
-        return fail(format!("{id} is not a cleanup plan id"));
+        return usage(format!("{id} is not a cleanup plan id"));
     }
     Ok(plans_dir()?.join(format!("{id}.json")))
 }

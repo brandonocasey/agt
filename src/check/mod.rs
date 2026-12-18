@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::core::clock;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, usage};
 use crate::core::hash::sha256_hex;
 use crate::core::output::Output;
 use crate::git::Repo;
@@ -95,14 +95,14 @@ pub fn run(cli: Cli) -> Result<Output> {
         command,
     } = cli.command;
     if name.trim().is_empty() {
-        return fail("--name must not be empty");
+        return usage("--name must not be empty");
     }
     let argv = command
         .iter()
         .map(|arg| {
             arg.to_str()
                 .map(str::to_owned)
-                .ok_or_else(|| crate::core::error::Error::new("command arguments must be UTF-8"))
+                .ok_or_else(|| crate::core::error::Error::usage("command arguments must be UTF-8"))
         })
         .collect::<Result<Vec<_>>>()?;
     let repo = Repo::discover()?;

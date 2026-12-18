@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{Repo, range, text};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 
 fn verify_args(spec: &str) -> [&str; 5] {
     ["rev-parse", "--verify", "--quiet", "--end-of-options", spec]
@@ -108,7 +108,7 @@ impl Repo {
     /// [`Self::default_branch_ref`].
     pub fn default_branch(&self, explicit: Option<&str>) -> Result<String> {
         self.find_default_branch(explicit)?.map_or_else(
-            || fail("cannot find the default branch; pass --default-branch <ref>"),
+            || usage("cannot find the default branch; pass --default-branch <ref>"),
             Ok,
         )
     }

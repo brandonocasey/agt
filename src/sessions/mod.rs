@@ -226,7 +226,7 @@ fn scope(common: Common, files: Vec<String>) -> Result<Scope> {
     for file in &files {
         match std::fs::metadata(file) {
             Ok(metadata) if metadata.is_file() => {}
-            Ok(_) => return fail(format!("read {file}: not a file; --root takes a directory")),
+            Ok(_) => return usage(format!("read {file}: not a file; --root takes a directory")),
             Err(error) => return fail(format!("read {file}: {error}")),
         }
     }

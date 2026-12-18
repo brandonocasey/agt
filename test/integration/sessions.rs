@@ -299,7 +299,7 @@ fn bad_input_fails_with_a_reason() {
     assert_eq!(code, Some(6));
     assert!(err.contains("read /nonexistent/run.jsonl"), "{err}");
     let (code, _, err) = run(sessions(&env, &["cost", "projects"]));
-    assert_eq!(code, Some(6));
+    assert_eq!(code, Some(2));
     assert!(
         err.contains("not a file; --root takes a directory"),
         "{err}"

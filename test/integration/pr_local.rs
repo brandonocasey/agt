@@ -41,11 +41,23 @@ fn ok(env: &Env, args: &[&str]) -> Value {
 }
 
 /// The stderr of a command that failed with status 1.
+#[track_caller]
 fn err(env: &Env, args: &[&str]) -> String {
+    failed_with(env, 6, args)
+}
+
+/// The error of a command line agt rejects: exit 2.
+#[track_caller]
+fn usage_err(env: &Env, args: &[&str]) -> String {
+    failed_with(env, 2, args)
+}
+
+#[track_caller]
+fn failed_with(env: &Env, code: i32, args: &[&str]) -> String {
     let output = local(env, args);
     assert_eq!(
         output.status.code(),
-        Some(6),
+        Some(code),
         "agt pr --local {args:?} should fail: {}",
         output.stdout_text()
     );
@@ -177,9 +189,19 @@ fn state(env: &Env) -> String {
 }
 
 /// Runs a merge that must fail. Checks that no ref, head or work tree changed.
+#[track_caller]
 fn refused(env: &Env, args: &[&str]) -> String {
     let before = state(env);
     let message = err(env, args);
+    assert_eq!(state(env), before, "{message}");
+    message
+}
+
+/// Like `refused`, for a command line agt rejects: exit 2.
+#[track_caller]
+fn refused_usage(env: &Env, args: &[&str]) -> String {
+    let before = state(env);
+    let message = usage_err(env, args);
     assert_eq!(state(env), before, "{message}");
     message
 }
@@ -390,7 +412,7 @@ fn view_without_a_branch_reads_the_current_one_and_a_detached_head_needs_a_name(
     assert_eq!(ok(&env, &["view"])["head_branch"], "feat");
 
     git_ok(&env, &env.repo, &["switch", "-q", "--detach"]);
-    assert!(err(&env, &["view"]).contains("HEAD is detached"));
+    assert!(usage_err(&env, &["view"]).contains("HEAD is detached"));
     assert_eq!(ok(&env, &["view", "feat"])["head_branch"], "feat");
     assert!(err(&env, &["view", "main"]).contains("is the local default branch"));
     assert!(err(&env, &["view", "missing"]).contains("local branch missing not found"));
@@ -836,7 +858,7 @@ fn the_merge_methods_that_create_commits_are_refused() {
     let env = setup();
     let sha = add_branch(&env, "feat", "b.txt", "b\n");
     for method in ["merge", "squash"] {
-        let message = refused(&env, &merge_args(&sha, "feat", &["--method", method]));
+        let message = refused_usage(&env, &merge_args(&sha, "feat", &["--method", method]));
         assert!(message.contains("creates no commit"), "{message}");
     }
 }

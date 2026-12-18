@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, usage};
 use crate::core::output::{self, Output};
 use crate::core::table::table;
 use crate::forge::auto::Offline;
@@ -53,9 +53,9 @@ impl Section {
 /// Refuses `NAME` or `--all` beside `--target`, `--range` or each other.
 pub(super) fn check_flags(pinned: bool, report: &ReportArgs) -> Result<()> {
     match (&report.name, report.all) {
-        (Some(_), true) => fail("--all lists every target and takes no NAME"),
-        (None, true) if pinned => fail("--all cannot be combined with --target or --range"),
-        (Some(_), false) if pinned => fail("NAME cannot be combined with --target or --range"),
+        (Some(_), true) => usage("--all lists every target and takes no NAME"),
+        (None, true) if pinned => usage("--all cannot be combined with --target or --range"),
+        (Some(_), false) if pinned => usage("NAME cannot be combined with --target or --range"),
         _ => Ok(()),
     }
 }

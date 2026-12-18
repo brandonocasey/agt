@@ -34,9 +34,22 @@ fn qa(env: &Env, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+#[track_caller]
 fn qa_fail(env: &Env, args: &[&str]) -> String {
     let output = exec(env, args);
     assert_eq!(output.status.code(), Some(6), "agt qa {args:?} should fail");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// Like `qa_fail`, for a command line agt rejects: exit 2.
+#[track_caller]
+fn qa_usage_fail(env: &Env, args: &[&str]) -> String {
+    let output = exec(env, args);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "agt qa {args:?} should exit 2"
+    );
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -123,7 +136,7 @@ fn an_open_finding_blocks_approval_until_resolved() {
     let run = start(&env, &["--model", "m1", "--harness", "claude-code"]);
     let k1 = check(&env, &run, "checkout", "pass", &[]);
     assert!(
-        qa_fail(
+        qa_usage_fail(
             &env,
             &["finding", "--check", &k1, "--type", "bug", "--body", "x"]
         )
@@ -183,7 +196,7 @@ fn qa_comments_are_edited_and_deleted_and_stay_qa() {
         .clone();
     assert_eq!(edited["comments"][1]["body"], "Yes, at 60.");
     assert_eq!(edited["comments"][1]["qa"], true);
-    let refused = qa_fail(&env, &["delete", &format!("{id}/c2")]);
+    let refused = qa_usage_fail(&env, &["delete", &format!("{id}/c2")]);
     assert!(refused.contains("needs --yes"), "{refused}");
     let deleted = qa(&env, &["delete", "--yes", &format!("{id}/c2")]);
     assert_eq!(deleted["thread_removed"], false);
@@ -284,7 +297,7 @@ fn resolve_default_replies_name_the_outcome() {
 fn show_finds_qa_runs_and_checks_and_ended_runs_take_no_checks() {
     let env = changed_branch();
     let run = start(&env, &["--env", "device=pixel"]);
-    assert!(qa_fail(&env, &["run", "start", "--env", "novalue"]).contains("key=value"));
+    assert!(qa_usage_fail(&env, &["run", "start", "--env", "novalue"]).contains("key=value"));
     let k1 = check(&env, &run, "share", "skipped", &["--steps", "tap share"]);
     let shown = qa(&env, &["show", &k1]);
     assert_eq!(shown["kind"], "check");

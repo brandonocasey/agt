@@ -191,7 +191,7 @@ fn pass_end_findings_record_verified_and_killed() {
         r#"{"type":"nit","path":"a.txt","line":1,"scenario":"Rename it."}"#,
     );
     assert_eq!(more["added"][0], format!("{run}.c1p1.r1.f1"));
-    let aliased = env.fail(
+    let aliased = env.usage_fail_with(
         &[
             "pass",
             "end",
@@ -229,7 +229,7 @@ fn pass_end_findings_record_verified_and_killed() {
             "relative",
         ),
     ] {
-        let error = env.fail(
+        let error = env.usage_fail_with(
             &[
                 "pass",
                 "end",
@@ -318,18 +318,18 @@ fn comment_and_reply() {
     let author = &replied["thread"]["comments"][1]["author"];
     assert_eq!(author["kind"], "agent");
     assert_eq!(author["model"], "gpt-6");
-    let bad = env.fail(
+    let bad = env.usage_fail_with(
         &[
             "reply", "h1", "--body", "x", "--author", "bob", "--model", "m",
         ],
         None,
     );
     assert!(bad.contains("drop the agent flags"), "{bad}");
-    let half = env.fail(&["reply", "h1", "--body", "x", "--model", "m"], None);
+    let half = env.usage_fail_with(&["reply", "h1", "--body", "x", "--model", "m"], None);
     assert!(half.contains("--harness"), "{half}");
 
     env.git(&["config", "user.name", ""]);
-    let anonymous = env.fail(&["comment", "--body", "x"], None);
+    let anonymous = env.usage_fail_with(&["comment", "--body", "x"], None);
     assert!(anonymous.contains("no author"), "{anonymous}");
 }
 
@@ -455,10 +455,10 @@ fn range_and_commit_targets() {
     assert_eq!(status["reviewed"], true);
     assert!(status["worktree"].is_null());
 
-    let symmetric = env.fail(&["--range", "main...HEAD", "status"], None);
+    let symmetric = env.usage_fail_with(&["--range", "main...HEAD", "status"], None);
     assert!(symmetric.contains("symmetric"), "{symmetric}");
     env.git(&["switch", "-q", "--detach", "HEAD"]);
-    let detached = env.fail(&["status", "--full"], None);
+    let detached = env.usage_fail_with(&["status", "--full"], None);
     assert!(detached.contains("HEAD is detached"), "{detached}");
 }
 
@@ -1330,7 +1330,7 @@ fn run_lookup_never_picks_another_branch_target() {
 #[test]
 fn failed_first_pass_leaves_no_run() {
     let env = Env::with_branch();
-    env.fail(&["pass", "start", "--kind", "fix-check"], None);
+    env.usage_fail_with(&["pass", "start", "--kind", "fix-check"], None);
     env.fail(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
         Some("not json"),
@@ -1399,7 +1399,7 @@ fn usage_and_time_are_recorded() {
         pass["pass"]["reviewers"][0]["usage"]["tool_uses"], 9,
         "{pass}"
     );
-    let error = env.fail(
+    let error = env.usage_fail_with(
         &[
             "pass",
             "end",

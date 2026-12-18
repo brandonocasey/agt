@@ -410,7 +410,7 @@ fn a_second_tracker_is_found_by_key_or_repo(fake: Fake) {
     let by_key = env.issue(&["--tracker", fake.tracker(), "list"]);
     assert_eq!(by_key["count"], 1);
     assert!(
-        env.issue_fail(&["--tracker", "nope/nope", "list"])
+        env.issue_usage_fail(&["--tracker", "nope/nope", "list"])
             .contains("no synced tracker matches nope/nope")
     );
 }

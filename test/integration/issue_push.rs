@@ -980,11 +980,11 @@ fn a_local_issue_waits_for_tracker_when_every_remote_is_one() {
     assert_eq!(env.issue_files(), before);
     // Two remotes are two destinations: nothing is sent until one is named.
     assert!(
-        env.issue_fail(&["push", "--dry-run"])
+        env.issue_usage_fail(&["push", "--dry-run"])
             .contains("several issue destinations")
     );
     assert!(
-        env.issue_fail(&["push"])
+        env.issue_usage_fail(&["push"])
             .contains("several issue destinations")
     );
     assert!(
@@ -1056,7 +1056,7 @@ fn empty_local_tracker_does_not_require_an_attachment_destination() {
     assert_eq!(env.forge_writes(gitlab), gitlab_writes_before);
     env.issue(&["create", "--title", "Still pending"]);
     assert!(
-        env.issue_fail(&["push"])
+        env.issue_usage_fail(&["push"])
             .contains("several issue destinations")
     );
 }

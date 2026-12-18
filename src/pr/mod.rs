@@ -25,7 +25,7 @@ use self::local::Local;
 use self::provider::{At, Filter, NewPr, Outcome, Provider};
 use self::remote::Remote;
 use crate::core::config::Config;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::output::{self, Output, TIMED_OUT};
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
@@ -348,7 +348,7 @@ fn branch_of(repo: &Repo, branch: Option<String>) -> Result<String> {
         Some(branch) => Ok(branch),
         None => repo
             .current_branch()?
-            .ok_or_else(|| Error::new("HEAD is detached; pass --branch or a number")),
+            .ok_or_else(|| Error::usage("HEAD is detached; pass --branch or a number")),
     }
 }
 
@@ -459,7 +459,7 @@ fn execute(
                 Some(base) => base,
                 None => {
                     let full = repo.find_default_branch(None)?.ok_or_else(|| {
-                        Error::new("cannot find the default branch; pass --base <branch>")
+                        Error::usage("cannot find the default branch; pass --base <branch>")
                     })?;
                     crate::git::branch_name(&full).to_owned()
                 }
@@ -564,7 +564,7 @@ fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<
     provider.allow_write("agt pr update")?;
     no_text(provider, "update")?;
     if changes.is_empty() {
-        return fail(
+        return usage(
             "nothing to update: pass --title, --body, --base, --add-label, --remove-label or --draft",
         );
     }

@@ -7,7 +7,7 @@ mod pushed;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, usage};
 use crate::core::output::{Output, RUNTIME_ERROR};
 use crate::forge::auto::Offline;
 use crate::git::Repo;
@@ -134,7 +134,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 fn branch_of(repo: &Repo, branch: Option<String>) -> Result<String> {
     match branch.or(repo.current_branch()?) {
         Some(branch) => Ok(branch),
-        None => fail("HEAD is detached; name a branch"),
+        None => usage("HEAD is detached; name a branch"),
     }
 }
 

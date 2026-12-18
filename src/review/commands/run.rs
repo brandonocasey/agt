@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Error, Result, ctx, fail};
+use crate::core::error::{Error, Result, ctx, fail, usage};
 use crate::core::harness::Identity;
 use crate::core::local::read_source;
 use crate::git::CommitInfo;
@@ -233,7 +233,7 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
         let id = match input.id {
             Some(id) => {
                 if !is_reviewer_id(&id) {
-                    return fail(format!(
+                    return usage(format!(
                         "reviewer id must be lowercase letters, digits and hyphens, starting with a letter, such as r1, w1, manual or fix: {id}"
                     ));
                 }
@@ -245,7 +245,7 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
             }
         };
         if reviewers.iter().any(|reviewer| reviewer.id == id) {
-            return fail(format!("reviewer {id} is listed twice"));
+            return usage(format!("reviewer {id} is listed twice"));
         }
         let earlier = known.iter().rev().find(|reviewer| reviewer.id == id);
         let identity = Identity {
@@ -259,10 +259,10 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
             earlier.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()),
         );
         if identity.model.is_none() {
-            return fail(format!("reviewer {id} needs a model"));
+            return usage(format!("reviewer {id} needs a model"));
         }
         if identity.harness.is_none() {
-            return fail(format!("reviewer {id} needs a harness"));
+            return usage(format!("reviewer {id} needs a harness"));
         }
         reviewers.push(Reviewer {
             identity: Identity {
@@ -397,7 +397,7 @@ pub(super) fn pass_dry_run(
     meta: &PassMeta,
 ) -> Result<Value> {
     if run_id.is_none() && kind != PassKind::Full {
-        return fail("--run is required unless --kind is full, which starts the run");
+        return usage("--run is required unless --kind is full, which starts the run");
     }
     if run_id.is_none() {
         meta.check_reviewers(&[])?;
@@ -813,7 +813,7 @@ pub(super) fn pass_end(
             .take()
             .or_else(|| reviewer.map(str::to_owned))
             .ok_or_else(|| {
-                Error::new(format!(
+                Error::usage(format!(
                     "finding {index}: no reviewer; add one or --reviewer"
                 ))
             })?;
@@ -966,7 +966,7 @@ pub(super) fn read_pass_input(source: &Path) -> Result<(Vec<FindingInput>, Vec<U
                 .keys()
                 .find(|key| *key != "findings" && *key != "usage")
             {
-                return fail(format!(
+                return usage(format!(
                     "unknown field {other}; expected findings and usage"
                 ));
             }

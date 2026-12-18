@@ -101,7 +101,7 @@ pub(super) fn destination<'a>(
 ) -> Result<&'a Tracker> {
     let targets = trackers::configured(trackers, filter)?;
     let [target] = targets.as_slice() else {
-        return crate::core::error::fail("several issue destinations; pass --tracker");
+        return crate::core::error::usage("several issue destinations; pass --tracker");
     };
     let target = *target;
     if !preview && target.push_mode() == Mode::Off {
@@ -123,7 +123,7 @@ fn attach(
     if let Some(parent) = &issue.fields.parent {
         let (parent_tracker, _) = trackers::find(store, None, parent)?;
         if parent_tracker.doc.forge.is_some() && parent_tracker.doc.key != target.doc.key {
-            return crate::core::error::fail(
+            return crate::core::error::usage(
                 "a child must publish to its parent's tracker; select that tracker with --tracker",
             );
         }

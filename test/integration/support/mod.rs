@@ -526,8 +526,15 @@ impl Env {
     }
 
     /// Runs a command that must fail with exit 6 and returns its stderr.
+    #[track_caller]
     pub fn fail(&self, args: &[&str], stdin: Option<&str>) -> String {
         self.fail_with(6, args, stdin)
+    }
+
+    /// Like `usage_fail`, with standard input.
+    #[track_caller]
+    pub fn usage_fail_with(&self, args: &[&str], stdin: Option<&str>) -> String {
+        self.fail_with(2, args, stdin)
     }
 
     /// Runs a command that must fail with exit 2 (usage) and returns its stderr.
@@ -535,12 +542,14 @@ impl Env {
         self.fail_with(2, args, None)
     }
 
+    #[track_caller]
     fn fail_with(&self, code: i32, args: &[&str], stdin: Option<&str>) -> String {
         let output = self.exec(args, stdin, &[]);
         assert_eq!(
             output.status.code(),
             Some(code),
-            "agt review {args:?} should exit {code}"
+            "agt review {args:?} should exit {code}: {}",
+            String::from_utf8_lossy(&output.stderr)
         );
         assert!(output.stdout.is_empty());
         String::from_utf8(output.stderr).unwrap()

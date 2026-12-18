@@ -1,6 +1,6 @@
 use clap::{Args, Subcommand, ValueEnum, value_parser};
 
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, usage};
 use crate::task::records::is_id;
 
 #[derive(Subcommand)]
@@ -28,7 +28,7 @@ impl Target {
         if is_id(&self.id) {
             Ok(self.id.clone())
         } else {
-            fail("id must match [a-z0-9][a-z0-9._-]{0,63}")
+            usage("id must match [a-z0-9][a-z0-9._-]{0,63}")
         }
     }
 }

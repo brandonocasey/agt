@@ -7,7 +7,7 @@ use std::path::{self, Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::provider::Provider;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::output::{self, Output};
 
 /// The image types both forges render, by lowercase file extension.
@@ -54,7 +54,7 @@ impl Image {
             path.to_str(),
             path.file_name().and_then(|name| name.to_str()),
         ) else {
-            return fail(format!("{shown} must have a UTF-8 path"));
+            return usage(format!("{shown} must have a UTF-8 path"));
         };
         let extension = Path::new(name)
             .extension()
@@ -64,7 +64,7 @@ impl Image {
         let Some((_, content_type)) = IMAGE_TYPES.iter().find(|(known, _)| *known == extension)
         else {
             let known: Vec<&str> = IMAGE_TYPES.iter().map(|(known, _)| *known).collect();
-            return fail(format!(
+            return usage(format!(
                 "{shown} is not an image type the forges render: use {}",
                 known.join(", ")
             ));

@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::core::clock;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::text::prefix;
 use crate::git::{CommitInfo, Repo};
 use crate::store::model::{Author, CommitPatch, Target, TargetKind, VERSION};
@@ -175,7 +175,7 @@ impl Ctx {
     pub(super) fn scope_for_range(&self, range: &str) -> Result<Scope> {
         let (kind, key, base, head) = match range.split_once("..") {
             Some((_, to)) if to.starts_with('.') => {
-                return fail("symmetric ranges (a...b) are not supported");
+                return usage("symmetric ranges (a...b) are not supported");
             }
             Some((from, to)) => {
                 let from = self.repo.commit(from)?;
@@ -215,10 +215,9 @@ impl Ctx {
     /// Finds the branch's target: first one with the same reflog birth, then the exact key, then
     /// an older target this branch continues; otherwise a new target.
     pub(super) fn scope_for_branch(&self) -> Result<Scope> {
-        let branch = self
-            .repo
-            .current_branch()?
-            .ok_or_else(|| Error::new("HEAD is detached; pass --range <rev> or --target <key>"))?;
+        let branch = self.repo.current_branch()?.ok_or_else(|| {
+            Error::usage("HEAD is detached; pass --range <rev> or --target <key>")
+        })?;
         let head = self.repo.head()?;
         self.scope_of_branch(branch, head)
     }

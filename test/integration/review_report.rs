@@ -30,8 +30,16 @@ fn success(output: &Output) -> Value {
 }
 
 /// The error text of a command that must fail.
+#[track_caller]
 fn failure(output: &Output) -> String {
     assert_eq!(output.status.code(), Some(6), "should fail");
+    output.stderr_text()
+}
+
+/// The error text of a command line agt rejects: exit 2.
+#[track_caller]
+fn usage_failure(output: &Output) -> String {
+    assert_eq!(output.status.code(), Some(2), "should be a usage error");
     output.stderr_text()
 }
 
@@ -235,7 +243,7 @@ fn a_branch_and_a_worktree_name_the_same_target() {
 
     let error = env.fail(&["status", "nowhere"], None);
     assert!(error.contains("nowhere is no known"), "{error}");
-    let error = env.fail(&["status", "feat", "--target", "x"], None);
+    let error = env.usage_fail_with(&["status", "feat", "--target", "x"], None);
     assert!(error.contains("cannot be combined"), "{error}");
 }
 
@@ -411,7 +419,7 @@ fn the_offline_summary_uses_stored_reviews() {
 #[test]
 fn all_takes_no_name_and_no_target() {
     let (env, _, _) = reviewed();
-    let error = failure(&agt(&env, &["status"], &["--all", "feat"], &[]));
+    let error = usage_failure(&agt(&env, &["status"], &["--all", "feat"], &[]));
     assert!(error.contains("--all"), "{error}");
 }
 
@@ -568,7 +576,7 @@ fn a_pull_does_not_take_a_target_that_holds_another_review() {
 #[test]
 fn sync_refuses_all_and_status_target_conflicts_with_range() {
     let (env, _, _) = reviewed_on(Env::with_branch());
-    let error = failure(&agt(&env, &["status"], &["--all", "--sync"], &[]));
+    let error = usage_failure(&agt(&env, &["status"], &["--all", "--sync"], &[]));
     assert!(error.contains("--all"), "{error}");
     let output = agt(
         &env,
@@ -658,7 +666,7 @@ fn sync_refuses_another_branch_target_without_a_pr() {
         // Naming the tracker never lifts the guard.
         &["review", "--target", &key, "sync", "--remote", "origin"],
     ] {
-        let error = failure(&agt(&env, command, &[], &[]));
+        let error = usage_failure(&agt(&env, command, &[], &[]));
         assert!(
             error.contains("has no PR/MR and is not the current branch's"),
             "{error}"
@@ -765,7 +773,7 @@ fn a_name_and_target_conflict_is_refused_before_the_sync() {
     let env = &setup.env;
     github::sync_fixtures(&setup);
     let key = top(env, &["--json"])["target"].as_str().unwrap().to_owned();
-    let error = failure(&agt(
+    let error = usage_failure(&agt(
         env,
         &["status"],
         &["42", "--target", &key, "--sync"],

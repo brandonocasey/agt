@@ -73,7 +73,8 @@ fn close_with_a_reason_only_where_the_service_takes_one(fake: Fake) {
         let shown = env.issue(&["edit", "1", "--state", "closed", "--reason", "not-planned"]);
         assert_eq!(shown["reason"], "not_planned");
     } else {
-        let error = env.issue_fail(&["edit", "1", "--state", "closed", "--reason", "completed"]);
+        let error =
+            env.issue_usage_fail(&["edit", "1", "--state", "closed", "--reason", "completed"]);
         assert!(error.contains("takes no close reason"), "{error}");
         assert_eq!(
             env.issue(&["edit", "1", "--state", "closed"])["state"],
@@ -186,7 +187,7 @@ fn link_comment_queues_a_comment_and_a_local_link_once(fake: Fake) {
         .replace("github.com", "git.example.com")
         .replace("gitlab.com", "git.example.com")
         .replace("codeberg.org", "git.example.com");
-    let error = env.issue_fail(&["link", "1", "--pr", &elsewhere, "--comment"]);
+    let error = env.issue_usage_fail(&["link", "1", "--pr", &elsewhere, "--comment"]);
     assert!(error.contains("not on the tracker's host"), "{error}");
 }
 
@@ -230,7 +231,7 @@ fn create_queues_a_local_issue_that_takes_more_changes(fake: Fake) {
 fn queue_commands_reject_bad_input(fake: Fake) {
     let env = synced(fake, &[issue()]);
     assert!(
-        env.issue_fail(&["comment", "1", "  "])
+        env.issue_usage_fail(&["comment", "1", "  "])
             .contains("comment must not be empty")
     );
     assert!(
@@ -238,11 +239,11 @@ fn queue_commands_reject_bad_input(fake: Fake) {
             .contains("issue 9 not found")
     );
     assert!(
-        env.issue_fail(&["edit", "1", "--title", ""])
+        env.issue_usage_fail(&["edit", "1", "--title", ""])
             .contains("title must not be empty")
     );
     assert!(
-        env.issue_fail(&["edit", "1"])
+        env.issue_usage_fail(&["edit", "1"])
             .contains("edit needs a change")
     );
     assert!(
@@ -254,11 +255,14 @@ fn queue_commands_reject_bad_input(fake: Fake) {
             .contains("--pr")
     );
     let long = "x".repeat(70_000);
-    assert!(env.issue_fail(&["comment", "1", &long]).contains("exceeds"));
+    assert!(
+        env.issue_usage_fail(&["comment", "1", &long])
+            .contains("exceeds")
+    );
     let two = Env::new();
     two.write_config(&format!("{}\n{}", fake.config(false), other_tracker(fake)));
     assert_eq!(two.issue(&["create", "--title", "T"])["tracker"], "local");
-    let error = two.issue_fail(&["create", "--tracker", "absent", "--title", "T"]);
+    let error = two.issue_usage_fail(&["create", "--tracker", "absent", "--title", "T"]);
     assert!(error.contains("no configured tracker matches"), "{error}");
 }
 

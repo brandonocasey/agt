@@ -1,6 +1,6 @@
 //! Checks and reads shared by the text arguments agt persists.
 
-use super::error::{Result, fail};
+use super::error::{Result, usage};
 use super::local::read_stdin;
 
 /// `text` unchanged, or all of stdin when it is `-`; `what` names it in errors.
@@ -15,7 +15,7 @@ pub fn argument_or_stdin(text: &str, what: &str) -> Result<String> {
 /// Fails when `text` is longer than `max` bytes.
 pub fn within(text: &str, name: &str, max: usize) -> Result<()> {
     if text.len() > max {
-        return fail(format!("{name} exceeds {max} bytes"));
+        return usage(format!("{name} exceeds {max} bytes"));
     }
     Ok(())
 }
@@ -52,7 +52,7 @@ pub fn bounded(text: &str, name: &str, max: usize, trimmed: bool) -> Result<()> 
         text.is_empty()
     };
     if empty {
-        return fail(format!("{name} must not be empty"));
+        return usage(format!("{name} must not be empty"));
     }
     within(text, name, max)
 }

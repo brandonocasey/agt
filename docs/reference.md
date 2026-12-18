@@ -54,7 +54,7 @@ One table for every command:
 | --- | --- |
 | 0 | ok (`doctor` with only warnings is 0) |
 | 1 | a negative result: `ci` needs action, `secrets` found something, `doctor` has a failed check |
-| 2 | usage: an argument error clap rejects, or one `ci`, `wait`, tracker selection, `sessions report` (`--by`, `--since`), `issue` (`--reason`, `--comment`, `link`) or a non-numeric `--pr` finds; other invalid values exit 6 |
+| 2 | usage: an argument error clap rejects, or any command line agt finds wrong itself (a missing or conflicting flag, a value of the wrong form, nothing to change, tracker selection); errors about state exit 6 |
 | 3 | timeout: `wait`, `ci`, `pr --auto` or `worktree prepare --wait` ran past its limit |
 | 4 | `branch check`: the branch is not pushed |
 | 5 | `branch check`: merging the branch conflicts |

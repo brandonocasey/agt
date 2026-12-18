@@ -12,7 +12,7 @@ use super::intent;
 use super::provider::{At, Capabilities, Filter, Outcome, Provider};
 use super::remote::Remote;
 use super::{How, Native, Pr, State};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::shell::quote;
 use crate::git::Repo;
 use crate::git::fast_forward::{Update, fast_forward};
@@ -230,9 +230,9 @@ fn method_of(how: Option<How>) -> Result<&'static str> {
     match how {
         None => Ok("fast-forward"),
         Some(How::Rebase) => Ok("rebase"),
-        Some(How::Merge | How::Squash) => {
-            fail("a local merge creates no commit; use --method rebase, or none for a fast-forward")
-        }
+        Some(How::Merge | How::Squash) => usage(
+            "a local merge creates no commit; use --method rebase, or none for a fast-forward",
+        ),
     }
 }
 
@@ -240,7 +240,7 @@ fn method_of(how: Option<How>) -> Result<&'static str> {
 fn branch_of(at: &At) -> Result<&str> {
     match at {
         At::Branch(branch) => Ok(branch),
-        At::Number(_) => fail("a local PR is addressed by its branch name"),
+        At::Number(_) => usage("a local PR is addressed by its branch name"),
     }
 }
 

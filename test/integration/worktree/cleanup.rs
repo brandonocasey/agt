@@ -212,7 +212,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
         .args(["cleanup", "--yes", "--dirty"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.status.code(), Some(2));
     let stderr = output.stderr_text();
     assert!(
         stderr.contains("--dirty needs --only worktrees"),
@@ -225,7 +225,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
         .args(["cleanup", "--count", "--worktree", "done"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]

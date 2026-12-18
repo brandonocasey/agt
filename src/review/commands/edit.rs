@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::Ctx;
 use super::input::read_body;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::review::cli::{DeleteArgs, EditArgs};
 use crate::store::model::{Comment, PostState, Target};
 
@@ -66,7 +66,7 @@ pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
 
 pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
     if !(args.yes || args.force) {
-        return fail(format!(
+        return usage(format!(
             "delete of comment {} needs --yes; nothing was removed",
             args.id
         ));

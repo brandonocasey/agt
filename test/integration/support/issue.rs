@@ -65,6 +65,7 @@ impl Env {
     }
 
     /// Runs a command that must fail with exit 6 and returns its stderr.
+    #[track_caller]
     pub fn issue_fail(&self, args: &[&str]) -> String {
         self.issue_fail_with(6, args)
     }
@@ -74,6 +75,7 @@ impl Env {
         self.issue_fail_with(2, args)
     }
 
+    #[track_caller]
     fn issue_fail_with(&self, code: i32, args: &[&str]) -> String {
         let output = self.issue_exec(args, "", &[]);
         assert_eq!(

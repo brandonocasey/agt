@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::info::main_checkout;
 use super::setup::{self, Step};
 use super::{emit, fast_forward, hooks};
-use crate::core::error::{Result, ctx, fail};
+use crate::core::error::{Result, ctx, fail, usage};
 use crate::core::output::Output;
 use crate::core::shell::quote;
 use crate::forge::auto::Offline;
@@ -52,7 +52,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     let repo = Repo::at(&current);
     let full = format!("refs/heads/{branch}");
     if branch.starts_with('-') || !repo.succeeds(&["check-ref-format", &full])? {
-        return fail(format!("{branch} is not a valid branch name"));
+        return usage(format!("{branch} is not a valid branch name"));
     }
     let detach = cli
         .detach
@@ -220,7 +220,7 @@ fn target(repo: &Repo, cli: &Cli) -> Result<PathBuf> {
     }
     let main = main_checkout(repo)?;
     if main.bare {
-        return fail("the main checkout is bare; pass --path for the worktree");
+        return usage("the main checkout is bare; pass --path for the worktree");
     }
     Ok(main.path.join(".worktrees").join(&cli.branch))
 }

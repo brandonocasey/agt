@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, usage};
 use crate::core::output::Output;
 use crate::store::prune::PRUNE_AFTER_SECS;
 use crate::worktree;
@@ -108,7 +108,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     };
     let sweep = kinds.contains(&Only::Worktrees);
     if !sweep && let Some(flag) = worktrees.flag_given() {
-        return fail(format!("{flag} needs --only worktrees"));
+        return usage(format!("{flag} needs --only worktrees"));
     }
     if cli.count {
         return Ok(Output::Text(match manual::saved_count()? {

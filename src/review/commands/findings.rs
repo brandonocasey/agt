@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::harness::Identity;
 use crate::core::text::{cut, short};
 use crate::forge;
@@ -109,26 +109,26 @@ fn candidates_suffix(ids: &[ReviewerId]) -> String {
 fn needs_agent_flag(target: &Target, flag: &str, workflow: Workflow) -> Error {
     let env = flag.trim_start_matches("--").to_uppercase();
     if workflow == Workflow::Qa {
-        return Error::new(format!(
+        return Error::usage(format!(
             "an agent author needs {flag} (or AGT_{env}); QA takes --model and --harness"
         ));
     }
     let mut message =
         format!("an agent author needs {flag} (or AGT_{env}), or a stored --reviewer");
     message.push_str(&candidates_suffix(&open_reviewers(target)));
-    Error::new(message)
+    Error::usage(message)
 }
 
 fn parse_reviewer_id(id: &str) -> Result<ReviewerId<'_>> {
     if id.is_empty() {
-        return fail("--reviewer must not be empty");
+        return usage("--reviewer must not be empty");
     }
     let mut parts = id.splitn(3, '.');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(run), Some(pass), Some(reviewer)) if !reviewer.is_empty() => {
             Ok((run, pass, reviewer))
         }
-        _ => fail(format!(
+        _ => usage(format!(
             "--reviewer {}: must be <run>.<pass>.<reviewer>, such as rv-7k2m.c1p0.r1, or the id of a reviewer of the open pass",
             cut(id, 40, 37)
         )),
@@ -155,7 +155,7 @@ fn expand_reviewer_id(target: &Target, id: &str) -> Result<String> {
     } else {
         ("several open passes have", named)
     };
-    fail(format!(
+    usage(format!(
         "--reviewer {}: {problem} that reviewer; name one as <run>.<pass>.<reviewer>{}",
         cut(id, 40, 37),
         candidates_suffix(&candidates)
@@ -183,7 +183,7 @@ fn detected_author(target: &Target, workflow: Workflow) -> Result<Author> {
                 "--harness"
             };
             let agent = needs_agent_flag(target, flag, workflow);
-            fail(format!(
+            usage(format!(
                 "no author: a human passes --author or sets git user.name; {}",
                 agent.message
             ))
@@ -202,7 +202,7 @@ pub(super) fn author(
     if let Some(login) = &args.author {
         let login = limited(login.clone(), "--author")?;
         if agent {
-            return fail("--author names a human; drop the agent flags");
+            return usage("--author names a human; drop the agent flags");
         }
         return Ok(Author::Human {
             login,
@@ -357,15 +357,15 @@ pub(super) fn parse_findings(value: Value, allow_empty: bool) -> Result<Vec<Find
     let items = match value {
         Value::Array(items) => items,
         item @ Value::Object(_) => vec![item],
-        _ => return fail("findings must be a JSON object or array"),
+        _ => return usage("findings must be a JSON object or array"),
     };
     if items.is_empty() && !allow_empty {
-        return fail("no findings in input");
+        return usage("no findings in input");
     }
     let mut findings = Vec::new();
     for (index, item) in items.into_iter().enumerate() {
         let finding: FindingInput = serde_json::from_value(item)
-            .map_err(|error| Error::new(format!("finding {index}: {error}; {FINDING_FIELDS}")))?;
+            .map_err(|error| Error::usage(format!("finding {index}: {error}; {FINDING_FIELDS}")))?;
         check_finding(index, &finding)?;
         findings.push(finding);
     }
@@ -377,27 +377,27 @@ const KILLED_TAKES_NO_ISSUE: &str = "a killed finding is never posted, so it tak
 /// Refuses a finding whose fields contradict each other; `index` names it in the error.
 fn check_finding(index: usize, finding: &FindingInput) -> Result<()> {
     if finding.scenario.trim().is_empty() {
-        return fail(format!("finding {index}: scenario must not be empty"));
+        return usage(format!("finding {index}: scenario must not be empty"));
     }
     if finding.kind == ThreadType::Bug && finding.severity.is_none() {
-        return fail(format!("finding {index}: a bug needs a severity"));
+        return usage(format!("finding {index}: a bug needs a severity"));
     }
     match (&finding.reason, finding.killed) {
         (None, true) => {
-            return fail(format!("finding {index}: a killed finding needs a reason"));
+            return usage(format!("finding {index}: a killed finding needs a reason"));
         }
         (Some(_), false) => {
-            return fail(format!(
+            return usage(format!(
                 "finding {index}: reason is only for killed findings"
             ));
         }
         (Some(reason), true) if reason.trim().is_empty() => {
-            return fail(format!("finding {index}: reason must not be empty"));
+            return usage(format!("finding {index}: reason must not be empty"));
         }
         _ => {}
     }
     if finding.killed && finding.issue.is_some() {
-        return fail(format!("finding {index}: {KILLED_TAKES_NO_ISSUE}"));
+        return usage(format!("finding {index}: {KILLED_TAKES_NO_ISSUE}"));
     }
     Ok(())
 }
@@ -470,7 +470,7 @@ pub(super) fn add_findings(
                 commit.clone(),
                 tree.clone(),
             )
-            .map_err(|error| Error::new(format!("finding {id}: {error}")))?;
+            .map_err(|error| Error::of(error.kind, format!("finding {id}: {}", error.message)))?;
             if let Some(reason) = finding.reason {
                 killed.push(KilledFinding {
                     id,
@@ -630,7 +630,7 @@ pub(super) fn issue_key(ctx: &Ctx, text: &str) -> Result<String> {
             "issue {text} is not on the host yet; run `agt issue push` first"
         )),
         [issue] => Ok(issue.key.clone()),
-        _ => fail(format!(
+        _ => usage(format!(
             "{text} is in several trackers; pass owner/repo#<number>"
         )),
     }

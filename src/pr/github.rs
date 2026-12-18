@@ -406,7 +406,7 @@ impl Provider for Github {
     fn enable_auto(&self, pr: &Pr, sha: &str, how: Option<How>) -> Result<Outcome> {
         let how = how
             .or_else(|| pr.auto_merge.as_deref().and_then(How::named))
-            .ok_or_else(|| Error::new("GitHub auto-merge needs --method"))?;
+            .ok_or_else(|| Error::usage("GitHub auto-merge needs --method"))?;
         let (t, repo) = self.0.api();
         let reread;
         let pr = if pr.merge_state == UNKNOWN_STATE && !queue_required(pr) {

@@ -92,7 +92,9 @@ fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -
             args,
         )?;
         if args.all {
-            return fail("--sync syncs one PR/MR and cannot be combined with --all");
+            return crate::core::error::usage(
+                "--sync syncs one PR/MR and cannot be combined with --all",
+            );
         }
         // A NAME that is a PR/MR is the one to import, as `sync --pr` would, even before
         // its branch has a target here.
@@ -113,7 +115,9 @@ fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -
                 None => true,
             };
             if !has_review && first.pr.is_none() {
-                return fail("--sync needs a NAME whose target has a PR/MR; pass --pr");
+                return crate::core::error::usage(
+                    "--sync needs a NAME whose target has a PR/MR; pass --pr",
+                );
             }
         }
     }
@@ -283,7 +287,9 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     pass?
                 }
                 None => {
-                    return fail("--run is required unless --kind is full, which starts the run");
+                    return crate::core::error::usage(
+                        "--run is required unless --kind is full, which starts the run",
+                    );
                 }
             }
         }
@@ -344,7 +350,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         } => {
             let mut approval_id = None;
             if !approval.approve && (approval.author.is_set()) {
-                return fail("author flags on publish need --approve");
+                return crate::core::error::usage("author flags on publish need --approve");
             }
             if approval.approve {
                 let approved = approve(&ctx, &approval)?;

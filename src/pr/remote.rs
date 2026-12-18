@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::provider::At;
 use crate::core::config::{Config, Kind};
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, fail, usage};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::landed::Source;
 use crate::forge::select::{Selected, require_tracker};
@@ -71,7 +71,7 @@ impl Remote {
 pub fn number(at: &At) -> Result<u64> {
     match at {
         At::Number(number) => Ok(*number),
-        At::Branch(branch) => fail(format!(
+        At::Branch(branch) => usage(format!(
             "{branch} is a branch; a forge addresses a PR/MR by number"
         )),
     }

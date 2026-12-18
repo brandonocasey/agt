@@ -123,7 +123,7 @@ fn set_state(
         .forge
         .map(|forge| service::kind(forge).issue_caps);
     if reason.is_some() && caps.is_some_and(|caps| !caps.close_reasons) {
-        return fail("this service takes no close reason");
+        return usage("this service takes no close reason");
     }
     match state {
         State::Open => {
@@ -193,7 +193,7 @@ pub fn edit(store: &Store, filter: Option<&str>, args: &EditArgs) -> Result<Valu
         && args.lists.add_assignees.is_empty()
         && args.remove_assignees.is_empty()
     {
-        return fail(
+        return usage(
             "edit needs a change: --title, --body, --state, --add-label, --remove-label, --add-assignee, --remove-assignee, --parent or --remove-parent",
         );
     }
@@ -265,7 +265,7 @@ fn pr_link(tracker: &Tracker, arg: &str, source: LinkSource) -> Result<PrLink> {
         Some(forge) => forge,
         None => {
             let (Some((host, repo)), Some(forge)) = (pr.location, pr.forge) else {
-                return fail("a local tracker needs a full PR/MR URL");
+                return usage("a local tracker needs a full PR/MR URL");
             };
             let kind = service::kind(forge);
             return Ok(PrLink {
@@ -285,7 +285,7 @@ fn pr_link(tracker: &Tracker, arg: &str, source: LinkSource) -> Result<PrLink> {
     let kind = service::kind(forge);
     let repo = match &pr.location {
         Some((host, _)) if !host.eq_ignore_ascii_case(&doc.host) => {
-            return fail(format!(
+            return usage(format!(
                 "{arg} is on {host}, not on the tracker's host {}",
                 doc.host
             ));
@@ -364,7 +364,7 @@ pub fn create(
     } else {
         let configured = trackers::configured(destinations, filter)?;
         let [configured] = configured.as_slice() else {
-            return fail(format!(
+            return usage(format!(
                 "several trackers are configured ({}); pass --tracker to say where to create it",
                 trackers::key_list(configured.iter().copied())
             ));

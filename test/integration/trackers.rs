@@ -337,7 +337,7 @@ fn a_removed_key_is_an_error_naming_the_file_and_the_new_key() {
 fn an_unmatched_tracker_name_lists_the_trackers_in_scope_and_how_to_add_one() {
     let env = two_remotes();
     env.write_config(&both_all(""));
-    let error = env.issue_fail(&["--tracker", "x/y", "create", "--title", "T"]);
+    let error = env.issue_usage_fail(&["--tracker", "x/y", "create", "--title", "T"]);
     assert!(
         error.contains("no configured tracker matches x/y"),
         "{error}"
@@ -354,7 +354,7 @@ fn an_unmatched_tracker_name_lists_the_trackers_in_scope_and_how_to_add_one() {
 fn an_unmatched_tracker_name_with_no_trackers_says_none() {
     let env = Env::new();
     env.write_config("[sync]\nremotes = \"none\"\n");
-    let error = env.issue_fail(&["--tracker", "x/y", "create", "--title", "T"]);
+    let error = env.issue_usage_fail(&["--tracker", "x/y", "create", "--title", "T"]);
     assert!(error.contains("trackers in scope: none"), "{error}");
 }
 
@@ -362,7 +362,7 @@ fn an_unmatched_tracker_name_with_no_trackers_says_none() {
 fn a_repo_name_served_by_two_trackers_lists_both_when_creating() {
     let env = Env::new();
     env.write_config(&github_and_forgejo_all(""));
-    let error = env.issue_fail(&["--tracker", "o/r", "create", "--title", "T"]);
+    let error = env.issue_usage_fail(&["--tracker", "o/r", "create", "--title", "T"]);
     assert!(error.contains("several trackers are configured"), "{error}");
     assert!(error.contains("--tracker"), "{error}");
     assert!(

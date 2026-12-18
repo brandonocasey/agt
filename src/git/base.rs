@@ -1,7 +1,7 @@
 //! Which commit a new branch starts from: the newest default branch among every remote's live
 //! default and the local one.
 
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, usage};
 use crate::forge::auto::Offline;
 use crate::git::{Repo, symref_default_branch};
 
@@ -55,7 +55,7 @@ pub fn candidates(repo: &Repo, flag: &str, known: Option<&Candidate>) -> Result<
         }
     }
     if found.is_empty() {
-        return fail(format!("no default branch found; pass {flag}"));
+        return usage(format!("no default branch found; pass {flag}"));
     }
     Ok(found)
 }
