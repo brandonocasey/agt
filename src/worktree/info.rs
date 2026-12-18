@@ -323,13 +323,9 @@ pub fn agents_in(live: &[Live], path: &Path) -> Value {
     json!(found)
 }
 
-/// The worktree a command argument names: an existing path, else the linked worktree that has
-/// the branch `name` checked out. A name that is neither stays as written, so the caller's
-/// own error names it.
+/// The worktree a command argument names: the linked worktree that has the branch `name` checked
+/// out, else the path as written. A branch wins over a same-named directory.
 pub fn locate(name: &Path) -> PathBuf {
-    if name.exists() {
-        return name.to_owned();
-    }
     let Some(branch) = name.to_str() else {
         return name.to_owned();
     };

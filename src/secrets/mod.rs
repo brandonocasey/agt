@@ -42,9 +42,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 }
 
 fn report(rows: &Findings, limit: Option<u32>) -> Output {
-    let shown = rows
-        .iter()
-        .take(limit.map_or(usize::MAX, |limit| limit as usize));
+    let shown = rows.iter().take(crate::core::shape::row_limit(limit));
     let output = if output::json_mode() {
         Output::Json(crate::core::shape::list(
             "findings",

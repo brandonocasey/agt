@@ -39,6 +39,12 @@ fn assert_list(value: &Value, plural: &str, count: usize) {
 }
 
 #[test]
+fn ci_watch_help_has_one_exit_code_table() {
+    let text = help(&Env::new(), &["ci", "watch"]);
+    assert_eq!(text.matches("Exit codes").count(), 1, "{text}");
+}
+
+#[test]
 fn task_edit_and_its_old_name_update_both_work() {
     let env = Env::new();
     json(&env, &["task", "create", "a", "--objective", "x"]);
@@ -142,6 +148,21 @@ fn issue_label_flags_take_commas_and_repeats() {
 }
 
 #[test]
+fn a_branch_with_a_worktree_wins_over_a_same_named_directory() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.write("docs/readme.md", "docs\n");
+    env.commit_all("first");
+    let made = json(&env, &["worktree", "create", "docs"]);
+    let path = made["path"].as_str().unwrap().to_owned();
+    let by_branch = json(&env, &["worktree", "port", "docs"]);
+    let by_path = json(&env, &["worktree", "port", &path]);
+    assert_eq!(by_branch["port"], by_path["port"]);
+    let plan = json(&env, &["worktree", "delete", "docs"]);
+    assert_eq!(plan["path"], path.as_str(), "{plan}");
+}
+
+#[test]
 fn worktree_commands_take_a_branch_or_a_path() {
     let env = Env::new();
     env.write("a.txt", "a\n");
@@ -174,10 +195,8 @@ fn worktree_delete_and_its_old_name_remove() {
             path.as_str()
         };
         let plan = json(&env, &["worktree", verb, target]);
-        assert!(
-            plan.get("plan").is_some() || plan.get("path").is_some(),
-            "{verb}: {plan}"
-        );
+        assert_eq!(plan["plan"], true, "{verb}: {plan}");
+        assert_eq!(plan["path"], path.as_str(), "{verb}: {plan}");
         let done = run(&env, &["worktree", verb, target, "--yes"]);
         assert!(done.status.success(), "{verb}: {}", done.stderr_text());
     }

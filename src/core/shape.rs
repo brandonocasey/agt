@@ -10,6 +10,11 @@ pub fn list(plural: &str, items: Vec<Value>) -> Value {
     Value::Object(map)
 }
 
+/// How many rows a `--limit` allows: every row when there is no limit.
+pub fn row_limit(limit: Option<u32>) -> usize {
+    limit.map_or(usize::MAX, |limit| limit as usize)
+}
+
 /// A time in the one output form, RFC 3339 UTC with seconds; text that does not parse stays as
 /// it was, an empty one becomes null.
 pub fn time(stamp: &str) -> Value {

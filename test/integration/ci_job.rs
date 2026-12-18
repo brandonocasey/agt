@@ -829,6 +829,11 @@ fn retry_retries_the_failed_jobs_of_a_gitlab_pipeline_and_refuses_all() {
     );
     let refused = ci(&env, &["retry", pipeline, "--all"]);
     assert!(!refused.status.success());
+    assert!(
+        refused.stderr_text().contains("--all-jobs"),
+        "{}",
+        refused.stderr_text()
+    );
     assert_eq!(posts(&env).len(), 1);
 }
 
@@ -842,6 +847,12 @@ fn retry_flags_are_refused_for_a_job_and_for_both_together() {
     ] {
         assert!(!ci(&env, &args).status.success(), "{args:?}");
     }
+    let refused = ci(&env, &["retry", GITHUB_JOB, "--all"]);
+    assert!(
+        refused.stderr_text().contains("--all-jobs"),
+        "{}",
+        refused.stderr_text()
+    );
     assert!(posts(&env).is_empty());
 }
 

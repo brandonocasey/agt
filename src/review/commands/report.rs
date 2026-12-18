@@ -761,7 +761,7 @@ fn counts(status: &Value, section: Section) -> Value {
 /// Every open PR/MR, and local targets with no PR/MR, with their review and QA counts.
 fn summary(ctx: &mut Ctx, section: Section, limit: Option<u32>) -> Result<Value> {
     let (mut rows, note) = rows(ctx)?;
-    rows.truncate(limit.map_or(usize::MAX, |limit| limit as usize));
+    rows.truncate(crate::core::shape::row_limit(limit));
     let selected = ctx.selection.target.take();
     let mut entries = Vec::new();
     for row in rows {

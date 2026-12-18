@@ -317,16 +317,8 @@ pub fn run(cli: Cli) -> Result<Output> {
             if interval > max_interval {
                 return usage("--interval cannot exceed --max-interval");
             }
-            if jobs.iter().any(|job| job.trim().is_empty()) {
-                return usage("--job needs a job name");
-            }
             wait::run(&wait::Options {
-                targets: wait_targets(
-                    &targets,
-                    &shape::split_list(&jobs),
-                    merged,
-                    remote.as_deref(),
-                )?,
+                targets: wait_targets(&targets, &job_names(&jobs)?, merged, remote.as_deref())?,
                 timeout,
                 interval,
                 max_interval,
@@ -412,6 +404,15 @@ fn failures_of(parsed: &target::Target, limit: usize, remote: Option<&str>) -> R
     failures::run(&gitlab, parsed.number, limit, &out)
 }
 
+/// The job names of `--job`, comma separated or repeated; a value with no name in it is an error.
+fn job_names(values: &[String]) -> Result<Vec<String>> {
+    let names = shape::split_list(values);
+    if !values.is_empty() && names.is_empty() {
+        return usage("--job needs a job name");
+    }
+    Ok(names)
+}
+
 /// Resolves the targets of `agt ci wait`; with `merged`, only PRs and MRs without `@SHA`.
 fn wait_targets(
     targets: &[String],
@@ -419,9 +420,6 @@ fn wait_targets(
     merged: bool,
     remote: Option<&str>,
 ) -> Result<Vec<target::Resolved>> {
-    if jobs.iter().any(|job| job.trim().is_empty()) {
-        return usage("--job needs a job name");
-    }
     let resolved = targets
         .iter()
         .map(|arg| {

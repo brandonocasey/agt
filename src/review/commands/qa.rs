@@ -590,7 +590,7 @@ fn list(ctx: &Ctx, limit: Option<u32>) -> Result<Value> {
     };
     let runs: Vec<&QaRun> = target.qa_runs.iter().collect();
     let threads: Vec<Value> = qa_threads(target)
-        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .take(crate::core::shape::row_limit(limit))
         .map(thread_view)
         .collect();
     Ok(json!({

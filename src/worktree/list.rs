@@ -39,7 +39,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             Err(error) => return Err(error),
         }
     }
-    rows.truncate(cli.limit.map_or(usize::MAX, |limit| limit as usize));
+    rows.truncate(shape::row_limit(cli.limit));
     let mut listed = shape::list("worktrees", rows);
     listed["warnings"] = json!(warnings);
     Ok(Output::Json(listed))

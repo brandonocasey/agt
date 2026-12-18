@@ -126,12 +126,11 @@ pub fn run(cli: Cli) -> Result<Output> {
             std::cmp::Reverse(row.status_secs),
         )
     });
+    rows.truncate(crate::core::shape::row_limit(cli.limit));
     if output::json_mode() {
-        rows.truncate(cli.limit.map_or(usize::MAX, |limit| limit as usize));
         let rows = rows.iter().map(|row| json!(row)).collect();
         return Ok(Output::Json(crate::core::shape::list("agents", rows)));
     }
-    rows.truncate(cli.limit.map_or(usize::MAX, |limit| limit as usize));
     Ok(Output::Text(render(&rows, &home)))
 }
 

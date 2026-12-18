@@ -97,7 +97,7 @@ pub(super) fn list(ctx: &Ctx, args: &ListArgs) -> Result<Output> {
         .iter()
         .filter(|thread| !args.open || is_open(thread))
         .filter(|thread| in_run(&thread.id))
-        .take(args.limit.map_or(usize::MAX, |limit| limit as usize))
+        .take(crate::core::shape::row_limit(args.limit))
         .collect();
     let killed: Vec<&KilledFinding> = runs
         .iter()

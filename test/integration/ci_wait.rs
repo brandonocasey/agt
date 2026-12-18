@@ -2479,15 +2479,96 @@ fn a_forgejo_actions_run_url_is_refused_as_a_usage_error() {
 
 #[test]
 fn a_bare_number_on_a_forgejo_origin_is_its_pull_request() {
-    let scenario = Scenario::new(&[]);
-    scenario
-        .env
-        .git(&["remote", "add", "origin", "https://codeberg.org/o/r.git"]);
-    let output = scenario.command(&["7"], &TEA).output().unwrap();
-    // D3: a bare number is a PR of the tracker's forge, so it is no longer a usage error.
-    let stderr = output.stderr_text();
-    assert_ne!(output.status.code(), Some(2), "{stderr}");
-    assert!(!stderr.contains("is Forgejo, but"), "{stderr}");
+    let mut steps = vec![tea_login()];
+    steps.push(step(
+        "repos/o/r/pulls/7",
+        &forgejo_pull(
+            7,
+            json!({"html_url": "https://codeberg.org/o/r/pulls/7", "head": {"ref": "feat", "sha": "abc123"}}),
+        )
+        .to_string(),
+    ));
+    steps.push(step(
+        "repos/o/r/commits/abc123/status",
+        &json!({"statuses": [commit_status("ci/build", "success")]}).to_string(),
+    ));
+    let outcome = run_in_repo(&steps, "7", "https://codeberg.org/o/r.git", &TEA);
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.events[0]["target"], "o/r#7");
+}
+
+#[test]
+fn a_bare_number_on_a_github_origin_is_its_pull_request() {
+    let merged = pull(
+        json!({"number": 7, "url": "https://github.com/owner/repo/pull/7", "state": "MERGED", "mergedAt": "x"}),
+        &[],
+    );
+    let outcome = run_in_repo(&[step("number=7", &merged)], "7", GITHUB_ORIGIN, &[]);
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.events[0]["target"], "owner/repo#7");
+}
+
+#[test]
+fn a_bare_number_on_a_gitlab_origin_is_its_merge_request() {
+    let merged = merge_request(json!({"state": "merged", "detailed_merge_status": "not_open"}));
+    let path = mr_path("merge_requests/7");
+    let outcome = run_in_repo(
+        &[step(&format!("{GET} {path}"), &merged)],
+        "7",
+        "https://gitlab.com/group/sub/project.git",
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.events[0]["target"], "group/sub/project!7");
+}
+
+#[test]
+fn a_job_filter_with_no_name_is_a_usage_error() {
+    for value in [",", " , ", ""] {
+        let outcome = run_with(&[], GITHUB_TARGET, &["--job", value], &[]);
+        assert_eq!(outcome.status, 2, "{value:?}: {}", outcome.stderr);
+        assert!(
+            outcome.stderr.contains("--job needs a job name"),
+            "{}",
+            outcome.stderr
+        );
+    }
+}
+
+#[test]
+fn a_pipeline_number_is_a_usage_error_off_gitlab() {
+    for origin in [GITHUB_ORIGIN, "https://codeberg.org/o/r.git"] {
+        let outcome = run_in_repo(&[], "pipeline:7", origin, &TEA);
+        assert_eq!(outcome.status, 2, "{origin}: {}", outcome.stderr);
+        assert!(
+            outcome.stderr.contains("only used on GitLab"),
+            "{origin}: {}",
+            outcome.stderr
+        );
+    }
+}
+
+#[test]
+fn a_pipeline_number_on_a_gitlab_origin_reads_that_pipeline() {
+    let pipeline = json!({"id": 7, "status": "success", "web_url": "https://gitlab.com/p/7"});
+    let jobs_call = format!("{GET} --paginate {GITLAB_PROJECT}/pipelines/7/jobs?per_page=100");
+    let outcome = run_in_repo(
+        &[
+            step(
+                &format!("{GET} {GITLAB_PROJECT}/pipelines/7"),
+                &pipeline.to_string(),
+            ),
+            step(&jobs_call, &jobs("success")),
+        ],
+        "pipeline:7",
+        "https://gitlab.com/group/sub/project.git",
+        &[],
+    );
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(
+        outcome.events[0]["target"],
+        "group/sub/project/-/pipelines/7"
+    );
 }
 
 #[test]

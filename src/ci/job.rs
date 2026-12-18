@@ -304,7 +304,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
         );
     }
     if scope != Scope::Default && !matches!(at.subject, Subject::Run(_)) {
-        return usage("--all and --failed apply to a run or pipeline, not a job");
+        return usage("--all-jobs and --failed apply to a run or pipeline, not a job");
     }
     allow_write("agt ci retry", at)?;
     let mut done = json!({"forge": at.forge, "host": at.host, "repo": at.repo});
@@ -320,7 +320,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
         (Forge::Gitlab, Subject::Run(pipeline)) => {
             if scope == Scope::All {
                 return usage(
-                    "GitLab can only retry the failed jobs of a pipeline; drop --all, or retry jobs one by one",
+                    "GitLab can only retry the failed jobs of a pipeline; drop --all-jobs, or retry jobs one by one",
                 );
             }
             gitlab::connect(&at.host)

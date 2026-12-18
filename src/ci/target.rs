@@ -347,6 +347,9 @@ pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
         (_, None) => {
             let platform = (!target.commit && !target.bare).then_some(target.platform);
             let (host, repo, platform) = tracker(platform, remote)?;
+            if target.bare && target.pipeline && platform != Forge::Gitlab {
+                return usage("pipeline:ID is only used on GitLab");
+            }
             target.platform = platform;
             (host, repo)
         }

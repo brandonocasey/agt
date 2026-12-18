@@ -165,10 +165,6 @@ const CODES: &[(&str, &str)] = &[
         "0 every target passed or merged, 1 a failure or needs action, 3 timeout, 6 error, 130 or 143 interrupted",
     ),
     (
-        "ci watch",
-        "0 the watch ended, 1 a failure or needs action, 3 timeout, 6 error, 130 or 143 interrupted",
-    ),
-    (
         "branch check",
         "0 ok, 4 not pushed, 5 merge conflicts, 6 error",
     ),
@@ -280,7 +276,10 @@ fn explain(command: Command, key: &str) -> Command {
         }
         text.push_str(&format!("Examples:\n  {example}"));
     }
-    if !text.contains("Exit codes") {
+    let described = command
+        .get_long_about()
+        .is_some_and(|about| about.to_string().contains("Exit codes"));
+    if !described && !text.contains("Exit codes") {
         let codes = CODES
             .iter()
             .find(|(path, _)| *path == key)

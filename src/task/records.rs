@@ -333,7 +333,7 @@ pub fn list(limit: Option<u32>) -> Result<Output> {
                 "objective": field("objective"),
             })
         })
-        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .take(shape::row_limit(limit))
         .collect();
     Ok(Output::Json(shape::list("tasks", summaries)))
 }

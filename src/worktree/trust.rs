@@ -109,7 +109,7 @@ fn list(limit: Option<u32>) -> Result<Output> {
             };
             json!({"file": file, "sha256": sha256, "current": current})
         })
-        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .take(crate::core::shape::row_limit(limit))
         .collect();
     Ok(Output::Json(crate::core::shape::list("trusted", files)))
 }

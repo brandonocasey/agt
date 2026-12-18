@@ -216,7 +216,7 @@ pub fn list(store: &Store, filter: Option<&str>, args: &ListArgs) -> Result<Valu
             issues.push(view);
         }
     }
-    issues.truncate(args.limit.map_or(usize::MAX, |limit| limit as usize));
+    issues.truncate(shape::row_limit(args.limit));
     Ok(shape::list("issues", issues))
 }
 

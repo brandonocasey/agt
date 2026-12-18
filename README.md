@@ -110,7 +110,9 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 Most commands return JSON for agents and scripts.
 Activity and diagnostic commands also provide readable tables or text.
 Every list prints `{count, <plural>: [...]}` and takes `--limit`.
-A bare number is a PR or MR.
+A PR or MR argument takes a bare number.
+`ci log` and `ci retry` read a bare number as a job.
+Issue arguments read it as an issue number.
 Old verbs such as `view` and `remove` still work.
 [Lists, names and arguments](docs/reference.md#lists-names-and-arguments) lists the rules.
 

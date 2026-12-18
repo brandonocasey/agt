@@ -162,7 +162,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 fn list(limit: Option<u32>) -> Result<Output> {
     let backups: Vec<Value> = all()?
         .iter()
-        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .take(shape::row_limit(limit))
         .map(|(record, dir)| summary(record, dir, true))
         .collect();
     Ok(Output::Json(shape::list("backups", backups)))

@@ -130,7 +130,7 @@ pub struct ReportArgs {
     /// List every open PR/MR, and local targets with no PR/MR, instead of one target.
     #[arg(long)]
     pub all: bool,
-    /// With `--all`: list at most this many PRs/MRs, newest first.
+    /// With `--all`: list at most this many PRs/MRs, oldest first.
     #[arg(long, value_name = "N", requires = "all", value_parser = clap::value_parser!(u32).range(1..))]
     pub limit: Option<u32>,
 }
