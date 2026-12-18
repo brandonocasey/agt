@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::core::error::{Error, Result, ctx};
 use crate::forge::anchors::{self, FileDiff, Location};
 use crate::git::Repo;
 use crate::review::cli::{Format, ListArgs};
 use crate::store::model::{
-    Anchor, Author, Comment, KilledFinding, Severity, Target, Thread, ThreadType,
+    Anchor, Author, CODE_REVIEW, Comment, KilledFinding, Severity, Target, Thread, ThreadType,
 };
 
 use super::Ctx;
@@ -395,6 +395,16 @@ pub(super) fn run_views(target: Option<&Target>) -> Vec<Value> {
                 }
                 if let Some(issue) = &run.issue {
                     fields.insert("issue".to_owned(), json!(issue));
+                }
+                // Passes of the `code` review are the unnamed default and are left out.
+                let named: Map<String, Value> = run
+                    .passes
+                    .iter()
+                    .filter(|pass| !pass.is_review(CODE_REVIEW))
+                    .map(|pass| (pass.id.clone(), json!(pass.review)))
+                    .collect();
+                if !named.is_empty() {
+                    fields.insert("pass_reviews".to_owned(), Value::Object(named));
                 }
             }
             view

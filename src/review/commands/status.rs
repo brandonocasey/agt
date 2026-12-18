@@ -1,13 +1,15 @@
 mod coverage;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::core::error::Result;
 use crate::core::parallel::{parallel, workers};
 use crate::git::{CommitInfo, LogEntry, Repo};
-use crate::store::model::{CommitPatch, ImportedRecord, PassKind, Target, TargetKind};
+use crate::store::model::{
+    CODE_REVIEW, CommitPatch, ImportedRecord, Pass, PassKind, Target, TargetKind,
+};
 
 use self::coverage::{
     Covered, Mark, Origin, Reviewed, commit_marks, count, coverage, coverage_json, merge_origins,
@@ -54,7 +56,7 @@ pub(super) fn run_reviews_at(ctx: &Ctx, target: &Target, run: &str, head: &str) 
     let merges = changed_merges(&ctx.repo, &history)?;
     let stored = ctx.store.targets(&ctx.dir)?;
     let all: Vec<&Target> = stored.iter().collect();
-    let origins = merge_origins(&ctx.repo, &merges, &all)?;
+    let origins = merge_origins(&ctx.repo, &merges, &all, CODE_REVIEW)?;
     if !unreviewed_merges(&merges, &origins).is_empty() {
         return Ok(0);
     }
@@ -64,6 +66,7 @@ pub(super) fn run_reviews_at(ctx: &Ctx, target: &Target, run: &str, head: &str) 
     let targets = Targets {
         target: Some(target),
         others: &[],
+        review: CODE_REVIEW,
     };
     let covered: Vec<_> =
         head_coverage(&ctx.repo, &targets, base.as_deref(), head, &tree, &commits)?
@@ -83,10 +86,12 @@ pub(super) fn other_targets(ctx: &Ctx, target: Option<&Target>) -> Result<Vec<Ta
         .collect())
 }
 
-/// The target and the other targets of the repository, whose passes can cover a head.
+/// The target and the other targets of the repository, whose passes of the review `review`
+/// can cover a head.
 struct Targets<'a> {
     target: Option<&'a Target>,
     others: &'a [Target],
+    review: &'a str,
 }
 
 impl<'a> Targets<'a> {
@@ -99,9 +104,9 @@ impl<'a> Targets<'a> {
         range: Option<&str>,
         head_id: Option<&str>,
     ) -> Vec<Covered<'a>> {
-        let mut covered = coverage(self.target.as_slice(), tree, range, head_id);
+        let mut covered = coverage(self.target.as_slice(), self.review, tree, range, head_id);
         let others: Vec<&Target> = self.others.iter().collect();
-        for mut other in coverage(&others, tree, range, head_id) {
+        for mut other in coverage(&others, self.review, tree, range, head_id) {
             other.matched.retain(|matched| *matched != "tree");
             let seen = covered
                 .iter()
@@ -132,9 +137,13 @@ impl<'a> Targets<'a> {
                     run: &run.id,
                     pass: Some(pass),
                 };
-                let ended = run.passes.iter().filter(|pass| pass.ended_at.is_some());
+                let ended: Vec<&Pass> = run
+                    .passes
+                    .iter()
+                    .filter(|pass| pass.ended_at.is_some() && pass.is_review(self.review))
+                    .collect();
                 if except != Some(run.id.as_str()) {
-                    for pass in ended {
+                    for pass in &ended {
                         reviewed.add_pass(pass_origin(pass), own && !pass.partial);
                     }
                 }
@@ -143,8 +152,11 @@ impl<'a> Targets<'a> {
                     run: &run.id,
                     pass: None,
                 };
-                for commit in &run.repair {
-                    repaired.add_repair(origin, commit);
+                // A repair counts for the review only when the run has a pass of it.
+                if !ended.is_empty() {
+                    for commit in &run.repair {
+                        repaired.add_repair(origin, commit);
+                    }
                 }
             }
         }
@@ -215,6 +227,8 @@ pub(super) struct Requested<'a> {
     /// The run the pass joins; its earlier passes are not reported for a fix check or reveal.
     pub(super) run: Option<&'a str>,
     pub(super) kind: PassKind,
+    /// The review the pass belongs to; only passes of it are reported.
+    pub(super) review: &'a str,
     /// Where the merge-base-scoped range starts (the pass's own base when partial).
     pub(super) range_base: Option<&'a str>,
     /// Where the requested commits start: the pass's own base.
@@ -239,6 +253,7 @@ pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value
     let targets = Targets {
         target,
         others: &others,
+        review: requested.review,
     };
     let (reviewed, repaired) = targets.reviewed(except);
 
@@ -253,7 +268,7 @@ pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value
         }
         let reader = Repo::discover()?.read_only()?;
         let merges = changed_merges(&reader, history)?;
-        let origins = merge_origins(&ctx.repo, &merges, &every)?;
+        let origins = merge_origins(&ctx.repo, &merges, &every, requested.review)?;
         Ok(unreviewed_merges(&merges, &origins)
             .into_iter()
             .map(str::to_owned)
@@ -364,12 +379,177 @@ pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value
 }
 
 pub(super) fn status(ctx: &Ctx, head_arg: Option<&str>) -> Result<Value> {
+    let scope = scope_at_head(ctx, head_arg)?;
+    status_of(ctx, &scope, head_arg.is_some())
+}
+
+/// What the review `name` says about the head, as one entry of `status`'s `reviews`; for `code`
+/// the top-level fields. The entry exists also when no pass has that name.
+pub(super) fn review_entry(ctx: &Ctx, head_arg: Option<&str>, name: &str) -> Result<Value> {
+    let scope = scope_at_head(ctx, head_arg)?;
+    let status = status_for(ctx, &scope, head_arg.is_some(), Some(name))?;
+    if name != CODE_REVIEW {
+        return Ok(status["reviews"][name].clone());
+    }
+    let mut entry = Map::new();
+    for field in REVIEW_FIELDS {
+        entry.insert(field.to_owned(), status[field].clone());
+    }
+    Ok(Value::Object(entry))
+}
+
+fn scope_at_head(ctx: &Ctx, head_arg: Option<&str>) -> Result<Scope> {
     let mut scope = ctx.scope()?;
     if let Some(rev) = head_arg {
         scope.head = ctx.repo.commit(rev)?;
         scope.head_known = true;
     }
-    status_of(ctx, &scope, head_arg.is_some())
+    Ok(scope)
+}
+
+/// The status fields a review entry repeats from the top level.
+const REVIEW_FIELDS: [&str; 5] = [
+    "reviewed",
+    "reviews_at_head",
+    "last_reviewed_head",
+    "review_from",
+    "unreviewed_commits",
+];
+
+/// The head and its history, which each review judges its own passes against.
+struct HeadView<'a> {
+    head: &'a str,
+    tree: &'a str,
+    commits: &'a [CommitInfo],
+    history: &'a [LogEntry],
+    merges: &'a [&'a LogEntry],
+    others: &'a [Target],
+}
+
+/// What one review (`code`, `writing`, ...) says about the head: the coverage of its own passes.
+struct ReviewState<'a> {
+    targets: Targets<'a>,
+    merge_after: bool,
+    covered: Vec<Covered<'a>>,
+    commit_views: Vec<Value>,
+    unreviewed: Vec<Value>,
+    last_reviewed: Option<String>,
+    review_from: Option<String>,
+}
+
+impl ReviewState<'_> {
+    /// `imported` is the reviews at the head that imported records recorded; only `code` has any.
+    fn reviewed(&self, imported: u32) -> bool {
+        // Without a pass covering the whole head, each commit since the merge-base must be reviewed.
+        let every_commit = !self.commit_views.is_empty() && self.unreviewed.is_empty();
+        !self.covered.is_empty() || imported > 0 || every_commit
+    }
+
+    fn reviews_at_head(&self, imported: u32) -> usize {
+        count(&self.covered) + usize::try_from(imported).unwrap_or(usize::MAX)
+    }
+
+    /// The entry of `status`'s `reviews`: a review with no imported records.
+    fn entry(&self) -> Value {
+        json!({
+            "reviewed": self.reviewed(0),
+            "reviews_at_head": self.reviews_at_head(0),
+            "last_reviewed_head": self.last_reviewed,
+            "review_from": self.review_from,
+            "unreviewed_commits": self.unreviewed,
+        })
+    }
+}
+
+fn review_state<'a>(
+    ctx: &Ctx,
+    scope: &'a Scope,
+    view: &HeadView<'a>,
+    review: &'a str,
+) -> Result<ReviewState<'a>> {
+    let target = scope.existing.as_ref();
+    let last_reviewed = last_reviewed_head(ctx, view.head, review)?;
+    let every: Vec<&Target> = target.into_iter().chain(view.others).collect();
+    let origins = merge_origins(&ctx.repo, view.merges, &every, review)?;
+    let merge_after = !unreviewed_merges(view.merges, &origins).is_empty();
+    let targets = Targets {
+        target,
+        others: view.others,
+        review,
+    };
+    let covered = if merge_after {
+        Vec::new()
+    } else {
+        head_coverage(
+            &ctx.repo,
+            &targets,
+            scope.base.as_deref(),
+            view.head,
+            view.tree,
+            view.commits,
+        )?
+    };
+    let (reviewed, repaired) = targets.reviewed(None);
+    let commit_views = commit_views(
+        view.commits,
+        view.merges,
+        &origins,
+        view.history,
+        (&reviewed, &repaired),
+    );
+    let unreviewed: Vec<Value> = commit_views
+        .iter()
+        .filter(|view| view["reviewed"] == false)
+        .map(|view| view["sha"].clone())
+        .collect();
+    // Where the next review starts: before the oldest unreviewed commit, else after the last
+    // reviewed head.
+    let review_from = match unreviewed.first().and_then(Value::as_str) {
+        Some(oldest) => ctx.repo.parent(oldest)?,
+        None => last_reviewed.clone(),
+    };
+    Ok(ReviewState {
+        targets,
+        merge_after,
+        covered,
+        commit_views,
+        unreviewed,
+        last_reviewed,
+        review_from,
+    })
+}
+
+/// The `reviews` object of `status`: one entry for each review other than `code` that has a pass
+/// on the target or a pass of another target covering the head, and one for `requested`.
+fn named_reviews<'a>(
+    ctx: &Ctx,
+    scope: &'a Scope,
+    view: &HeadView<'a>,
+    requested: Option<&'a str>,
+) -> Result<Map<String, Value>> {
+    let target = scope.existing.as_ref();
+    let names: BTreeSet<&str> = target
+        .into_iter()
+        .chain(view.others)
+        .flat_map(|target| &target.runs)
+        .flat_map(|run| &run.passes)
+        .map(|pass| pass.review.as_str())
+        .chain(requested)
+        .filter(|name| *name != CODE_REVIEW)
+        .collect();
+    let mut reviews = Map::new();
+    for name in names {
+        let state = review_state(ctx, scope, view, name)?;
+        let on_target = target
+            .iter()
+            .flat_map(|target| &target.runs)
+            .flat_map(|run| &run.passes)
+            .any(|pass| pass.is_review(name));
+        if on_target || requested == Some(name) || !state.covered.is_empty() {
+            reviews.insert(name.to_owned(), state.entry());
+        }
+    }
+    Ok(reviews)
 }
 
 /// Whether the work tree belongs to the target. That needs its branch checked out and no head
@@ -464,8 +644,18 @@ fn records_at_head<'a>(
 
 /// `status` of `scope`. `head_given` means a head was passed, so the work tree is left out.
 pub(super) fn status_of(ctx: &Ctx, scope: &Scope, head_given: bool) -> Result<Value> {
+    status_for(ctx, scope, head_given, None)
+}
+
+/// [`status_of`], whose `reviews` also holds `requested`, even with no pass of that name.
+fn status_for(
+    ctx: &Ctx,
+    scope: &Scope,
+    head_given: bool,
+    requested: Option<&str>,
+) -> Result<Value> {
     if !scope.head_known {
-        return Ok(status_without_head(ctx, scope));
+        return Ok(status_without_head(ctx, scope, requested));
     }
     let target = scope.existing.as_ref();
     let head = scope.head.clone();
@@ -473,50 +663,24 @@ pub(super) fn status_of(ctx: &Ctx, scope: &Scope, head_given: bool) -> Result<Va
     let commits = ctx.repo.commits(scope.base.as_deref(), &head)?;
     let history = ctx.repo.log(scope.base.as_deref(), &head)?;
     let merges = changed_merges(&ctx.repo, &history)?;
-    let last_reviewed = last_reviewed_head(ctx, &head)?;
     let others = other_targets(ctx, target)?;
-    let every: Vec<&Target> = target.into_iter().chain(&others).collect();
-    let merge_origins = merge_origins(&ctx.repo, &merges, &every)?;
-    let merge_after = !unreviewed_merges(&merges, &merge_origins).is_empty();
-    let targets = Targets {
-        target,
+    let view = HeadView {
+        head: &head,
+        tree: &head_tree,
+        commits: &commits,
+        history: &history,
+        merges: &merges,
         others: &others,
     };
-    let covered = if merge_after {
-        Vec::new()
-    } else {
-        head_coverage(
-            &ctx.repo,
-            &targets,
-            scope.base.as_deref(),
-            &head,
-            &head_tree,
-            &commits,
-        )?
-    };
-
-    let (reviewed, repaired) = targets.reviewed(None);
-    let commit_views = commit_views(
-        &commits,
-        &merges,
-        &merge_origins,
-        &history,
-        (&reviewed, &repaired),
-    );
-    let unreviewed: Vec<&Value> = commit_views
-        .iter()
-        .filter(|view| view["reviewed"] == false)
-        .map(|view| &view["sha"])
-        .collect();
-    // Where the next review starts: before the oldest unreviewed commit, else after the last
-    // reviewed head.
-    let review_from = match unreviewed.first().and_then(|sha| sha.as_str()) {
-        Some(oldest) => ctx.repo.parent(oldest)?,
-        None => last_reviewed.clone(),
-    };
-
+    let code = review_state(ctx, scope, &view, CODE_REVIEW)?;
+    let reviews = named_reviews(ctx, scope, &view, requested)?;
     let (worktree, worktree_covered) = if work_tree_is_target(ctx, scope, head_given)? {
-        worktree_view(ctx, scope, (&head_tree, merge_after), (&targets, &covered))?
+        worktree_view(
+            ctx,
+            scope,
+            (&head_tree, code.merge_after),
+            (&code.targets, &code.covered),
+        )?
     } else {
         (Value::Null, Vec::new())
     };
@@ -525,14 +689,11 @@ pub(super) fn status_of(ctx: &Ctx, scope: &Scope, head_given: bool) -> Result<Va
         ctx,
         scope,
         &others,
-        covered.iter().chain(&worktree_covered).collect(),
+        code.covered.iter().chain(&worktree_covered).collect(),
     );
-    let records = records_at_head(target, &head, &covered);
+    let records = records_at_head(target, &head, &code.covered);
     let imported: u32 = records.iter().map(|record| record.reviews_at_head).sum();
-    let local = count(&covered);
-    let already_reviewed = commit_views.len() - unreviewed.len();
-    // Without a pass covering the whole head, each commit since the merge-base must be reviewed.
-    let every_commit = !commit_views.is_empty() && unreviewed.is_empty();
+    let already_reviewed = code.commit_views.len() - code.unreviewed.len();
     let mut status = json!({
         "repo": ctx.repo_key,
         "target": target.map(|_| &scope.key),
@@ -542,16 +703,17 @@ pub(super) fn status_of(ctx: &Ctx, scope: &Scope, head_given: bool) -> Result<Va
         "base": scope.base,
         "head": head,
         "head_tree": head_tree,
-        "reviewed": !covered.is_empty() || imported > 0 || every_commit,
-        "reviews_at_head": local + usize::try_from(imported).unwrap_or(usize::MAX),
-        "last_reviewed_head": last_reviewed,
-        "review_from": review_from,
-        "covered_by": coverage_json(&covered),
+        "reviewed": code.reviewed(imported),
+        "reviews_at_head": code.reviews_at_head(imported),
+        "last_reviewed_head": code.last_reviewed,
+        "review_from": code.review_from,
+        "covered_by": coverage_json(&code.covered),
         "imported_records": records,
         "worktree": worktree,
-        "commits": commit_views,
-        "unreviewed_commits": unreviewed,
+        "commits": code.commit_views,
+        "unreviewed_commits": code.unreviewed,
         "already_reviewed": already_reviewed,
+        "reviews": reviews,
         "open_threads": threads.open,
         "outdated_threads": threads.outdated,
         "held_questions": threads.held,
@@ -598,7 +760,11 @@ pub(super) fn earlier_versions(ctx: &Ctx, status: &mut Value) -> Result<()> {
         .filter(|target| Some(target.key.as_str()) == own)
     {
         for run in &target.runs {
-            for pass in run.passes.iter().filter(|pass| pass.ended_at.is_some()) {
+            for pass in run
+                .passes
+                .iter()
+                .filter(|pass| pass.ended_at.is_some() && pass.is_review(CODE_REVIEW))
+            {
                 for commit in pass.read_commits() {
                     if !current.contains(commit.sha.as_str()) {
                         recorded.push((&target.key, &run.id, &pass.id, commit));
@@ -655,7 +821,7 @@ pub(super) fn brief_status(mut status: Value) -> Value {
 
 /// `status` for a branch target with no branch, PR/MR head or pass: nothing is reviewed and
 /// local anchors have no current place.
-pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope) -> Value {
+pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope, requested: Option<&str>) -> Value {
     let target = scope.existing.as_ref();
     let threads = thread_views(
         target,
@@ -665,6 +831,20 @@ pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope) -> Value {
             diffs: HashMap::new(),
         },
     );
+    // Nothing is reviewed without a head, for every review.
+    let mut reviews = Map::new();
+    if let Some(name) = requested.filter(|name| *name != CODE_REVIEW) {
+        reviews.insert(
+            name.to_owned(),
+            json!({
+                "reviewed": false,
+                "reviews_at_head": 0,
+                "last_reviewed_head": null,
+                "review_from": null,
+                "unreviewed_commits": [],
+            }),
+        );
+    }
     let mut status = json!({
         "repo": ctx.repo_key,
         "target": target.map(|_| &scope.key),
@@ -684,6 +864,7 @@ pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope) -> Value {
         "commits": [],
         "unreviewed_commits": [],
         "already_reviewed": 0,
+        "reviews": reviews,
         "open_threads": threads.open,
         "outdated_threads": threads.outdated,
         "held_questions": threads.held,
@@ -695,9 +876,10 @@ pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope) -> Value {
 }
 
 /// The reviewed head nearest to `head` among its ancestors: whole-branch pass heads and
-/// repaired heads of this repository's branch and range targets. It scopes the next review,
+/// repaired heads of this repository's branch and range targets, for the passes of the review
+/// `review`. It scopes the next review,
 /// such as on the default branch after a merge.
-pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str) -> Result<Option<String>> {
+pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str, review: &str) -> Result<Option<String>> {
     let targets = ctx.store.targets(&ctx.dir)?;
     let mut candidates: Vec<Candidate> = Vec::new();
     for run in targets
@@ -705,8 +887,13 @@ pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str) -> Result<Option<String>
         .filter(|target| matches!(target.kind, TargetKind::Branch | TargetKind::Range))
         .flat_map(|target| &target.runs)
     {
+        let named: Vec<&Pass> = run
+            .passes
+            .iter()
+            .filter(|pass| pass.is_review(review))
+            .collect();
         candidates.extend(
-            run.passes
+            named
                 .iter()
                 .filter(|pass| pass.ended_at.is_some() && !pass.dirty && !pass.partial)
                 .map(|pass| Candidate {
@@ -717,8 +904,8 @@ pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str) -> Result<Option<String>
         // A run of only partial passes repaired a delta, not the branch; and a repaired head
         // that does not descend from the run's last pass (a rebase before `run end`) names
         // commits that no pass of the run saw.
-        if let (Some(repaired), Some(last)) = (&run.repaired_head, run.passes.last())
-            && run.passes.iter().any(|pass| !pass.partial)
+        if let (Some(repaired), Some(last)) = (&run.repaired_head, named.last())
+            && named.iter().any(|pass| !pass.partial)
         {
             candidates.push(Candidate {
                 head: repaired,

@@ -95,7 +95,15 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::List => list(&ctx)?,
         QaCommand::Show { id } => view::show(&ctx, &id)?,
         QaCommand::Status { head, report } => {
-            return report::run(&mut ctx, &report, Section::Qa, head.as_deref(), false);
+            return report::run(
+                &mut ctx,
+                &report,
+                Section::Qa,
+                report::Shown {
+                    head: head.as_deref(),
+                    ..report::Shown::default()
+                },
+            );
         }
         QaCommand::Approve => approve(&ctx)?,
         QaCommand::Publish {

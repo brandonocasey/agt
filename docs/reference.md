@@ -213,6 +213,16 @@ Older agts read a target with `covered` but count a covered-only commit as unrev
 They refuse to write it ("has field ... that this agt does not know").
 Use `--cover` only once every host runs an agt that knows it.
 
+`pass start --review <name>` (default `code`) names the review the pass belongs to, such as
+`writing` or `security`. A name is a lowercase letter, then lowercase letters, digits or hyphens;
+any other name fails before anything is written, `--dry-run` included. The pass stores it in
+`review`; `code` is never written, so a target without named passes is written unchanged and older
+agts read the same file. A fix-check or reveal pass joins the latest cycle of its own review and
+needs a full pass of that review in its run. `show <run>` and `status --full` print each named
+pass's review (`pass_reviews` in `runs`). `already_reviewed` in the `pass start` output compares
+against passes of the same review. Every other status field counts `code` passes only; see
+`reviews` under `status`.
+
 Optional analysis fields let later work measure rework by task type, risk tier and
 implementer. `pass start --task-type <design|bug|feature|fix|other>` and
 `--implementer <model>` (free text on one line, such as `claude-sonnet-5-5`) belong to the
@@ -521,10 +531,19 @@ reviewed; in the brief output too), `unreviewed_commits`,
 reviewed or a run repaired, across this repository's branch and range targets,
 to scope the next review), `review_from` (the parent of the oldest unreviewed
 commit, else `last_reviewed_head`, else null: where the next review starts),
+`reviews` (an object keyed by review name, `{}` when no pass has a name other than `code`),
 open threads, `outdated_threads`, held questions, runs, the linked PR/MR and the
 trusted imported review records for the head. Without `--head`, when the
 target's branch is checked out, `worktree` reports the same for uncommitted
-work. Open threads are unresolved findings and threads still on the host; a
+work. `reviews.<name>` has `reviewed`, `reviews_at_head`, `last_reviewed_head`, `review_from`
+and `unreviewed_commits`, computed as the top-level fields are but from the passes named
+`<name>` only. It exists for each name other than `code` that has a pass on the target, or a
+pass of another target covering the head. `status --review <name>` prints that entry alone, also
+when no pass has the name yet (`reviewed: false`, every commit unreviewed); `--review code`
+prints the top-level fields. The top-level fields, the merge gate of `agt pr merge --local`, the
+published summary and records, and `agt status` count `code` passes only: a pass of another
+name never changes them. A run's repair counts for a name only when the run has an ended pass of
+that name. QA is not affected. Open threads are unresolved findings and threads still on the host; a
 general comment or review body counts only when it is ours (written here, or
 posted by `publish` with its marker), so other people's and my own unmarked ones
 (a "PTAL") are not open.

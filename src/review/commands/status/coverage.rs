@@ -163,10 +163,11 @@ pub(super) struct Covered<'a> {
     pub(super) matched: Vec<&'static str>,
 }
 
-/// Ended passes of `targets` whose reviewed state matches `tree`, the whole-range patch-id or
-/// the head commit's patch-id.
+/// Ended passes of the review `review` in `targets` whose reviewed state matches `tree`, the
+/// whole-range patch-id or the head commit's patch-id.
 pub(super) fn coverage<'a>(
     targets: &[&'a Target],
+    review: &str,
     tree: &str,
     range_patch_id: Option<&str>,
     head_patch_id: Option<&str>,
@@ -179,7 +180,7 @@ pub(super) fn coverage<'a>(
             for pass in run
                 .passes
                 .iter()
-                .filter(|pass| pass.ended_at.is_some() && !pass.partial)
+                .filter(|pass| pass.ended_at.is_some() && !pass.partial && pass.is_review(review))
             {
                 let mut matched = Vec::new();
                 if pass.tree == tree {
@@ -212,12 +213,13 @@ pub(super) fn coverage<'a>(
 
 /// The passes whose range holds each changed merge: a merge is reviewed once an ended pass of
 /// any target of the repository started after its first parent's history and ended at a head
-/// containing it (`base..head`). Ancestors of a reviewed head, tree matches and repairs do not
+/// containing it (`base..head`); only passes of the review `review` count. Ancestors of a reviewed head, tree matches and repairs do not
 /// count. A merge no pass holds is absent.
 pub(super) fn merge_origins<'a, 'h>(
     repo: &Repo,
     merges: &[&'h LogEntry],
     targets: &[&'a Target],
+    review: &str,
 ) -> Result<HashMap<&'h str, Vec<Origin<'a>>>> {
     let mut found: HashMap<&'h str, Vec<Origin<'a>>> = HashMap::new();
     if merges.is_empty() {
@@ -228,7 +230,7 @@ pub(super) fn merge_origins<'a, 'h>(
         .iter()
         .flat_map(|target| &target.runs)
         .flat_map(|run| &run.passes)
-        .filter(|pass| pass.ended_at.is_some())
+        .filter(|pass| pass.ended_at.is_some() && pass.is_review(review))
     {
         revs.push(&pass.head);
         revs.extend(pass.base.as_deref());
@@ -236,7 +238,11 @@ pub(super) fn merge_origins<'a, 'h>(
     let known = repo.commit_ids(&revs)?;
     for target in targets {
         for run in &target.runs {
-            for pass in run.passes.iter().filter(|pass| pass.ended_at.is_some()) {
+            for pass in run
+                .passes
+                .iter()
+                .filter(|pass| pass.ended_at.is_some() && pass.is_review(review))
+            {
                 let ends_known = iter::once(pass.head.as_str())
                     .chain(pass.base.as_deref())
                     .all(|rev| known.contains_key(rev));

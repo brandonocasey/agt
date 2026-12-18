@@ -142,6 +142,10 @@ pub struct StatusArgs {
     /// Also print every commit, run and imported record.
     #[arg(long)]
     pub full: bool,
+    /// Print only what the review NAME (`code`, `writing`, ...) says about the head: `reviewed`,
+    /// `reviews_at_head`, `last_reviewed_head`, `review_from` and `unreviewed_commits`.
+    #[arg(long, value_name = "NAME", conflicts_with = "all")]
+    pub review: Option<String>,
     #[command(flatten)]
     pub sync: SyncFirst,
     #[command(flatten)]
@@ -236,6 +240,10 @@ pub enum PassAction {
         /// (run-level, like `--task-type`).
         #[arg(long, value_name = "ISSUE")]
         issue: Option<String>,
+        /// Review the pass belongs to: a lowercase letter, then lowercase letters, digits or
+        /// hyphens. Status fields count the `code` review only; see `status --review`.
+        #[arg(long, value_name = "NAME")]
+        review: Option<String>,
         /// A commit of the target's range this pass counts as reviewed (repeatable).
         #[arg(long, value_name = "SHA", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         cover: Vec<String>,
