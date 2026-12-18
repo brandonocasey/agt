@@ -87,6 +87,8 @@ These reports help you find earlier decisions and understand where agent time an
 
 [Running agents](docs/reference.md#ps) · [Session reports](docs/reference.md#sessions)
 
+Every command prints JSON when piped and a table at a terminal; `--format json|table|text` chooses. Exit status 0 is ok, 1 a negative result, 2 usage, 3 timeout, 6 a runtime error. [Output, errors and exit statuses](docs/reference.md#output-and-errors)
+
 ### Routine checks and GitHub/GitLab/Forgejo workflows
 
 - `agt pr` views, creates, updates, and merges pull requests and merge requests, and uploads images for their descriptions. With `--local`, `view`, `list`, `merge` and `merge --auto` work on local branches with no forge. `merge` fast-forwards, or rebases first with `--method rebase`. `merge --auto` waits up to 270 seconds, then exits 3 if a gate still fails.
