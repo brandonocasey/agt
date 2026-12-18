@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::process::MAX_WAIT_SECS;
 
-/// Reads `90s`, `5m`, `1h` or plain seconds; a plain number may have a fraction.
+/// Reads `90s`, `5m`, `1h` or plain seconds; the number may have a fraction.
 /// A plain number counts `bare_unit` seconds, so `--gap 5` can stay minutes.
 fn parse_in(text: &str, bare_unit: f64) -> Result<Duration, String> {
     let trimmed = text.trim();

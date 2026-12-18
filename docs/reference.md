@@ -1518,7 +1518,7 @@ TEXT` appends `{text, at}` to `corrections`, the user's corrections.
 
 Arguments are parsed like every other `agt` command, so a usage error (a missing value, an
 unknown flag or command, a bad `--status`, a `--revision` below 1, no command at all) exits with
-2 and clap's message; other errors exit with 1.
+2 and clap's message; other errors exit with 6.
 
 Task records are one pretty-printed JSON file each in `$XDG_STATE_HOME/agents/tasks/<id>.json`
 (mode 0600, directory 0700), guarded by a `.<id>.flock` file (an advisory lock that goes when the process dies) and a `revision` that every

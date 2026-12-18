@@ -66,22 +66,20 @@ impl Env {
 
     /// Runs a command that must fail with exit 6 and returns its stderr.
     pub fn issue_fail(&self, args: &[&str]) -> String {
-        let output = self.issue_exec(args, "", &[]);
-        assert_eq!(
-            output.status.code(),
-            Some(6),
-            "agt issue {args:?} should fail"
-        );
-        String::from_utf8(output.stderr).unwrap()
+        self.issue_fail_with(6, args)
     }
 
     /// Runs a command that must fail with exit 2 (usage) and returns its stderr.
     pub fn issue_usage_fail(&self, args: &[&str]) -> String {
+        self.issue_fail_with(2, args)
+    }
+
+    fn issue_fail_with(&self, code: i32, args: &[&str]) -> String {
         let output = self.issue_exec(args, "", &[]);
         assert_eq!(
             output.status.code(),
-            Some(2),
-            "agt issue {args:?} should be a usage error"
+            Some(code),
+            "agt issue {args:?} should exit {code}"
         );
         String::from_utf8(output.stderr).unwrap()
     }
