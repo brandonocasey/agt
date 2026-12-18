@@ -99,7 +99,8 @@ enum Command {
     /// Poll PRs, MRs and pipelines until their checks finish, fail or change, or PRs merge.
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR[@SHA], GitLab GROUP/PROJECT!IID[@SHA], a PR or MR URL,
-    /// a bare number, #PR or !IID in the current repository, or `pipeline:ID` or a pipeline URL.
+    /// a bare number, #PR or !IID in the current repository, or `pipeline:ID` or a pipeline URL (GitLab only;
+    /// `pipeline:ID` is a usage error on GitHub and Forgejo).
     /// A bare number is a PR or MR, never a pipeline. Without @SHA, the
     /// head read at the start is pinned. Right after a push, pass `<target>@HEAD` to
     /// wait for that commit on a PR or MR. `@HEAD` is the commit checked out in the current
@@ -134,12 +135,12 @@ enum Command {
     #[command(verbatim_doc_comment)]
     Wait {
         /// What to wait for: a PR or MR (number, `#id`, `!id` or URL), `pipeline:ID`, a commit
-        /// (`@SHA`) or a URL.
+        /// (`@SHA`) or a URL. `pipeline:ID` is GitLab only.
         #[arg(value_name = "TARGET", required = true)]
         targets: Vec<String>,
         #[command(flatten)]
         polling: Polling,
-        /// Tracker for a target that names no repository (a bare number, #PR, !IID, `pipeline:ID`): a git
+        /// Tracker for a target that names no repository (a bare number, #PR, !IID, `pipeline:ID` on GitLab): a git
         /// remote name or `host/repo`; default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,

@@ -161,10 +161,6 @@ const EXAMPLES: &[(&str, &str)] = &[
 /// Exit codes of commands that have more than `BASE`.
 const CODES: &[(&str, &str)] = &[
     (
-        "ci wait",
-        "0 every target passed or merged, 1 a failure or needs action, 3 timeout, 6 error, 130 or 143 interrupted",
-    ),
-    (
         "branch check",
         "0 ok, 4 not pushed, 5 merge conflicts, 6 error",
     ),

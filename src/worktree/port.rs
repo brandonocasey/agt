@@ -21,7 +21,8 @@ const LAST: u16 = 32767;
 
 #[derive(Args)]
 pub struct Cli {
-    /// The worktree, by branch or path; default: the current one.
+    /// The worktree, by branch or path; default: the current one. A checked-out branch wins over a
+    /// directory of the same name.
     #[arg(value_name = "BRANCH|PATH")]
     path: Option<PathBuf>,
     /// Print `PORT=<n>` instead of JSON.

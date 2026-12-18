@@ -76,7 +76,7 @@ There a bare number is a job, and `job:123` means the same.
 The verbs are `show`, `edit` and `delete`.
 The old verbs still work but are hidden from help.
 They are `pr view`, `pr update`, `task update`, `issue discard`,
-`worktree remove` and `worktree backups rm`.
+`worktree delete` and `worktree backups rm`.
 Old flags and argument forms still work too.
 
 `--tracker` takes a git remote name or a tracker key.
@@ -96,6 +96,7 @@ The PR head must still be that commit.
 
 `--commit` on `review comment` and `@SHA` in `ci` targets keep their own meanings.
 A worktree argument is its branch or its path.
+A branch checked out in a worktree wins over a directory of the same name.
 A command with modes uses subcommands, such as `worktree trust list` and `worktree backups show`.
 So do `worktree trust remove`, `worktree backups list`, `cleanup count` and `sessions show`.
 
@@ -2265,7 +2266,7 @@ create = ["npm run build"]   # after `create` makes a new worktree (not a reused
 remove = ["docker compose down"]  # before `delete --yes` or `cleanup --yes` backs the worktree up
 ```
 
-Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 6 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `remove` plan (no `--yes`) lists the commands under `hooks`; `remove --no-hooks` skips them and `agt cleanup --kind worktrees` always runs them.
+Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 6 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `delete` plan (no `--yes`) lists the commands under `hooks`; `delete --no-hooks` skips them and `agt cleanup --kind worktrees` always runs them.
 
 Repository hooks are gated like `mise trust`: the global hooks always run, but `[worktree.hooks]` in a repository's `.config/agt.toml` run only while that file is trusted. `agt worktree trust [PATH]` (PATH is any checkout, default the current directory) records the main checkout's file with the SHA-256 of its exact bytes in `$XDG_STATE_HOME/agents/worktrees/trust.json` and prints `file`, `sha256`, and the `create` and `remove` commands it trusts; it fails when the file is missing or has no `[worktree.hooks]`. Trust is keyed on the canonical main checkout joined with the literal `.config/agt.toml`; when `.config` or `.config/agt.toml` is a symlink its hooks are untrusted (reported with a `reason`) and `trust` refuses. Any edit untrusts the file. `--remove` forgets it; `--list` prints every trusted file with its hash and `current` (`true`, `false` or `missing`). Trust covers only hooks; other repository keys apply untrusted. An untrusted file's hooks are skipped (the global hooks alone apply, per key) without failing, and the result reports `hooks.untrusted` with `file`, the skipped `create` and `remove` commands, and `next` (a note to ask the user to review the commands, with the quoted trust command), or `reason` when the file cannot be trusted: on `create` (also the background child's report), on `remove` (the plan's `hooks` is `{"remove": [commands], "untrusted": {...}}`, `untrusted` only when present) and on `agt cleanup --kind worktrees` plan rows (`hooks.error` when the config or trust file cannot be read; the plan continues).
 
@@ -2353,7 +2354,7 @@ Backups from agt 0.41 and older are directories holding `backup.json`. They also
 
 The id is the file name without `.tar.gz`, or the directory name.
 
-The `<name>` is the worktree's directory name with every run of characters a git ref refuses (space, `~`, `^`, `:`, `..`, a `.lock` ending) replaced by `-`, and a `-2`, `-3`, ... suffix keeps the id unique across the backups of every repository. `remove` refuses a worktree on a branch with no commit yet (`git worktree add --orphan`): a backup needs a commit to restore on. Backups are never pruned automatically.
+The `<name>` is the worktree's directory name with every run of characters a git ref refuses (space, `~`, `^`, `:`, `..`, a `.lock` ending) replaced by `-`, and a `-2`, `-3`, ... suffix keeps the id unique across the backups of every repository. `delete` refuses a worktree on a branch with no commit yet (`git worktree add --orphan`): a backup needs a commit to restore on. Backups are never pruned automatically.
 
 `agt worktree backups list` prints `{count, backups}` and lists each backup with `file_mode_count` (0 for an archive, which keeps modes itself) and `deleted_count` in place of `file_modes` and `deleted`, and a `backup` path (an older backup lists `dir` and `ref`). `agt worktree backups ID` keeps `file_modes` and `deleted`.
 

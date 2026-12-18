@@ -23,7 +23,8 @@ const MISE_FILES: [&str; 3] = ["mise.toml", ".mise.toml", ".tool-versions"];
 
 #[derive(Args)]
 pub struct Cli {
-    /// The worktree, by branch or path; default: the current one.
+    /// The worktree, by branch or path; default: the current one. A checked-out branch wins over a
+    /// directory of the same name.
     #[arg(value_name = "BRANCH|PATH")]
     path: Option<PathBuf>,
     /// Copy the main checkout's `node_modules` directories copy-on-write instead of installing.

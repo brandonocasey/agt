@@ -150,7 +150,7 @@ impl Options {
     }
 }
 
-/// The rows `--kind` names.
+/// The rows `--worktree` names.
 struct Only {
     names: Vec<String>,
     /// Each name read as a path, resolved when it exists.
@@ -190,7 +190,7 @@ struct Report {
     /// Inactive worktrees whose cache directories are cleared (or would be).
     caches: Vec<Value>,
     warnings: Vec<String>,
-    /// The indexes of the `--kind` names that matched a row of this repository.
+    /// The indexes of the `--worktree` names that matched a row of this repository.
     hit: Vec<usize>,
     /// The rows a preview listed.
     planned: Vec<Row>,
@@ -235,7 +235,7 @@ pub fn run(cli: &Options) -> Result<(Value, Vec<Row>)> {
             "repository": main,
             removed: report.remove,
             deleted: report.delete,
-            // A named row that does not qualify is skipped; without `--only` it is kept.
+            // A named row that does not qualify is skipped; without `--worktree` it is kept.
             if cli.only.is_empty() { "kept" } else { "skipped" }: report.kept,
             "caches": report.caches,
             "warnings": report.warnings,
