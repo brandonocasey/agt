@@ -1572,6 +1572,8 @@ fn assert_gate_times_out(gate: &str) {
         output.stderr_text()
     );
     let message = output.stderr_text();
+    let line: Value = serde_json::from_str(message.trim_end()).expect(&message);
+    assert_eq!(line["error"]["kind"], "timeout", "{gate}: {message}");
     assert!(message.contains(&format!("{gate}:")), "{message}");
     for other in ["checks", "review", "approval"]
         .iter()

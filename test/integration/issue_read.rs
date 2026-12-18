@@ -242,7 +242,7 @@ fn show_has_the_documented_shape(fake: Fake) {
         "{error}"
     );
     assert!(
-        env.issue_fail(&["show", "nope"])
+        env.issue_usage_fail(&["show", "nope"])
             .contains("not an issue key")
     );
 }

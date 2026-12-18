@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Error, Result, ctx, fail, usage};
+use crate::core::error::{Error, Result, ctx, fail, usage, usage_ctx};
 use crate::core::harness::Identity;
 use crate::core::local::read_source;
 use crate::git::CommitInfo;
@@ -957,7 +957,7 @@ fn swap_in_host_issue_key(ctx: &Ctx, finding: &mut FindingInput) -> Result<Optio
 /// `pass end --findings` input: a findings array, or `{"findings": [...], "usage": [...]}`.
 pub(super) fn read_pass_input(source: &Path) -> Result<(Vec<FindingInput>, Vec<UsageInput>)> {
     let value: Value = serde_json::from_str(&read_source(source, "findings")?)
-        .map_err(ctx("parse findings JSON"))?;
+        .map_err(usage_ctx("parse findings JSON"))?;
     match value {
         Value::Object(mut fields)
             if fields.contains_key("findings") || fields.contains_key("usage") =>
@@ -972,7 +972,7 @@ pub(super) fn read_pass_input(source: &Path) -> Result<(Vec<FindingInput>, Vec<U
             }
             let findings = parse_findings(fields.remove("findings").unwrap_or(json!([])), true)?;
             let usage = serde_json::from_value(fields.remove("usage").unwrap_or(json!([])))
-                .map_err(ctx(format!("parse usage ({USAGE_FIELDS})")))?;
+                .map_err(usage_ctx(format!("parse usage ({USAGE_FIELDS})")))?;
             Ok((findings, usage))
         }
         value => Ok((parse_findings(value, true)?, Vec::new())),

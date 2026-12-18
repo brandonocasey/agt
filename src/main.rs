@@ -57,7 +57,7 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
         Vec::new()
     };
     if joined.is_empty() {
-        exit_with_parse_error(&error);
+        exit_with_parse_error(&error, None);
     }
     let split = split_elements(args);
     match cli::Cli::try_parse_from(&split) {
@@ -76,8 +76,7 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
             shown.exit();
         }
         Err(_) => {
-            let _ = error.print();
-            eprintln!(
+            let hint = format!(
                 "hint: {} looks like several arguments passed as one; pass each separately",
                 joined
                     .iter()
@@ -85,20 +84,27 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            std::process::exit(error.exit_code());
+            exit_with_parse_error(&error, Some(&hint));
         }
     }
 }
 
 /// Exits like clap does.
-/// Usage errors print a JSON error line when stdout is not a terminal.
-fn exit_with_parse_error(error: &clap::Error) -> ! {
+/// Usage errors print a JSON error line when stdout is not a terminal, with `hint` in the message.
+/// At a terminal they print clap's text and then `hint`.
+fn exit_with_parse_error(error: &clap::Error, hint: Option<&str>) -> ! {
     if error.use_stderr() && !std::io::stdout().is_terminal() {
-        let message = error.render().to_string();
+        let mut message = error.render().to_string();
+        if let Some(hint) = hint {
+            message = format!("{}\n{hint}", message.trim_end());
+        }
         core::output::report_error(&core::error::Error::usage(message.trim_end()));
         std::process::exit(i32::from(core::output::USAGE));
     }
-    error.exit()
+    let Some(hint) = hint else { error.exit() };
+    let _ = error.print();
+    eprintln!("{hint}");
+    std::process::exit(error.exit_code())
 }
 
 fn note_split(joined: &[String]) {

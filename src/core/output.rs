@@ -89,9 +89,15 @@ pub fn json_mode() -> bool {
     format() == Format::Json
 }
 
+/// Whether the error line is JSON: the explicit format decides, else whether stdout is piped.
+/// `--pick` does not change it, so a terminal keeps the plain line.
+fn error_is_json(explicit: Option<Format>, stdout_is_terminal: bool) -> bool {
+    explicit.map_or(!stdout_is_terminal, |format| format == Format::Json)
+}
+
 /// The error line on stderr: one JSON object in JSON mode, `agt: error: <message>` otherwise.
 pub fn report_error(error: &Error) {
-    if json_mode() {
+    if error_is_json(explicit_format(), std::io::stdout().is_terminal()) {
         let line = json!({"error": {"kind": error.kind.name(), "message": error.message}});
         eprintln!("{line}");
     } else {
@@ -205,5 +211,19 @@ pub fn write_stdout(bytes: &[u8]) -> Result<bool> {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
         Err(error) => Err(ctx("write stdout")(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_line_is_json_for_json_format_or_a_pipe_only() {
+        assert!(error_is_json(None, false));
+        assert!(!error_is_json(None, true));
+        assert!(error_is_json(Some(Format::Json), true));
+        assert!(!error_is_json(Some(Format::Table), false));
+        assert!(!error_is_json(Some(Format::Text), false));
     }
 }

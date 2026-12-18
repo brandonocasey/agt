@@ -367,8 +367,12 @@ fn a_held_task_lock_fails_fast_and_dies_with_its_holder() {
         .open(task.tasks().join(".busy.flock"))
         .unwrap();
     held.lock().unwrap();
-    let error = task.fail(&["update", "busy", "--revision", "1", "--next-step", "x"]);
+    let busy = task.raw(&["update", "busy", "--revision", "1", "--next-step", "x"]);
+    assert_eq!(busy.status.code(), Some(6));
+    let error = busy.stderr_text();
     assert!(error.contains("is being updated; retry"), "{error}");
+    let line: Value = serde_json::from_str(error.trim_end()).expect(&error);
+    assert_eq!(line["error"]["kind"], "conflict", "{error}");
     drop(held);
     assert_eq!(
         task.run(&["update", "busy", "--revision", "1", "--next-step", "x"])["revision"],

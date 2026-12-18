@@ -969,7 +969,7 @@ fn review_run_is_optional_when_the_target_has_one_open_run() {
         vec!["pass", "end", "--pass", "c1p0"],
         vec!["pass", "abort"],
     ] {
-        let error = env.fail(&args, None);
+        let error = env.usage_fail(&args);
         assert!(error.contains("--run is needed"), "{error}");
         assert!(error.contains("2 open runs"), "{error}");
         assert!(error.contains(&first) && error.contains(&other), "{error}");
@@ -1021,7 +1021,7 @@ fn usage_takes_reviewer_or_role_as_one_field() {
     );
     assert_eq!(ended["pass"]["reviewers"][0]["usage"]["tokens"], 10);
     let (other, _) = started_pass(&env);
-    let error = env.fail(
+    let error = env.usage_fail_with(
         &[
             "pass",
             "end",

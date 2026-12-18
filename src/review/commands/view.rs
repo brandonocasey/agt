@@ -112,7 +112,8 @@ pub(super) fn list(ctx: &Ctx, args: &ListArgs) -> Result<Output> {
         },
         diffs: HashMap::new(),
     };
-    // Only an explicit `--format text` prints the prompt: a terminal's default stays JSON here.
+    // Only an explicit `--format text` or `--format table` prints the prompt.
+    // A terminal's default stays JSON here.
     if matches!(
         output::explicit_format(),
         Some(Format::Text | Format::Table)
@@ -197,94 +198,113 @@ pub(super) fn prompt(
         out.push_str("- none\n");
     }
     for thread in threads {
-        let current = locator.current(thread);
-        let state = match (&thread.resolution, thread.resolved, thread.held) {
-            (_, false, true) => "held question".to_owned(),
-            (Some(resolution), true, _) => format!("resolved: {resolution}"),
-            (None, true, _) => "resolved".to_owned(),
-            (Some(resolution), false, _) => format!("open: {resolution}"),
-            (None, false, false) => "open".to_owned(),
-        };
-        let _ = writeln!(
-            out,
-            "- {} [{}] {} ({state})",
-            thread.id,
-            kind_label(thread.kind, thread.severity),
-            place(&current)
-        );
-        let url = thread
-            .remote
-            .as_ref()
-            .and_then(|remote| remote.url.as_deref())
-            .or_else(|| {
-                thread
-                    .comments
-                    .first()
-                    .and_then(|first| first.remote.as_ref()?.url.as_deref())
-            });
-        if let Some(url) = url {
-            let _ = writeln!(out, "  URL: {url}");
-        }
-        let mut comments = thread.comments.iter();
-        if let Some(first) = comments.next() {
-            if mine(first) {
-                let _ = writeln!(
-                    out,
-                    "  {}: {}",
-                    author_label(&first.author),
-                    indent(&first.body)
-                );
-            } else {
-                out.push_str(HIDDEN);
-            }
-        }
-        if let Some(finding) = &thread.finding {
-            if let Some(evidence) = &finding.evidence {
-                let _ = writeln!(out, "  Evidence: {}", indent(evidence));
-            }
-            if !finding.tests_run.is_empty() {
-                let _ = writeln!(out, "  Tests run: {}", finding.tests_run.join("; "));
-            }
-            if finding.post_reveal {
-                out.push_str("  post-reveal\n");
-            }
-        }
-        for reply in comments {
-            if !mine(reply) {
-                out.push_str(HIDDEN);
-                continue;
-            }
-            let _ = writeln!(
-                out,
-                "  Reply from {}: {}",
-                author_label(&reply.author),
-                indent(&reply.body)
-            );
-        }
+        write_thread(&mut out, thread, locator);
     }
     let _ = writeln!(out, "\nKilled findings ({}):", killed.len());
     if killed.is_empty() {
         out.push_str("- none\n");
     }
     for finding in killed {
-        let _ = writeln!(
-            out,
-            "- {} [{}] {}: {}\n  Killed: {}",
-            finding.id,
-            kind_label(finding.kind, finding.severity),
-            finding.anchor.as_ref().map_or_else(
-                || "general".to_owned(),
-                |anchor| place(&json!({
-                    "path": anchor.path,
-                    "line": anchor.line.or(anchor.old_line),
-                    "outdated": false,
-                }))
-            ),
-            indent(&finding.scenario),
-            indent(&finding.reason)
-        );
+        write_killed(&mut out, finding);
     }
     out
+}
+
+/// One thread's lines in a prompt.
+fn write_thread(out: &mut String, thread: &Thread, locator: &mut Locator) {
+    let current = locator.current(thread);
+    let state = match (&thread.resolution, thread.resolved, thread.held) {
+        (_, false, true) => "held question".to_owned(),
+        (Some(resolution), true, _) => format!("resolved: {resolution}"),
+        (None, true, _) => "resolved".to_owned(),
+        (Some(resolution), false, _) => format!("open: {resolution}"),
+        (None, false, false) => "open".to_owned(),
+    };
+    let _ = writeln!(
+        out,
+        "- {} [{}] {} ({state})",
+        thread.id,
+        kind_label(thread.kind, thread.severity),
+        place(&current)
+    );
+    if let Some(url) = thread_url(thread) {
+        let _ = writeln!(out, "  URL: {url}");
+    }
+    write_thread_body(out, thread);
+}
+
+/// The thread's link, else its first comment's.
+fn thread_url(thread: &Thread) -> Option<&str> {
+    thread
+        .remote
+        .as_ref()
+        .and_then(|remote| remote.url.as_deref())
+        .or_else(|| {
+            thread
+                .comments
+                .first()
+                .and_then(|first| first.remote.as_ref()?.url.as_deref())
+        })
+}
+
+/// The thread's first comment, its finding's details and its replies.
+fn write_thread_body(out: &mut String, thread: &Thread) {
+    let mut comments = thread.comments.iter();
+    if let Some(first) = comments.next() {
+        if mine(first) {
+            let _ = writeln!(
+                out,
+                "  {}: {}",
+                author_label(&first.author),
+                indent(&first.body)
+            );
+        } else {
+            out.push_str(HIDDEN);
+        }
+    }
+    if let Some(finding) = &thread.finding {
+        if let Some(evidence) = &finding.evidence {
+            let _ = writeln!(out, "  Evidence: {}", indent(evidence));
+        }
+        if !finding.tests_run.is_empty() {
+            let _ = writeln!(out, "  Tests run: {}", finding.tests_run.join("; "));
+        }
+        if finding.post_reveal {
+            out.push_str("  post-reveal\n");
+        }
+    }
+    for reply in comments {
+        if !mine(reply) {
+            out.push_str(HIDDEN);
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "  Reply from {}: {}",
+            author_label(&reply.author),
+            indent(&reply.body)
+        );
+    }
+}
+
+/// One killed finding's lines in a prompt.
+fn write_killed(out: &mut String, finding: &KilledFinding) {
+    let _ = writeln!(
+        out,
+        "- {} [{}] {}: {}\n  Killed: {}",
+        finding.id,
+        kind_label(finding.kind, finding.severity),
+        finding.anchor.as_ref().map_or_else(
+            || "general".to_owned(),
+            |anchor| place(&json!({
+                "path": anchor.path,
+                "line": anchor.line.or(anchor.old_line),
+                "outdated": false,
+            }))
+        ),
+        indent(&finding.scenario),
+        indent(&finding.reason)
+    );
 }
 
 pub(super) fn indent(text: &str) -> String {

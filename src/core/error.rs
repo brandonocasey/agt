@@ -92,3 +92,8 @@ pub fn usage<T>(message: impl Into<String>) -> Result<T> {
 pub fn ctx<E: Display>(what: impl Display) -> impl FnOnce(E) -> Error {
     move |error| Error::new(format!("{what}: {error}"))
 }
+
+/// Like [`ctx`], for input the caller gave that does not parse: the kind is [`ErrorKind::Usage`].
+pub fn usage_ctx<E: Display>(what: impl Display) -> impl FnOnce(E) -> Error {
+    move |error| Error::usage(format!("{what}: {error}"))
+}

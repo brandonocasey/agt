@@ -328,7 +328,7 @@ fn run_is_optional_when_the_target_has_one_open_run() {
         vec!["check", "--name", "two", "--outcome", "pass"],
         vec!["run", "end"],
     ] {
-        let error = qa_fail(&env, &args);
+        let error = qa_usage_fail(&env, &args);
         assert!(error.contains("--run is needed"), "{error}");
         assert!(error.contains("2 open QA runs"), "{error}");
         assert!(error.contains(&first) && error.contains(&second), "{error}");
@@ -337,7 +337,7 @@ fn run_is_optional_when_the_target_has_one_open_run() {
     // One run is open again.
     let ended = qa(&env, &["run", "end"]);
     assert_eq!(ended["id"], second.as_str());
-    let error = qa_fail(&env, &["run", "end"]);
+    let error = qa_usage_fail(&env, &["run", "end"]);
     assert!(error.contains("0 open QA runs: none"), "{error}");
 }
 

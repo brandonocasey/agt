@@ -259,45 +259,71 @@ fn shared(prices: &mut Option<Rc<prices::Prices>>) -> Result<Rc<prices::Prices>>
     Ok(Rc::clone(prices.insert(loaded)))
 }
 
+/// What the section reports read from the command line.
+struct SectionOptions {
+    by: String,
+    gap: Option<Duration>,
+    tsv: bool,
+    width: usize,
+    json: bool,
+}
+
+/// The heading and the report for one section.
+fn build_section(
+    section: Section,
+    options: &SectionOptions,
+    prices: &mut Option<Rc<prices::Prices>>,
+) -> Result<(&'static str, Report)> {
+    Ok(match section {
+        Section::Cost => (
+            "Cost",
+            Report::Cost(
+                spend::Cost::new(&options.by, shared(prices)?)?,
+                options.json,
+            ),
+        ),
+        Section::Time => ("Time", Report::Time(timing::Time::new(&options.by)?)),
+        Section::Tools => ("Tools", Report::Tools(tools::Tools::new())),
+        Section::CacheGaps => (
+            "Cache gaps",
+            Report::CacheGaps(tools::CacheGaps::new(options.gap, shared(prices)?)?),
+        ),
+        Section::Errors => (
+            "Errors",
+            Report::Failures(events::Failures::new(ErrorKind::Error)),
+        ),
+        Section::Denials => (
+            "Denials",
+            Report::Failures(events::Failures::new(ErrorKind::Denial)),
+        ),
+        Section::Friction => (
+            "Friction",
+            Report::Friction(events::Friction::new(), options.tsv, options.width),
+        ),
+        Section::Agents => ("Agents", Report::Agents(agents::Agents::new())),
+        Section::Hooks => ("Hooks", Report::Hooks(hooks::Hooks::new())),
+    })
+}
+
 /// Runs the selected sections over one transcript scan.
 /// As text, one section prints bare and several print under their headings.
 /// As JSON, a lone cost section prints its rows and any other output is an object by section name.
 fn report(args: ReportArgs) -> Result<Output> {
     let scope = scope(args.common, args.files)?;
-    // `--tsv` asks for the friction text, so it keeps the text form.
-    let json = output::json_mode() && !args.tsv;
+    let options = SectionOptions {
+        by: args.by,
+        gap: args.gap,
+        tsv: args.tsv,
+        width: args.width,
+        // `--tsv` asks for the friction text, so it keeps the text form.
+        json: output::json_mode() && !args.tsv,
+    };
+    let json = options.json;
     let mut prices = None;
     let mut reports = args
         .sections
         .into_iter()
-        .map(|section| {
-            Ok(match section {
-                Section::Cost => (
-                    "Cost",
-                    Report::Cost(spend::Cost::new(&args.by, shared(&mut prices)?)?, json),
-                ),
-                Section::Time => ("Time", Report::Time(timing::Time::new(&args.by)?)),
-                Section::Tools => ("Tools", Report::Tools(tools::Tools::new())),
-                Section::CacheGaps => (
-                    "Cache gaps",
-                    Report::CacheGaps(tools::CacheGaps::new(args.gap, shared(&mut prices)?)?),
-                ),
-                Section::Errors => (
-                    "Errors",
-                    Report::Failures(events::Failures::new(ErrorKind::Error)),
-                ),
-                Section::Denials => (
-                    "Denials",
-                    Report::Failures(events::Failures::new(ErrorKind::Denial)),
-                ),
-                Section::Friction => (
-                    "Friction",
-                    Report::Friction(events::Friction::new(), args.tsv, args.width),
-                ),
-                Section::Agents => ("Agents", Report::Agents(agents::Agents::new())),
-                Section::Hooks => ("Hooks", Report::Hooks(hooks::Hooks::new())),
-            })
-        })
+        .map(|section| build_section(section, &options, &mut prices))
         .collect::<Result<Vec<_>>>()?;
     let mut needs = source::Needs::default();
     for (_, report) in &reports {
@@ -313,24 +339,35 @@ fn report(args: ReportArgs) -> Result<Output> {
         .into_iter()
         .map(|(heading, report)| Ok((heading, report.render(&scope)?)))
         .collect::<Result<Vec<_>>>()?;
-    if !json {
-        let texts: Vec<String> = parts
-            .into_iter()
-            .map(|(heading, text)| {
-                if bare {
-                    text
-                } else {
-                    format!("{heading}:\n{text}")
-                }
-            })
-            .collect();
-        return Ok(Output::Text(texts.join("\n")));
-    }
-    // Only cost has JSON rows. Other sections appear as their table text.
+    Ok(if json {
+        json_sections(parts, bare)
+    } else {
+        text_sections(parts, bare)
+    })
+}
+
+/// The rendered sections as text, under their headings unless there is only one.
+fn text_sections(parts: Vec<(&str, String)>, bare: bool) -> Output {
+    let texts: Vec<String> = parts
+        .into_iter()
+        .map(|(heading, text)| {
+            if bare {
+                text
+            } else {
+                format!("{heading}:\n{text}")
+            }
+        })
+        .collect();
+    Output::Text(texts.join("\n"))
+}
+
+/// The rendered sections as an object by section name; a lone cost section prints its rows.
+/// Only cost has JSON rows. Other sections appear as their table text.
+fn json_sections(parts: Vec<(&str, String)>, bare: bool) -> Output {
     let mut sections = serde_json::Map::new();
     for (heading, text) in parts {
         if bare && heading == "Cost" {
-            return Ok(Output::Text(text));
+            return Output::Text(text);
         }
         let value = match serde_json::from_str::<Value>(&text) {
             Ok(rows) if heading == "Cost" => rows,
@@ -338,7 +375,7 @@ fn report(args: ReportArgs) -> Result<Output> {
         };
         sections.insert(heading.to_lowercase().replace(' ', "-"), value);
     }
-    Ok(Output::Json(Value::Object(sections)))
+    Output::Json(Value::Object(sections))
 }
 
 pub fn run(cli: Cli) -> Result<Output> {

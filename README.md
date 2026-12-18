@@ -89,7 +89,7 @@ These reports help you find earlier decisions and understand where agent time an
 
 Piped output is JSON. A terminal gets a table where a command has one, and indented JSON otherwise. `--format json|table|text` chooses.
 
-Exit status: 0 ok, 1 negative result, 2 usage, 3 timeout, 6 runtime error. [Output, errors and exit statuses](docs/reference.md#output-and-errors)
+Exit status: 0 ok, 1 negative result, 2 usage, 3 timeout, 4 not pushed, 5 conflicts, 6 runtime error. [Output, errors and exit statuses](docs/reference.md#output-and-errors)
 
 ### Routine checks and GitHub/GitLab/Forgejo workflows
 

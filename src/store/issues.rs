@@ -252,7 +252,7 @@ pub struct IssueRef {
 }
 
 pub fn parse_ref(text: &str) -> crate::core::error::Result<IssueRef> {
-    let invalid = || crate::core::error::Error::new(format!("not an issue key: {text}"));
+    let invalid = || crate::core::error::Error::usage(format!("not an issue key: {text}"));
     if text.starts_with("local-") && text.len() > 6 {
         return Ok(IssueRef {
             repo: None,

@@ -54,6 +54,22 @@ fn piped_errors_are_one_json_line_with_a_kind_and_the_status_of_that_kind() {
 }
 
 #[test]
+fn a_failed_split_retry_is_a_usage_json_line_with_the_hint() {
+    let env = Env::with_branch();
+    let output = agt(&env, &["review", "show", "--nope x"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let error = error_of(&output);
+    assert_eq!(error["kind"], "usage", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("--nope"), "{message}");
+    assert!(
+        message.contains("hint: \"--nope x\" looks like several arguments"),
+        "{message}"
+    );
+}
+
+#[test]
 fn invalid_option_values_the_command_checks_are_usage_errors() {
     let env = Env::with_branch();
     let made = agt(&env, &["issue", "create", "--title", "T"]);

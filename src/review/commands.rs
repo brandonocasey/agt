@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
 use crate::core::text::cut;
 use crate::git::Repo;
@@ -517,7 +517,7 @@ fn only_open_run(ctx: &Ctx, given: Option<String>, qa: bool) -> Result<String> {
     };
     match open.as_slice() {
         [only] => Ok((*only).to_owned()),
-        _ => fail(format!(
+        _ => usage(format!(
             "--run is needed: target {} has {} open {kind}s: {}",
             scope.key,
             open.len(),

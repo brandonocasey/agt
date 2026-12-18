@@ -25,7 +25,7 @@ use self::local::Local;
 use self::provider::{At, Filter, NewPr, Outcome, Provider};
 use self::remote::Remote;
 use crate::core::config::Config;
-use crate::core::error::{Error, Result, fail, usage};
+use crate::core::error::{Error, ErrorKind, Result, fail, usage};
 use crate::core::output::{self, Output, TIMED_OUT};
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
@@ -638,9 +638,12 @@ fn settle(outcome: Outcome, shown: Value) -> Result<Output> {
     output::print(Output::Json(shown))?;
     let waiting = gates.join("; ");
     Ok(Output::Failure(
-        Error::new(format!(
-            "not merged yet, waiting on: {waiting}\nthe auto-merge is kept: run the command or `auto-merge on` again to keep waiting"
-        )),
+        Error::of(
+            ErrorKind::Timeout,
+            format!(
+                "not merged yet, waiting on: {waiting}\nthe auto-merge is kept: run the command or `auto-merge on` again to keep waiting"
+            ),
+        ),
         TIMED_OUT,
     ))
 }

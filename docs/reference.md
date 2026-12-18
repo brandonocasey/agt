@@ -38,7 +38,7 @@ Both go before or after the subcommand.
 A command with no text form always prints JSON and ignores them.
 Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list` and `worktree port` (`--env`).
 `review list --format text`, also spelled `prompt`, prints the agent prompt.
-`wait`, `cleanup --count`, `ci log`, `review view` prompts and `completions` print text only.
+`wait`, `cleanup --count`, `ci log` and `completions` print text only.
 
 `sessions report` in JSON mode prints the cost rows as JSON.
 With several sections it prints an object of section name to those rows.
@@ -65,9 +65,9 @@ One table for every command:
 Where one run has several results, the highest of 4, 5 and 6 wins in `branch check`.
 
 ### Errors
-
+A terminal gets `agt: error: <message>` on stderr; a command line that clap refuses prints clap's own `error:` text there.
 A terminal gets `agt: error: <message>` on stderr.
-In JSON mode (piped, or `--format json`) stderr carries one JSON line instead:
+In JSON mode (stdout piped, or `--format json`) stderr carries one JSON line instead:
 
 ```json
 {"error": {"kind": "not_found", "message": "thread rv-1 not found"}}
@@ -77,6 +77,7 @@ In JSON mode (piped, or `--format json`) stderr carries one JSON line instead:
 A missing thing reads `<thing> not found`, with ` in <place>` when a place is known.
 The kind sets the status: `usage` exits 2, `timeout` 3, and the rest 6.
 A usage error clap finds (an unknown flag) is a `usage` line too when stdout is not a terminal.
+`--pick` does not change the error line: at a terminal it stays `agt: error: <message>`.
 
 `AGT_TRACE=1` logs every `git`, `gh`, `glab` and `tea` call to stderr as `agt: trace: <command> (<ms>ms, exit status: <code>)`, for instance `exit status: 0`; a call killed by a signal reads `signal: <n>` and one that cannot start gives the error text instead. Long arguments are cut.
 
@@ -2185,7 +2186,7 @@ Repository hooks are gated like `mise trust`: the global hooks always run, but `
 
 `agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 6 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
 
-`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout SECS]` (default 270) waits until the setup is done, prints the stored report and exits 6 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
+`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout TIME]` (default 270) waits until the setup is done, prints the stored report and exits 6 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
 
 `list` prints per worktree its `path`, `branch` (or `detached`), `head`, `locked`, counts of `modified` tracked, `untracked` files and `ignored` paths that are not disposable (removal deletes them; no backup keeps them), `ahead` and `behind` the default branch, and `merged` (HEAD is an ancestor of it) (a worktree on a branch with no commit yet has `unborn: true` and `null` for those three), and `agents`: the live Claude Code sessions whose working directory is inside it, each with `pid`, `name`, `status` and `session` (the sessions `agt ps` lists). The default branch is the one `refs/remotes/origin/HEAD` names, else `main`, else `master`. `--all-repos` scans the roots in `$XDG_CONFIG_HOME/agt/config.toml` (a repository it cannot read becomes an entry of `warnings` and the rest are still listed, as `agt cleanup --only worktrees --all-repos` does); globs and `~` are allowed, and the default is the layout `agt cleanup` assumes:
 
