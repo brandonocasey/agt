@@ -641,7 +641,7 @@ pub(super) fn pass_start(
         let run = find_run_mut(target, run_id)?;
         check_startable(run, run_id)?;
         meta.apply(run, run_id)?;
-        // A full pass opens a cycle after every pass's; a fix-check or reveal joins the latest cycle
+        // A full pass opens a cycle after the highest cycle of the run; a fix-check or reveal joins the latest cycle
         // of its own review, so a pass of another review never moves it.
         let last_of_review = run
             .passes
@@ -649,7 +649,10 @@ pub(super) fn pass_start(
             .rev()
             .find(|pass| pass.is_review(&meta.review));
         let (cycle, number) = match (kind, last_of_review) {
-            (PassKind::Full, _) => (run.passes.last().map_or(0, |pass| pass.cycle) + 1, 0),
+            (PassKind::Full, _) => (
+                run.passes.iter().map(|pass| pass.cycle).max().unwrap_or(0) + 1,
+                0,
+            ),
             (_, Some(last)) => {
                 let number = run
                     .passes

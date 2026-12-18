@@ -217,10 +217,13 @@ Use `--cover` only once every host runs an agt that knows it.
 `writing` or `security`. A name is a lowercase letter, then lowercase letters, digits or hyphens;
 any other name fails before anything is written, `--dry-run` included. The pass stores it in
 `review`; `code` is never written, so a target without named passes is written unchanged and older
-agts read the same file. A fix-check or reveal pass joins the latest cycle of its own review and
-needs a full pass of that review in its run. `show <run>` and `status --full` print each named
-pass's review (`pass_reviews` in `runs`). `already_reviewed` in the `pass start` output compares
-against passes of the same review. Every other status field counts `code` passes only; see
+agts read the same file. Use `--review` only once every host runs an agt that knows it: an older
+agt ignores the key and counts a named pass as a code review, so its `status` and the local merge
+gate read the branch as reviewed. A fix-check or reveal pass joins the latest cycle of its own
+review and needs a full pass of that review in its run. `show <run>` prints a named pass's `review`
+key, and `status --full` prints the named passes' reviews as `pass_reviews` in `runs`.
+`already_reviewed` in the `pass start` output compares against passes of the same review. Every
+other top-level status field counts `code` passes only; see
 `reviews` under `status`.
 
 Optional analysis fields let later work measure rework by task type, risk tier and

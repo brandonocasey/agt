@@ -241,7 +241,8 @@ pub enum PassAction {
         #[arg(long, value_name = "ISSUE")]
         issue: Option<String>,
         /// Review the pass belongs to: a lowercase letter, then lowercase letters, digits or
-        /// hyphens. Status fields count the `code` review only; see `status --review`.
+        /// hyphens. The top-level status fields count the `code` review only; see
+        /// `status --review`.
         #[arg(long, value_name = "NAME")]
         review: Option<String>,
         /// A commit of the target's range this pass counts as reviewed (repeatable).

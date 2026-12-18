@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 
 use crate::forge::markers;
 use crate::store::model::{
-    Anchor, Author, Comment, FindingInfo, Pass, Resolution, Run, Side, Target, Thread, ThreadType,
+    Anchor, Author, CODE_REVIEW, Comment, FindingInfo, Pass, Resolution, Run, Side, Target, Thread,
+    ThreadType,
 };
 
 pub(super) use crate::core::text::short;
@@ -153,11 +154,12 @@ fn footer(target: &Target, thread: &Thread, comment: &Comment, model: &str) -> S
     }
 }
 
-/// The head a run's final record is about: the repaired head, else the last pass's.
+/// The head a run's final record is about: the repaired head, else the last code pass's.
 pub(super) fn record_head(run: &Run) -> String {
     let last = run
         .passes
-        .last()
+        .iter()
+        .rfind(|pass| pass.is_review(CODE_REVIEW))
         .map(|pass| pass.head.clone())
         .unwrap_or_default();
     run.repaired_head.clone().unwrap_or(last)

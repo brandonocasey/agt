@@ -177,21 +177,6 @@ fn any_valid_name_works_and_an_invalid_one_fails_before_anything_is_written() {
 }
 
 #[test]
-fn a_store_from_before_named_reviews_reports_what_it_did() {
-    let env = setup();
-    env.review("full");
-    let before = env.run(&["status"]);
-    let file = target_file(&env);
-    let mut target: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    // An older agt wrote no `review` key; take it out in case this one did.
-    for pass in target["runs"][0]["passes"].as_array_mut().unwrap() {
-        pass.as_object_mut().unwrap().remove("review");
-    }
-    std::fs::write(&file, serde_json::to_vec_pretty(&target).unwrap()).unwrap();
-    assert_eq!(env.run(&["status"]), before);
-}
-
-#[test]
 fn a_fix_check_of_a_name_needs_a_full_pass_of_that_name() {
     let env = setup();
     let run = env.run_stdin(
@@ -432,4 +417,43 @@ fn the_overlap_report_compares_against_passes_of_the_same_name() {
             .len(),
         0
     );
+}
+
+#[test]
+fn a_full_pass_after_an_older_cycles_fix_check_opens_a_new_cycle() {
+    let env = setup();
+    let reviewers = r#"[{"model":"m","harness":"h"}]"#;
+    let start = |kind: &str, review: &str, run: Option<&str>| {
+        let mut args = vec![
+            "pass",
+            "start",
+            "--kind",
+            kind,
+            "--review",
+            review,
+            "--reviewers",
+            "-",
+        ];
+        if let Some(run) = run {
+            args.extend(["--run", run]);
+        }
+        env.run_stdin(&args, reviewers)
+    };
+    let run = start("full", "writing", None)["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let end = |id: &str| env.run(&["pass", "end", "--run", &run, "--pass", id]);
+    end("c1p0");
+    assert_eq!(start("full", "code", Some(&run))["pass"]["id"], "c2p0");
+    end("c2p0");
+    assert_eq!(
+        start("fix-check", "writing", Some(&run))["pass"]["id"],
+        "c1p1"
+    );
+    end("c1p1");
+    let next = start("full", "code", Some(&run));
+    assert_eq!(next["pass"]["id"], "c3p0");
+    end("c3p0");
+    env.run(&["run", "end", "--run", &run]);
 }

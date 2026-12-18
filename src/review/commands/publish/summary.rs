@@ -14,7 +14,9 @@ use crate::review::commands::approve::{blocking, is_open};
 use crate::review::commands::qa::{CheckState, environment};
 use crate::review::commands::run::FIX_REVIEWER;
 use crate::review::commands::usage::run_spend;
-use crate::store::model::{CommitPatch, Outcome, PassKind, QaRun, Resolution, Run, Target, Thread};
+use crate::store::model::{
+    CODE_REVIEW, CommitPatch, Outcome, PassKind, QaRun, Resolution, Run, Target, Thread,
+};
 
 /// Longest finding gist in a list item or table cell.
 const CELL: usize = 90;
@@ -621,7 +623,8 @@ fn footer(text: &mut String, covered: &[Covered], qa: &QaSummary) {
     let mut total: Option<i64> = None;
     for covered in covered {
         let run = covered.run;
-        for reviewer in run.passes.iter().flat_map(|pass| &pass.reviewers) {
+        let code_passes = run.passes.iter().filter(|pass| pass.is_review(CODE_REVIEW));
+        for reviewer in code_passes.flat_map(|pass| &pass.reviewers) {
             if reviewer.id == FIX_REVIEWER {
                 continue;
             }
@@ -696,7 +699,7 @@ fn capitalized(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Whether a pass of an ended run read `commit`, by its id or the same patch.
+/// Whether a code pass of an ended run read `commit`, by its id or the same patch.
 fn reviewed(target: &Target, commit: &CommitInfo) -> bool {
     let same = |patch: &CommitPatch| {
         patch.sha == commit.sha || (patch.patch_id.is_some() && patch.patch_id == commit.patch_id)
@@ -706,6 +709,7 @@ fn reviewed(target: &Target, commit: &CommitInfo) -> bool {
         .iter()
         .filter(|run| run.ended_at.is_some())
         .flat_map(|run| &run.passes)
+        .filter(|pass| pass.is_review(CODE_REVIEW))
         .any(|pass| pass.kind != PassKind::Reveal && pass.read_commits().any(same))
 }
 

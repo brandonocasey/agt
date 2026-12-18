@@ -534,7 +534,7 @@ pub struct Pass {
     pub review: String,
 }
 
-/// The review a pass without a name belongs to; every status field counts only its passes.
+/// The review a pass without a name belongs to; every top-level status field counts only its passes.
 pub const CODE_REVIEW: &str = "code";
 
 fn code_review() -> String {

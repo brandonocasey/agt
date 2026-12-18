@@ -22,8 +22,8 @@ use crate::review::commands::status::run_reviews_at;
 use crate::review::commands::sync::Connection;
 use crate::review::commands::view::author_label;
 use crate::store::model::{
-    Author, Comment, PostState, QaRun, RecordPost, RemoteComment, RemoteKind, RemoteThread, Review,
-    Run, Target, Thread,
+    Author, CODE_REVIEW, Comment, PostState, QaRun, RecordPost, RemoteComment, RemoteKind,
+    RemoteThread, Review, Run, Target, Thread,
 };
 
 /// Stands for the id of the draft a dry run has not created yet.
@@ -603,7 +603,9 @@ impl<'a> Planner<'a> {
         let runs: Vec<&Run> = target
             .runs
             .iter()
-            .filter(|run| run.ended_at.is_some() && !run.passes.is_empty())
+            .filter(|run| {
+                run.ended_at.is_some() && run.passes.iter().any(|pass| pass.is_review(CODE_REVIEW))
+            })
             .filter(|run| shown(&run.record, &run.publication_target))
             .filter(|run| self.run_before_pr(target, &run.id).is_none())
             .collect();
