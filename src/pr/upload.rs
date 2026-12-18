@@ -110,9 +110,9 @@ pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
                     output::print(Output::Json(Value::Array(done)))?;
                 }
                 // The cause comes first, with the login or install hint it carries.
-                return fail(format!(
-                    "{}\nupload of {} failed",
-                    error.message, image.name
+                return Err(Error::of(
+                    error.kind,
+                    format!("{}\nupload of {} failed", error.message, image.name),
                 ));
             }
         }

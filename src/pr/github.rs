@@ -9,7 +9,7 @@ use super::remote::{self, Remote};
 use super::upload::{Image, Uploaded, Uploader};
 use super::{Changes, How, Native, Pr, State};
 use crate::core::clock;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::forge::service::{Method, Request, Var};
 use crate::forge::transport::{Transport, TransportError};
 use crate::forge::{self, github};
@@ -228,9 +228,12 @@ pub fn upload(t: &dyn Transport, repository_id: u64, image: &Image) -> Result<Up
 
 fn refused(error: TransportError) -> Error {
     match error.status {
-        Some(401 | 403) => Error::new(format!(
-            "{error}\nGitHub image uploads need a user token (a user's `gh` login or GH_TOKEN), not an app or installation token"
-        )),
+        Some(401 | 403) => Error::of(
+            ErrorKind::Refused,
+            format!(
+                "{error}\nGitHub image uploads need a user token (a user's `gh` login or GH_TOKEN), not an app or installation token"
+            ),
+        ),
         _ => error.into(),
     }
 }

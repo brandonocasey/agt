@@ -87,7 +87,8 @@ pub fn usage<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::usage(message))
 }
 
-/// Wraps an error with what was being done. A [`Error`] keeps its kind.
+/// Wraps an error with what was being done. The result has kind [`ErrorKind::Other`];
+/// build an [`Error`] with [`Error::of`] to keep a kind.
 pub fn ctx<E: Display>(what: impl Display) -> impl FnOnce(E) -> Error {
     move |error| Error::new(format!("{what}: {error}"))
 }

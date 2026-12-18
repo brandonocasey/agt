@@ -209,6 +209,22 @@ fn pushed_skips_a_worktree_whose_directory_is_gone() {
 }
 
 #[test]
+fn a_failed_pick_exits_6_even_when_the_check_would_exit_4() {
+    let site = Site::new();
+    site.pulls(&[]);
+    let output = site.agt(&["check", "--checks", "pushed", "--pick", "checks.nope"]);
+    assert_eq!(output.status.code(), Some(6), "{}", output.stderr_text());
+    let picked = site.agt(&[
+        "check",
+        "--checks",
+        "pushed",
+        "--pick",
+        "checks.pushed.status",
+    ]);
+    assert_eq!(picked.status.code(), Some(4));
+}
+
+#[test]
 fn pushed_counts_ahead_behind_diverged_and_missing() {
     let site = Site::new();
     site.pulls(&[]);

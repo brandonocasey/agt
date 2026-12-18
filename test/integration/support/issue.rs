@@ -75,6 +75,17 @@ impl Env {
         String::from_utf8(output.stderr).unwrap()
     }
 
+    /// Runs a command that must fail with exit 2 (usage) and returns its stderr.
+    pub fn issue_usage_fail(&self, args: &[&str]) -> String {
+        let output = self.issue_exec(args, "", &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "agt issue {args:?} should be a usage error"
+        );
+        String::from_utf8(output.stderr).unwrap()
+    }
+
     /// Runs a command with the forge tools unreachable, so it can only read the store.
     pub fn issue_offline(&self, args: &[&str]) -> Value {
         let output = self.issue_exec(

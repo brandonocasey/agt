@@ -10,7 +10,7 @@ use super::trackers::{self, Tracker};
 use super::view::summary;
 use crate::core::clock;
 use crate::core::config;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, fail, usage};
 use crate::core::random;
 use crate::core::text::{MAX_TEXT, argument_or_stdin, bounded, within};
 use crate::forge::{self, service};
@@ -116,7 +116,7 @@ fn set_state(
     reason: Option<Reason>,
 ) -> Result<()> {
     if reason.is_some() && matches!(state, State::Open) {
-        return fail("--reason needs --state closed");
+        return usage("--reason needs --state closed");
     }
     let caps = tracker
         .doc
@@ -320,7 +320,7 @@ fn add_pr(issue: &mut Issue, link: PrLink) {
 
 pub fn link(store: &Store, filter: Option<&str>, args: &LinkArgs) -> Result<Value> {
     if args.comment && args.pr.is_none() {
-        return fail("--comment needs --pr");
+        return usage("--comment needs --pr");
     }
     change(store, filter, &args.key, |tracker, issue| {
         match (&args.pr, &args.branch) {
@@ -340,7 +340,7 @@ pub fn link(store: &Store, filter: Option<&str>, args: &LinkArgs) -> Result<Valu
                     branches.push(branch.clone());
                 }
             }
-            _ => return fail("link needs one of --pr, --branch"),
+            _ => return usage("link needs one of --pr, --branch"),
         }
         Ok(())
     })

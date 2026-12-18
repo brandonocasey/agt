@@ -246,11 +246,11 @@ fn queue_commands_reject_bad_input(fake: Fake) {
             .contains("edit needs a change")
     );
     assert!(
-        env.issue_fail(&["edit", "1", "--state", "open", "--reason", "completed"])
+        env.issue_usage_fail(&["edit", "1", "--state", "open", "--reason", "completed"])
             .contains("needs --state closed")
     );
     assert!(
-        env.issue_fail(&["link", "1", "--branch", "b", "--comment"])
+        env.issue_usage_fail(&["link", "1", "--branch", "b", "--comment"])
             .contains("--pr")
     );
     let long = "x".repeat(70_000);

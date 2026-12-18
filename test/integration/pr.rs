@@ -2047,6 +2047,21 @@ fn github_upload_says_which_token_it_needs_when_refused() {
 }
 
 #[test]
+fn github_upload_refused_prints_kind_refused() {
+    let env = github();
+    env.write("my shot [1].PNG", "png");
+    env.respond(&["api", "--method", "GET", "repos/o/r"], r#"{"id": 42}"#);
+    let file = absolute(&env, "my shot [1].PNG");
+    env.fail_call_with(
+        &gh_upload_args(GH_UPLOAD, &file),
+        "gh: Resource not accessible by integration (HTTP 403)",
+    );
+    let output = pr(&env, &["upload", "my shot [1].PNG"]);
+    let line: Value = serde_json::from_str(output.stderr_text().trim_end()).unwrap();
+    assert_eq!(line["error"]["kind"], "refused", "{line}");
+}
+
+#[test]
 fn github_upload_says_which_token_it_needs_when_the_repository_lookup_is_refused() {
     let env = github();
     env.write("a.png", "png");

@@ -177,8 +177,8 @@ enum Command {
     /// --until looks at every event, printed or not.
     ///
     /// Exit codes: 0 every target met --until (or the reader closed stdout), 1 a PR or MR closed
-    /// or merged before it met --until, 2 usage or query error, 3 timeout, 130 or 143 after
-    /// SIGINT or SIGTERM.
+    /// or merged before it met --until, 2 usage, 3 timeout, 6 query or runtime error, 130 or 143
+    /// after SIGINT or SIGTERM.
     #[command(verbatim_doc_comment)]
     Watch {
         #[arg(value_name = "TARGET", required = true)]

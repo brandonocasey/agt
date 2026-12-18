@@ -48,7 +48,7 @@ pub fn parse_ref(arg: &str, pipelines: bool) -> Result<PrRef> {
             pipeline: false,
         });
     }
-    let invalid = || Error::new(format!("--pr must be a number or a PR/MR URL: {arg}"));
+    let invalid = || Error::usage(format!("--pr must be a number or a PR/MR URL: {arg}"));
     let (_, rest) = arg.split_once("://").ok_or_else(invalid)?;
     let (host, path) = rest.split_once('/').ok_or_else(invalid)?;
     let host = host

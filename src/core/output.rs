@@ -73,7 +73,8 @@ pub fn explicit_format() -> Option<Format> {
     CHOICE.get().and_then(|(explicit, _)| *explicit)
 }
 
-/// The format to print: the explicit one, JSON for `--pick` and for a pipe, a table at a terminal.
+/// The format to print: the explicit one.
+/// Otherwise JSON for `--pick` or a pipe, and a table at a terminal.
 pub fn format() -> Format {
     let picking = CHOICE.get().is_some_and(|(_, picking)| *picking);
     explicit_format().unwrap_or(if picking || !std::io::stdout().is_terminal() {
@@ -98,8 +99,8 @@ pub fn report_error(error: &Error) {
     }
 }
 
-/// The value `path` (dotted keys; a number indexes an array; `*` maps the rest over an array)
-/// names in `value`.
+/// Finds the value that `keys` names in `value`.
+/// A number indexes an array, and `*` maps the rest over an array.
 fn lookup(value: &Value, keys: &[&str]) -> Option<Value> {
     let Some((key, rest)) = keys.split_first() else {
         return Some(value.clone());
@@ -145,12 +146,12 @@ fn pick_values(value: &Value, paths: &str) -> Result<String> {
         .collect()
 }
 
-/// Reduces `output` to the value at each path of `paths` (comma separated). Output that is
-/// not JSON fails with status 6, and so does a missing path, which also prints the whole output.
+/// Reduces `output` to the value at each path of `paths` (comma separated).
+/// Output that is not JSON fails with status 6. A missing path also fails with 6 and prints the whole output.
 pub fn pick(output: Output, paths: &str) -> Output {
     if let Output::Report(inner, code) = output {
         return match pick(*inner, paths) {
-            failure @ Output::Failure(..) => failure,
+            failure @ (Output::Failure(..) | Output::Report(..)) => failure,
             picked => Output::Report(Box::new(picked), code),
         };
     }

@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::core::clock;
 use crate::core::duration;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, fail, usage};
 use crate::core::harness::Harness;
 use crate::core::local;
 use crate::core::output::{self, Output};
@@ -130,7 +130,8 @@ struct ReportArgs {
     /// Cost and time grouping, comma list of agent, model, project, session, file, harness.
     #[arg(long, default_value = "agent,model")]
     by: String,
-    /// Idle time that counts as a cache gap: `90s`, `5m`, `1h`; a plain number is minutes [default: 5m].
+    /// Idle time that counts as a cache gap [default: 5m].
+    /// Takes `90s`, `5m` or `1h`; a plain number is minutes.
     #[arg(long, value_parser = duration::parse_minutes)]
     gap: Option<Duration>,
     /// Print every user message in the friction report: date, project, session, text.
@@ -219,7 +220,7 @@ fn scope(common: Common, files: Vec<String>) -> Result<Scope> {
         None => clock::days_back(clock::now_secs()?, common.days),
     };
     let Some(cutoff) = clock::local_midnight(&since) else {
-        return fail("--since needs YYYY-MM-DD");
+        return usage("--since needs YYYY-MM-DD");
     };
     // A file that cannot be read must not price as nothing.
     for file in &files {
@@ -258,8 +259,9 @@ fn shared(prices: &mut Option<Rc<prices::Prices>>) -> Result<Rc<prices::Prices>>
     Ok(Rc::clone(prices.insert(loaded)))
 }
 
-/// Runs the selected sections over one transcript scan. A single section prints bare, so
-/// its output (JSON or TSV included) can be parsed; several print under their headings.
+/// Runs the selected sections over one transcript scan.
+/// As text, one section prints bare and several print under their headings.
+/// As JSON, a lone cost section prints its rows and any other output is an object by section name.
 fn report(args: ReportArgs) -> Result<Output> {
     let scope = scope(args.common, args.files)?;
     // `--tsv` asks for the friction text, so it keeps the text form.
@@ -324,7 +326,7 @@ fn report(args: ReportArgs) -> Result<Output> {
             .collect();
         return Ok(Output::Text(texts.join("\n")));
     }
-    // Only the cost rows have a JSON form; the other sections ride along as their table text.
+    // Only cost has JSON rows. Other sections appear as their table text.
     let mut sections = serde_json::Map::new();
     for (heading, text) in parts {
         if bare && heading == "Cost" {

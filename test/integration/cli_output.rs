@@ -1,5 +1,5 @@
-//! What every command shares: JSON error lines with a kind, the one exit-status table, the
-//! `--format` choice, `--pick` over several paths and arrays, `AGT_TRACE` and duration flags.
+//! Covers what every command shares: JSON error lines, exit statuses, `--format`, `--pick`,
+//! `AGT_TRACE` and durations.
 
 use std::process::Output;
 
@@ -50,6 +50,27 @@ fn piped_errors_are_one_json_line_with_a_kind_and_the_status_of_that_kind() {
             !error["message"].as_str().unwrap().is_empty(),
             "{args:?}: {error}"
         );
+    }
+}
+
+#[test]
+fn invalid_option_values_the_command_checks_are_usage_errors() {
+    let env = Env::with_branch();
+    let made = agt(&env, &["issue", "create", "--title", "T"]);
+    assert!(made.status.success(), "{}", made.stderr_text());
+    let key = serde_json::from_slice::<Value>(&made.stdout).unwrap()["key"]
+        .as_str()
+        .expect("created issue key")
+        .to_owned();
+    let cases: [Vec<&str>; 3] = [
+        vec!["sessions", "report", "--by", "x"],
+        vec!["sessions", "report", "--since", "yesterday"],
+        vec!["issue", "link", &key, "--pr", "abc"],
+    ];
+    for args in cases {
+        let output = agt(&env, &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(error_of(&output)["kind"], "usage", "{args:?}");
     }
 }
 
