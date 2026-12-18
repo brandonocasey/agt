@@ -986,9 +986,10 @@ fn github_unreviewed_commits_head_the_summary_when_nothing_is_open() {
     );
 }
 
-/// A commit a later pass covers with `--cover` is not named as not reviewed.
-#[test]
-fn github_covered_commit_is_not_named_as_not_reviewed() {
+/// Publishes (dry run) the summary of a reviewed PR after one more commit, which a second run
+/// reads in a full pass started with `review` flags. `more` runs on that run before it ends.
+/// Returns the commit and the summary text.
+fn summary_after_a_later_pass(review: &[&str], more: impl Fn(&Env, &str)) -> (String, String) {
     let svc = Github::new();
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
@@ -998,48 +999,17 @@ fn github_covered_commit_is_not_named_as_not_reviewed() {
     svc.link(&setup);
     env.write("b.txt", "b\n");
     let later = env.commit_all("later");
-    let covering = env.run(&[
+    let mut start = vec![
         "pass", "start", "--kind", "full", "--base", &later, "--cover", &later,
-    ]);
+    ];
+    start.extend(review);
+    let started = env.run(&start);
     let (run, pass) = (
-        covering["run"].as_str().unwrap(),
-        covering["pass"]["id"].as_str().unwrap(),
+        started["run"].as_str().unwrap(),
+        started["pass"]["id"].as_str().unwrap(),
     );
     env.run(&["pass", "end", "--run", run, "--pass", pass]);
-    env.run(&["run", "end", "--run", run]);
-    let pushed = Setup {
-        head: later,
-        ..setup
-    };
-    svc.sync(&pushed, &Remote::new());
-    let env = &pushed.env;
-    env.pull(&["sync", "--pr", "42"]);
-    let dry = env.run(&["publish", "--pr", "42", "--dry-run"]);
-    let summary = write_text(&dry, "body", "review-record");
-    assert!(!summary.contains("Not reviewed"), "{summary}");
-}
-
-/// A pass of another review does not make a commit reviewed in the published summary.
-#[test]
-fn github_a_commit_only_a_named_pass_read_is_named_as_not_reviewed() {
-    let svc = Github::new();
-    let setup = Setup::reviewed(svc.origin());
-    let env = &setup.env;
-    for finding in [setup.finding(1), setup.finding(2)] {
-        env.run(&["resolve", &finding, "--stale"]);
-    }
-    svc.link(&setup);
-    env.write("b.txt", "b\n");
-    let later = env.commit_all("later");
-    let named = env.run(&[
-        "pass", "start", "--kind", "full", "--review", "writing", "--base", &later, "--cover",
-        &later,
-    ]);
-    let (run, pass) = (
-        named["run"].as_str().unwrap(),
-        named["pass"]["id"].as_str().unwrap(),
-    );
-    env.run(&["pass", "end", "--run", run, "--pass", pass]);
+    more(env, run);
     env.run(&["run", "end", "--run", run]);
     let pushed = Setup {
         head: later.clone(),
@@ -1049,11 +1019,50 @@ fn github_a_commit_only_a_named_pass_read_is_named_as_not_reviewed() {
     let env = &pushed.env;
     env.pull(&["sync", "--pr", "42"]);
     let dry = env.run(&["publish", "--pr", "42", "--dry-run"]);
-    let summary = write_text(&dry, "body", "review-record");
+    (later, write_text(&dry, "body", "review-record").to_owned())
+}
+
+/// A commit a later pass covers with `--cover` is not named as not reviewed.
+#[test]
+fn github_covered_commit_is_not_named_as_not_reviewed() {
+    let (_, summary) = summary_after_a_later_pass(&[], |_, _| {});
+    assert!(!summary.contains("Not reviewed"), "{summary}");
+}
+
+/// A pass of another review does not make a commit reviewed in the published summary.
+#[test]
+fn github_a_commit_only_a_named_pass_read_is_named_as_not_reviewed() {
+    let (later, summary) = summary_after_a_later_pass(&["--review", "writing"], |_, _| {});
     assert!(
         summary.contains(&format!("Not reviewed: `{}`", &later[..7])),
         "{summary}"
     );
+}
+
+/// The footer names the reviewers of code passes only.
+#[test]
+fn github_the_footer_leaves_out_the_reviewers_of_a_named_pass() {
+    let (_, summary) = summary_after_a_later_pass(&[], |env, run| {
+        let named = env.run_stdin(
+            &[
+                "pass",
+                "start",
+                "--run",
+                run,
+                "--kind",
+                "full",
+                "--review",
+                "writing",
+                "--reviewers",
+                "-",
+            ],
+            r#"[{"model":"m2","effort":"xhigh","harness":"claude-code"}]"#,
+        );
+        let pass = named["pass"]["id"].as_str().unwrap();
+        env.run(&["pass", "end", "--run", run, "--pass", pass]);
+    });
+    assert!(summary.contains("m1"), "{summary}");
+    assert!(!summary.contains("m2"), "{summary}");
 }
 
 /// A run holding only passes of another review is not a code review to publish.
