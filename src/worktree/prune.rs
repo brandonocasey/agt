@@ -1,5 +1,5 @@
 //! What `agt cleanup` lists for branches and worktree backups: branches already in the default
-//! branch by local ancestry alone, and the backups `agt worktree remove` made; and the checkouts
+//! branch by local ancestry alone, and the backups `agt worktree delete` made; and the checkouts
 //! whose scratch it sweeps. Nothing here
 //! touches the network or runs `lsof`; removing the worktrees of landed work is
 //! `agt cleanup --kind worktrees`.
@@ -30,7 +30,7 @@ pub struct Found {
     pub committed: i64,
 }
 
-/// A worktree backup `agt worktree remove` made.
+/// A worktree backup `agt worktree delete` made.
 pub struct Backup {
     pub id: String,
     /// The backup's directory.

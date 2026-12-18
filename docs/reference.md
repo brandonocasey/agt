@@ -66,8 +66,12 @@ So `--job 'test (a, b)'` is one job.
 
 A PR or MR has the key `number` everywhere.
 A command argument that names one is `<PR>`: `12`, `#12`, `!12` or its URL.
-A bare number is always a PR or MR.
+A bare number is a PR or MR.
 A pipeline needs its URL or `pipeline:123`.
+
+The one exception is `ci log` and `ci retry`, which only act on jobs.
+There a bare number is a job, and `job:123` means the same.
+`ci retry pipeline:123` retries a GitLab pipeline.
 
 The verbs are `show`, `edit` and `delete`.
 The old verbs still work but are hidden from help.
@@ -1663,6 +1667,10 @@ choices; no tracker at all is an error), and a
 GitLab pipeline (`pipeline:ID` in the current repository, or its URL).
 A bare number is a PR or MR, never a pipeline.
 
+`log` and `retry` act only on jobs, so a bare number there is a job.
+This is the one exception to "a bare number is a PR or MR".
+`job:ID` names the same job, and `retry` also takes `pipeline:ID` on GitLab.
+
 A commit is a target, so you can follow a push without a PR:
 
 - `OWNER/REPO@SHA` waits on the checks and statuses of that commit on GitHub.
@@ -2691,7 +2699,7 @@ opt into remote access independently of automatic settings. `--offline` and
 | Command | What it does |
 | --- | --- |
 | `sync` | Lists what changed since the last watermark (five minutes of overlap), fetches those issues with their comments and the PRs/MRs the host links, merges them in. Refreshes hierarchy for every stored remote issue, even outside the changed listing; unchanged issue fields are skipped. Forgejo has no hierarchy: sync only checks each stored issue still exists. `hierarchy_refreshed` stays 0. Reports `listed`, `new`, `updated`, `unchanged`, `claimed`, `conflicts`, `hierarchy_refreshed`, `unavailable` per tracker. |
-| `list [--state open\|closed\|all] [--label L] [--assignee A] [--author A] [--pending] [--parent KEY] [--text T] [--pr <n\|url>] [--branch B] [--title T]` | Summaries; `pending` is whether anything is queued for the issue. `--state` defaults to `open`, or to `all` when `--text`, `--pr`, `--branch`, `--title` or `--parent` is given. `--parent` selects direct children. `--text` is a case-insensitive match over title, body, comments and notes; `matched` says where. `--pr`, `--branch` and `--title` look issues up: issues linked to a PR/MR; issues named by a number in the branch (`12-fix`, `feat/12-x`, `issue-12`, `gh-12`) or a PR/MR branch the host reported or `link --branch` recorded; issues a `#12`, `owner/repo#12` or issue URL in the title names. `via` says which; an issue that matches any of the three lookups is kept. All filters combine with AND. |
+| `list [--state open\|closed\|all] [--label L]... [--assignee A]... [--author A] [--pending] [--parent KEY] [--text T] [--pr <n\|url>] [--branch B] [--title T]` | Summaries; `pending` is whether anything is queued for the issue. `--state` defaults to `open`, or to `all` when `--text`, `--pr`, `--branch`, `--title` or `--parent` is given. `--parent` selects direct children. `--text` is a case-insensitive match over title, body, comments and notes; `matched` says where. `--pr`, `--branch` and `--title` look issues up: issues linked to a PR/MR; issues named by a number in the branch (`12-fix`, `feat/12-x`, `issue-12`, `gh-12`) or a PR/MR branch the host reported or `link --branch` recorded; issues a `#12`, `owner/repo#12` or issue URL in the title names. `via` says which; an issue that matches any of the three lookups is kept. All filters combine with AND. `--label` and `--assignee` take commas and repeats, and an issue needs every value. |
 | `show <key>` | The issue, its `parent`, direct `sub_issues` keys, comments, links, notes, what is queued (`queued`), conflicts and errors. |
 | `status` | Per tracker: counts, issues with queued changes, conflicts, errors, `push` and the last sync. |
 | `link <key> --pr\|--branch <value>` | A local link, never sent. With `--pr <n\|url> --comment` it also queues a comment `Linked: <url>`, once per PR/MR. GitHub shows the mention on the PR's timeline, not the issue's; a later `sync` links the PR to the issue only when the PR says `Fixes #n`. GitLab lists the MR as related. |

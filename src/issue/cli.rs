@@ -79,12 +79,12 @@ pub struct ListArgs {
     /// Default `open`, or `all` with `--text`, `--pr`, `--branch`, `--title` or `--parent`.
     #[arg(long, value_enum)]
     pub state: Option<StateFilter>,
-    /// Only issues with this label.
-    #[arg(long)]
-    pub label: Option<String>,
-    /// Only issues assigned to this login.
-    #[arg(long)]
-    pub assignee: Option<String>,
+    /// Only issues with every label given; comma separated or repeated.
+    #[arg(long, value_name = "LABEL", value_delimiter = ',')]
+    pub label: Vec<String>,
+    /// Only issues assigned to every login given; comma separated or repeated.
+    #[arg(long, value_name = "LOGIN", value_delimiter = ',')]
+    pub assignee: Vec<String>,
     /// Only issues opened by this login.
     #[arg(long)]
     pub author: Option<String>,

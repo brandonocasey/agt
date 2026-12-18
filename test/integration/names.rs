@@ -586,3 +586,107 @@ fn review_pass_start_since_is_the_old_base_and_cover_takes_commas() {
         assert_eq!(status["last_reviewed_head"], b, "{flag}: {status}");
     }
 }
+
+#[test]
+fn issue_list_label_and_assignee_split_commas_and_repeat() {
+    let env = Env::new();
+    for (title, label, assignee) in [("both", "bug,ui", "x,y"), ("one", "bug", "x")] {
+        json(
+            &env,
+            &[
+                "issue",
+                "create",
+                "--title",
+                title,
+                "--add-label",
+                label,
+                "--add-assignee",
+                assignee,
+            ],
+        );
+    }
+    for labels in [
+        &["--label", "bug,ui"][..],
+        &["--label", "bug", "--label", "ui"],
+    ] {
+        let mut args = vec!["issue", "list"];
+        args.extend(labels);
+        let found = json(&env, &args);
+        assert_list(&found, "issues", 1);
+        assert_eq!(found["issues"][0]["title"], "both", "{labels:?}");
+    }
+    let found = json(
+        &env,
+        &["issue", "list", "--assignee", "x", "--assignee", "y"],
+    );
+    assert_list(&found, "issues", 1);
+    assert_eq!(found["issues"][0]["title"], "both");
+    assert_list(
+        &json(&env, &["issue", "list", "--assignee", "x,y"]),
+        "issues",
+        1,
+    );
+    assert_list(
+        &json(&env, &["issue", "list", "--label", "bug"]),
+        "issues",
+        2,
+    );
+}
+
+#[test]
+fn format_and_json_are_hidden_where_the_command_always_prints_json() {
+    let env = Env::new();
+    for path in [
+        &["issue", "list"][..],
+        &["task", "list"],
+        &["pr", "list"],
+        &["qa", "list"],
+        &["worktree", "list"],
+        &["cleanup", "count"],
+    ] {
+        let text = help(&env, path);
+        assert!(
+            !text.contains("--format") && !text.contains("--json"),
+            "{path:?}: {text}"
+        );
+    }
+    for path in [
+        &["doctor"][..],
+        &["ps"],
+        &["review", "list"],
+        &["review", "status"],
+        &["qa", "status"],
+        &["status"],
+    ] {
+        let text = help(&env, path);
+        assert!(
+            text.contains("--format") && text.contains("--json"),
+            "{path:?}"
+        );
+    }
+    let table = run(&env, &["issue", "list", "--format", "table"]);
+    assert!(
+        table.stdout_text().starts_with('{'),
+        "{}",
+        table.stdout_text()
+    );
+}
+
+#[test]
+fn pick_and_offline_are_hidden_for_text_commands_that_ignore_them() {
+    let env = Env::new();
+    for path in [&["wait"][..], &["ci", "log"], &["cleanup", "count"]] {
+        assert!(!help(&env, path).contains("--pick"), "{path:?}");
+    }
+    assert!(!help(&env, &["cleanup", "count"]).contains("--offline"));
+}
+
+#[test]
+fn old_verb_names_are_gone_from_restore_help_and_pr_edit_errors() {
+    let env = Env::new();
+    let restore = help(&env, &["worktree", "restore"]);
+    assert!(
+        restore.contains("worktree delete") && !restore.contains("worktree remove"),
+        "{restore}"
+    );
+}

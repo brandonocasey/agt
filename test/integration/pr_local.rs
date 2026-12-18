@@ -1423,7 +1423,13 @@ fn a_local_pr_has_no_title_body_label_or_image_to_store() {
         let message = err(&env, args);
         assert!(message.contains("not available"), "{message}");
         assert!(message.contains("the branch itself"), "{message}");
+        assert!(!message.contains("agt pr update"), "{message}");
     }
+    let message = err(&env, &["edit", "feat", "--title", "T"]);
+    assert!(
+        message.contains("agt pr edit is not available"),
+        "{message}"
+    );
 }
 
 /// A wait that skips its sleeps and gives up after 15 counted seconds.

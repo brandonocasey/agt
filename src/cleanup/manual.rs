@@ -96,7 +96,7 @@ fn backups(now: i64, found: &mut Vec<Candidate>) -> Result<()> {
         }
         found.push(Candidate {
             section: "backups",
-            item: format!("agt worktree backups rm {} --yes", quote(&backup.id)),
+            item: format!("agt worktree backups delete {} --yes", quote(&backup.id)),
         });
     }
     let Ok(entries) = fs::read_dir(store.backups_dir()) else {

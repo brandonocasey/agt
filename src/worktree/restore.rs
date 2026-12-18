@@ -14,7 +14,7 @@ use crate::git::Repo;
 
 #[derive(Args)]
 pub struct Cli {
-    /// The backup id `agt worktree remove` printed.
+    /// The backup id `agt worktree delete` printed.
     id: String,
     /// Recreate the worktree here instead of at its original path.
     #[arg(long)]

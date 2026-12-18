@@ -214,6 +214,8 @@ enum Command {
     ///   a Forgejo/Gitea run number and 0-based job index (RUN/JOB_INDEX or RUN JOB_INDEX)
     ///   a job id in the current repository's tracker (GitLab, GitHub or Forgejo; see --remote)
     ///
+    /// Unlike other commands, a bare number here is a job, not a PR or MR: this command only
+    /// reads jobs. `job:N` is the same job.
     /// On GitHub the id is that of an Actions check run in `agt ci failures`.
     /// An unknown job exits 6.
     #[command(verbatim_doc_comment)]
@@ -238,11 +240,12 @@ enum Command {
     ///   a GitLab job URL or a job id (GitLab retries it)
     ///   a GitHub Actions job URL or a job id (GitHub reruns it)
     ///   a GitHub Actions run URL (GitHub reruns its failed jobs; --all-jobs reruns every job)
-    ///   a GitLab pipeline URL (GitLab retries its failed or canceled jobs; --all-jobs is refused)
+    ///   a GitLab pipeline URL or `pipeline:ID` (GitLab retries its failed or canceled jobs; --all-jobs is refused)
     ///   a Forgejo/Gitea job URL, relative link or RUN/JOB_INDEX (reruns that job and its dependents)
     ///   a Forgejo/Gitea run URL (reruns the whole run; --failed is refused)
     ///
-    /// A bare id is a job in the current repository's tracker (see --remote). Prints JSON that
+    /// Unlike other commands, a bare number here is a job, not a PR or MR; `job:N` is the same
+    /// job. `pipeline:N` retries a GitLab pipeline in the current tracker (see --remote). Prints JSON that
     /// names what was retried. It writes to the host. It is refused offline, and when the
     /// tracker's `push` is explicitly "off". `agt pr` writes follow the same rule.
     #[command(verbatim_doc_comment)]

@@ -844,3 +844,43 @@ fn retry_flags_are_refused_for_a_job_and_for_both_together() {
     }
     assert!(posts(&env).is_empty());
 }
+
+#[test]
+fn log_and_retry_read_job_n_like_a_bare_number() {
+    let env = in_repo("https://github.com/owner/repo.git");
+    respond(&env, &gh_raw(GITHUB_LOG), &lines(3));
+    let output = ci(&env, &["log", "job:9"]);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), lines(3));
+    respond(
+        &env,
+        &github_post("repos/owner/repo/actions/jobs/9/rerun"),
+        "{}",
+    );
+    let output = ci(&env, &["retry", "job:9"]);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(posts(&env).len(), 1);
+}
+
+#[test]
+fn retry_takes_pipeline_n_on_gitlab_like_the_pipeline_url() {
+    let env = in_repo("https://gitlab.com/g/p.git");
+    respond(
+        &env,
+        &gitlab_post("projects/g%2Fp/pipelines/77/retry"),
+        r#"{"id": 77}"#,
+    );
+    let output = ci(&env, &["retry", "pipeline:77"]);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let done: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+    assert_eq!(
+        (done["retried"].as_str(), done["pipeline"].as_u64()),
+        (Some("failed_jobs"), Some(77))
+    );
+    let github = in_repo("https://github.com/owner/repo.git");
+    assert_eq!(
+        ci(&github, &["retry", "pipeline:77"]).status.code(),
+        Some(2)
+    );
+    assert!(posts(&github).is_empty());
+}

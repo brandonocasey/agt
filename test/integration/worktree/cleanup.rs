@@ -260,7 +260,7 @@ fn the_manual_list_names_the_command_that_deletes_a_worktree_backup() {
     assert_eq!(backups(29), json!([leftover]));
     assert_eq!(
         backups(30),
-        json!([format!("agt worktree backups rm {id} --yes"), leftover])
+        json!([format!("agt worktree backups delete {id} --yes"), leftover])
     );
 }
 

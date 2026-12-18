@@ -200,7 +200,9 @@ const HYBRIDS: &[&str] = &["cleanup", "worktree trust", "worktree backups"];
 /// command path prefix and the flag ids. A flag stays accepted.
 const UNUSED: &[(&str, &[&str])] = &[
     ("completions", &["given", "pick", "format", "json"]),
-    ("wait", &["given"]),
+    ("wait", &["given", "pick"]),
+    ("ci log", &["pick"]),
+    ("cleanup count", &["given", "pick"]),
     ("secrets", &["given"]),
     ("check run", &["given"]),
     ("task", &["given"]),
@@ -211,6 +213,19 @@ const UNUSED: &[(&str, &[&str])] = &[
     ("worktree trust", &["given"]),
     ("worktree backups", &["given"]),
     ("review sync", &["target", "range", "default_branch"]),
+];
+
+/// The leaf commands that print a text form for `--format` and `--json`. Every other leaf always
+/// prints JSON (or text) and has both hidden.
+const FORMAT_AWARE: &[&str] = &[
+    "doctor",
+    "secrets",
+    "ps",
+    "sessions report",
+    "status",
+    "review status",
+    "review list",
+    "qa status",
 ];
 
 /// `command` with an example and exit codes on every leaf, and the unused global flags hidden.
@@ -280,18 +295,26 @@ fn explain(command: Command, key: &str) -> Command {
 
 fn hide_unused(command: Command, key: &str, globals: &[Arg]) -> Command {
     let mut command = command;
-    for (prefix, ids) in UNUSED {
-        let covered = key == *prefix || key.starts_with(&format!("{prefix} "));
-        if !covered {
-            continue;
-        }
-        for id in *ids {
-            let declared = command.get_arguments().any(|arg| arg.get_id() == *id);
-            if let Some(arg) = globals.iter().find(|arg| arg.get_id() == *id)
-                && !declared
-            {
-                command = command.arg(arg.clone().hide(true));
-            }
+    let leaf = command
+        .get_subcommands()
+        .all(|sub| sub.get_name() == "help");
+    let ignores_format = leaf && !key.is_empty() && !FORMAT_AWARE.contains(&key);
+    let hidden_format: &[&str] = if ignores_format {
+        &["format", "json"]
+    } else {
+        &[]
+    };
+    let unused = UNUSED
+        .iter()
+        .filter(|(prefix, _)| key == *prefix || key.starts_with(&format!("{prefix} ")))
+        .flat_map(|(_, ids)| ids.iter())
+        .chain(hidden_format);
+    for id in unused {
+        let declared = command.get_arguments().any(|arg| arg.get_id() == *id);
+        if let Some(arg) = globals.iter().find(|arg| arg.get_id() == *id)
+            && !declared
+        {
+            command = command.arg(arg.clone().hide(true));
         }
     }
     command

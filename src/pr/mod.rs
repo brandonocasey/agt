@@ -587,7 +587,7 @@ fn execute(
 /// Applies `changes` to the PR/MR `given` names and returns it as it reads afterwards.
 fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<Pr> {
     provider.allow_write("agt pr edit")?;
-    no_text(provider, "update")?;
+    no_text(provider, "edit")?;
     if changes.is_empty() {
         return usage(
             "nothing to update: pass --title, --body, --base, --add-label, --remove-label or --draft",

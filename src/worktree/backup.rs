@@ -297,7 +297,7 @@ pub fn find(id: &str) -> Result<(Record, PathBuf)> {
     match matches.len() {
         0 => match unreadable_archive(id) {
             Some(path) => fail(format!(
-                "{} cannot be read; `agt worktree backups rm {id} --yes` deletes it",
+                "{} cannot be read; `agt worktree backups delete {id} --yes` deletes it",
                 path.display()
             )),
             None => Err(Error::not_found(format!("worktree backup {id}"))),
