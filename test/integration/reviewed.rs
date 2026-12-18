@@ -1108,7 +1108,7 @@ fn pass_start_reports_partly_reviewed_commits() {
     assert_eq!(report["head"], json!([]), "{started}");
     assert_eq!(
         report["hint"],
-        format!("1 of 2 already reviewed; --base {a} reviews only the other 1 (partial)"),
+        format!("1 of 2 already reviewed; --since {a} reviews only the other 1 (partial)"),
     );
     // The pass still covers the whole range.
     assert_eq!(started["pass"]["commit_count"], 2, "{started}");

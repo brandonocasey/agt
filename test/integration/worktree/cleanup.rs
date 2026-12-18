@@ -215,7 +215,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = output.stderr_text();
     assert!(
-        stderr.contains("--dirty needs --only worktrees"),
+        stderr.contains("--dirty needs --kind worktrees"),
         "{stderr}"
     );
     assert!(wt.exists());
@@ -1164,7 +1164,7 @@ fn stop_daemons_needs_the_worktrees_kind() {
     assert!(
         output
             .stderr_text()
-            .contains("--stop-daemons needs --only worktrees")
+            .contains("--stop-daemons needs --kind worktrees")
     );
 }
 

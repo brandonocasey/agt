@@ -1,4 +1,4 @@
-//! `agt cleanup --only worktrees`: remove worktrees and delete local branches whose work
+//! `agt cleanup --kind worktrees`: remove worktrees and delete local branches whose work
 //! already landed in the default branch. Never touches a remote or a PR. Tracked edits go to a
 //! snapshot backup, untracked files go only with `--dirty`, and ignored files never keep a
 //! worktree. A branch whose merge cannot be proven stays. It also clears ignored dependency and
@@ -25,9 +25,9 @@ use crate::forge::landed::Source;
 use crate::git::{Repo, Worktree};
 use crate::store::prune::backups::tree_size;
 
-/// The `agt cleanup` flags of the `worktrees` kind; each needs `--only worktrees`.
+/// The `agt cleanup` flags of the `worktrees` kind; each needs `--kind worktrees`.
 #[derive(Args)]
-#[command(next_help_heading = "Worktrees (with --only worktrees)")]
+#[command(next_help_heading = "Worktrees (with --kind worktrees)")]
 pub struct Options {
     /// Sweep every repository under the configured roots (`[worktree] roots` in the agt
     /// config), not only the current one.
@@ -136,7 +136,7 @@ impl Options {
         self.plan()?.refusal(row)
     }
 
-    /// The first worktree flag given, for the error when `--only worktrees` is missing.
+    /// The first worktree flag given, for the error when `--kind worktrees` is missing.
     pub fn flag_given(&self) -> Option<&'static str> {
         [
             (self.all, "--all-repos"),
@@ -150,7 +150,7 @@ impl Options {
     }
 }
 
-/// The rows `--only` names.
+/// The rows `--kind` names.
 struct Only {
     names: Vec<String>,
     /// Each name read as a path, resolved when it exists.
@@ -190,7 +190,7 @@ struct Report {
     /// Inactive worktrees whose cache directories are cleared (or would be).
     caches: Vec<Value>,
     warnings: Vec<String>,
-    /// The indexes of the `--only` names that matched a row of this repository.
+    /// The indexes of the `--kind` names that matched a row of this repository.
     hit: Vec<usize>,
     /// The rows a preview listed.
     planned: Vec<Row>,

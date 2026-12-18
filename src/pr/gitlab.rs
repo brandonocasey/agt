@@ -105,6 +105,7 @@ pub fn list(
     let state = match state {
         State::Open => "opened",
         State::Merged => "merged",
+        State::Closed => "closed",
         State::All => "all",
     };
     let mut path = format!(

@@ -28,6 +28,7 @@ mod issue_read;
 mod layering;
 mod matrix;
 mod named_reviews;
+mod names;
 mod offline;
 mod pr;
 mod pr_local;

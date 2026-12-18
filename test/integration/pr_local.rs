@@ -37,7 +37,15 @@ fn ok(env: &Env, args: &[&str]) -> Value {
         "agt pr --local {args:?}: {}",
         output.stderr_text()
     );
-    serde_json::from_slice(&output.stdout).unwrap()
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // A list is `{count, prs}`; the callers read the rows.
+    match value.get("prs") {
+        Some(rows) if args.first() == Some(&"list") => {
+            assert_eq!(value["count"], rows.as_array().unwrap().len(), "{value}");
+            rows.clone()
+        }
+        _ => value,
+    }
 }
 
 /// The stderr of a command that failed with status 1.

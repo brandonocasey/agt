@@ -26,7 +26,7 @@ pub struct Cli {
     /// that exists). With `--detach`, only the worktree's name.
     branch: String,
     /// Start a new branch here instead of at the newest default base.
-    #[arg(long, value_name = "COMMIT-ISH")]
+    #[arg(long = "from", alias = "base", value_name = "COMMIT-ISH")]
     base: Option<String>,
     /// Check out this commit detached, with no branch, in `.worktrees/<BRANCH>`.
     #[arg(long, value_name = "COMMIT-ISH", conflicts_with = "base")]
@@ -62,7 +62,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     let exists = detach.is_none() && repo.ref_commit(&full)?.is_some();
     if exists && cli.base.is_some() {
         return fail(format!(
-            "{branch} exists; --base applies to a new branch only"
+            "{branch} exists; --from applies to a new branch only"
         ));
     }
     let checked_out = match &detach {
@@ -168,11 +168,11 @@ fn on_origin(repo: &Repo, branch: &str) -> Result<bool> {
     let heads = format!("refs/heads/{branch}");
     // Whether origin has the branch cannot be answered from a local copy that lacks it.
     Offline::current().forbid(&format!(
-        "asking origin whether {branch} exists; pass --base to start a new branch"
+        "asking origin whether {branch} exists; pass --from to start a new branch"
     ))?;
     let present = repo.remote_has("origin", &heads).or_else(|error| {
         fail(format!(
-            "cannot tell whether {branch} exists on origin: {error}; pass --base to start a new branch anyway"
+            "cannot tell whether {branch} exists on origin: {error}; pass --from to start a new branch anyway"
         ))
     })?;
     if !present {
@@ -236,7 +236,7 @@ fn add_new(
     let (commit, mut info, found) = match base {
         Some(base) => (repo.commit(base)?, json!({"ref": base}), Vec::new()),
         None => {
-            let found = candidates(repo, "--base", None)?;
+            let found = candidates(repo, "--from", None)?;
             let (chosen, diverged) = choose(repo, &found)?;
             let listed: Vec<Value> = found
                 .iter()

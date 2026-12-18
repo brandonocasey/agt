@@ -141,22 +141,22 @@ fn printed_timestamps_are_one_rfc_3339_format_and_the_index_keeps_the_original()
     );
     let file = source.to_str().unwrap();
     let results = task.run(&["search", "needle", "--file", file]);
-    assert_eq!(results[0]["timestamp"], "2026-01-01T00:00:02.000Z");
-    assert_eq!(results[1]["timestamp"], "2026-01-01T00:00:00.000Z");
+    assert_eq!(results[0]["created_at"], "2026-01-01T00:00:02Z");
+    assert_eq!(results[1]["created_at"], "2026-01-01T00:00:00Z");
     let context: Vec<&Value> = results[0]["context"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|turn| &turn["timestamp"])
+        .map(|turn| &turn["created_at"])
         .collect();
     assert_eq!(
         context,
         [
-            "2026-01-01T00:00:00.000Z",
-            "2026-01-01T00:00:01.500Z",
-            "2026-01-01T00:00:02.000Z",
-            "2026-01-01T00:00:03.250Z",
-            "2026-01-01T00:00:04.000Z"
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:01Z",
+            "2026-01-01T00:00:02Z",
+            "2026-01-01T00:00:03Z",
+            "2026-01-01T00:00:04Z"
         ]
     );
     let stored = &stored(&task, file)["turns"];
@@ -509,7 +509,7 @@ fn reports_coverage_for_zero_search_results() {
     assert!(output.status.success());
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-        json!([])
+        json!({"count": 0, "results": []})
     );
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert!(error["coverage"]["discovered"].is_number());

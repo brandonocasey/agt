@@ -45,6 +45,9 @@ pub struct Cli {
     /// Time between polls: `90s`, `5m`, `1h` or plain seconds.
     #[arg(long, default_value = "5s", value_parser = duration::parse_positive, requires = "watch")]
     interval: Duration,
+    /// Show at most this many agents.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..), conflicts_with = "watch")]
+    limit: Option<u32>,
     /// Stop after this many polls.
     #[arg(long, hide = true, requires = "watch")]
     max_polls: Option<u64>,
@@ -124,8 +127,11 @@ pub fn run(cli: Cli) -> Result<Output> {
         )
     });
     if output::json_mode() {
-        return Ok(Output::Json(json!({ "agents": rows })));
+        rows.truncate(cli.limit.map_or(usize::MAX, |limit| limit as usize));
+        let rows = rows.iter().map(|row| json!(row)).collect();
+        return Ok(Output::Json(crate::core::shape::list("agents", rows)));
     }
+    rows.truncate(cli.limit.map_or(usize::MAX, |limit| limit as usize));
     Ok(Output::Text(render(&rows, &home)))
 }
 
@@ -323,7 +329,7 @@ struct Event {
     #[serde(flatten)]
     row: Row,
     event: &'static str,
-    at: String,
+    occurred_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
 }
@@ -333,7 +339,7 @@ impl Event {
         Self {
             row: row.clone(),
             event,
-            at: clock::format(now),
+            occurred_at: clock::format(now),
             reason,
         }
     }
@@ -525,7 +531,7 @@ mod tests {
         let cleared = Event::of("cleared", &row(), 0, Some("answered"));
         assert_eq!(
             keys(&json!(cleared)).join(","),
-            "harness,pid,name,kind,status,status_secs,waiting_for,cwd,session,note,event,at,reason"
+            "harness,pid,name,kind,status,status_secs,waiting_for,cwd,session,note,event,occurred_at,reason"
         );
         let blocked = Event::of("blocked", &row(), 0, None);
         assert!(json!(blocked).get("reason").is_none());

@@ -54,8 +54,8 @@ fn cancelled() -> bool {
 pub fn write_event(event: Value) -> bool {
     let mut fields = Map::new();
     fields.insert(
-        "at".to_owned(),
-        clock::now_iso_millis().unwrap_or_default().into(),
+        "occurred_at".to_owned(),
+        clock::now().unwrap_or_default().into(),
     );
     if let Value::Object(event) = event {
         fields.extend(event);

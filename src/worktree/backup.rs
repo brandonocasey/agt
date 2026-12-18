@@ -12,6 +12,7 @@ use super::archive;
 use crate::core::error::{Error, Result, ctx, fail};
 use crate::core::local;
 use crate::core::output::Output;
+use crate::core::shape;
 use crate::git::Repo;
 
 pub(super) const FILE: &str = "backup.json";
@@ -86,8 +87,8 @@ mod paths {
 #[derive(Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct Cli {
-    /// Only this backup, in full; an error when there is none. Default: every backup, with
-    /// `file_mode_count` in place of `file_modes`.
+    /// Only this backup, in full (the old form of `backups show ID`).
+    #[arg(hide = true)]
     id: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -95,10 +96,25 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List every backup as `{count, backups: [...]}`, with `file_mode_count` in place of
+    /// `file_modes`.
+    List {
+        /// Show at most this many backups, oldest first.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+    },
+    /// Show one backup in full; an error when there is none.
+    Show {
+        /// The backup id, from `backups list`.
+        id: String,
+    },
     /// Delete a backup's archive, or an older backup's ref and directory. Without `--yes` only
     /// say what would go.
-    Rm {
+    #[command(alias = "rm")]
+    Delete {
+        /// The backup id, from `backups list`.
         id: String,
+        /// Delete it; without this, print what would go.
         #[arg(long)]
         yes: bool,
     },
@@ -106,18 +122,13 @@ enum Command {
 
 pub fn run(cli: Cli) -> Result<Output> {
     match cli.command {
-        None => {
-            let listing = cli.id.is_none();
-            let backups: Vec<Value> = match cli.id {
-                Some(id) => vec![find(&id)?],
-                None => all()?,
-            }
-            .iter()
-            .map(|(record, dir)| summary(record, dir, listing))
-            .collect();
-            Ok(Output::Json(json!({ "backups": backups })))
-        }
-        Some(Command::Rm { id, yes }) => {
+        None => match cli.id {
+            Some(id) => one_listed(&id),
+            None => list(None),
+        },
+        Some(Command::List { limit }) => list(limit),
+        Some(Command::Show { id }) => show(&id),
+        Some(Command::Delete { id, yes }) => {
             let mut done = match find(&id) {
                 Ok((record, path)) => {
                     if yes {
@@ -148,6 +159,29 @@ pub fn run(cli: Cli) -> Result<Output> {
     }
 }
 
+fn list(limit: Option<u32>) -> Result<Output> {
+    let backups: Vec<Value> = all()?
+        .iter()
+        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .map(|(record, dir)| summary(record, dir, true))
+        .collect();
+    Ok(Output::Json(shape::list("backups", backups)))
+}
+
+/// The old `backups ID`: the one backup in full, inside the list shape.
+fn one_listed(id: &str) -> Result<Output> {
+    let (record, dir) = find(id)?;
+    Ok(Output::Json(shape::list(
+        "backups",
+        vec![summary(&record, &dir, false)],
+    )))
+}
+
+fn show(id: &str) -> Result<Output> {
+    let (record, dir) = find(id)?;
+    Ok(Output::Json(summary(&record, &dir, false)))
+}
+
 /// Where a backup lives: its archive, or an older backup's directory and ref.
 fn location(record: &Record, path: &Path) -> Value {
     if is_archive(path) {
@@ -172,6 +206,11 @@ pub(super) fn delete(record: &Record, path: &Path) -> Result<()> {
 /// many backups.
 fn summary(record: &Record, path: &Path, listing: bool) -> Value {
     let mut value = serde_json::to_value(record).unwrap_or(Value::Null);
+    if let Some(fields) = value.as_object_mut()
+        && let Some(created) = fields.remove("created")
+    {
+        fields.insert("created_at".to_owned(), created);
+    }
     if let (Some(fields), Some(place)) = (value.as_object_mut(), location(record, path).as_object())
     {
         fields.extend(place.clone());

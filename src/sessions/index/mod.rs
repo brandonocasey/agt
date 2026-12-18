@@ -407,7 +407,7 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
                 json!({
                     "role": item.role,
                     "text": head(&item.text, 500),
-                    "timestamp": display_timestamp(&item.timestamp),
+                    "created_at": display_timestamp(&item.timestamp),
                     "offset": item.offset,
                 })
             })
@@ -419,7 +419,7 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
             "source_type": turn.source_type,
             "host": turn.host,
             "session_id": turn.session_id,
-            "timestamp": display_timestamp(&turn.timestamp),
+            "created_at": display_timestamp(&turn.timestamp),
             "role": turn.role,
             "text": turn.text.chars().skip(start).take(500).collect::<String>(),
             "offset": turn.offset,
@@ -431,5 +431,5 @@ pub fn search(args: &SearchArgs) -> Result<Output> {
         "{}",
         json!({ "coverage": coverage_value(&indexed.coverage)? })
     );
-    Ok(Output::Json(Value::Array(results)))
+    Ok(Output::Json(crate::core::shape::list("results", results)))
 }

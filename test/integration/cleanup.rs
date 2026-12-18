@@ -1113,7 +1113,7 @@ fn orphan_processes_are_signalled_only_when_named() {
         report["skipped"][0]["why"]
             .as_str()
             .unwrap()
-            .contains("--only processes")
+            .contains("--kind processes")
     );
     assert!(child.try_wait().unwrap().is_none());
 

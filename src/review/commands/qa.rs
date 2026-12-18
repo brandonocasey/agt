@@ -32,7 +32,7 @@ const QA_ID_CHARS: usize = 4;
 pub fn run_qa(cli: QaCli) -> Result<Output> {
     let reading = matches!(
         cli.command,
-        QaCommand::List | QaCommand::Show { .. } | QaCommand::Status { .. }
+        QaCommand::List { .. } | QaCommand::Show { .. } | QaCommand::Status { .. }
     );
     let preview = matches!(cli.command, QaCommand::Publish { dry_run: true, .. });
     let publishing = matches!(cli.command, QaCommand::Publish { .. });
@@ -92,7 +92,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::Reply(args) => findings::reply(&ctx, &args, true)?,
         QaCommand::Edit(args) => edit(&ctx, &args)?,
         QaCommand::Delete(args) => delete(&ctx, &args)?,
-        QaCommand::List => list(&ctx)?,
+        QaCommand::List { limit } => list(&ctx, limit)?,
         QaCommand::Show { id } => view::show(&ctx, &id)?,
         QaCommand::Status { head, report } => {
             return report::run(
@@ -330,7 +330,8 @@ fn add_qa_meta(view: &mut Value, run: &QaRun) {
 
 /// `key=value` facts, each with a key.
 fn facts(env: Vec<String>) -> Result<Vec<String>> {
-    env.into_iter()
+    crate::core::shape::split_facts(&env)
+        .into_iter()
         .map(|fact| match fact.split_once('=') {
             Some((key, _)) if !key.trim().is_empty() => limited(fact, "--env"),
             _ => crate::core::error::usage(format!("--env must be key=value: {fact}")),
@@ -581,18 +582,23 @@ pub(super) fn status(ctx: &Ctx, head: Option<&str>) -> Result<Value> {
     Ok(status)
 }
 
-fn list(ctx: &Ctx) -> Result<Value> {
+fn list(ctx: &Ctx, limit: Option<u32>) -> Result<Value> {
     let scope = ctx.scope()?;
     let tree = evaluated(ctx, None)?.map(|(_, tree)| tree);
     let Some(target) = scope.existing.as_ref() else {
-        return Ok(json!({ "target": null, "runs": [], "checks": [], "threads": [] }));
+        return Ok(json!({ "target": null, "runs": [], "checks": [], "count": 0, "threads": [] }));
     };
     let runs: Vec<&QaRun> = target.qa_runs.iter().collect();
+    let threads: Vec<Value> = qa_threads(target)
+        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .map(thread_view)
+        .collect();
     Ok(json!({
         "target": scope.key,
         "runs": runs.iter().map(|run| run_summary(run)).collect::<Vec<_>>(),
         "checks": latest(&runs, tree.as_deref()).iter().map(check_view).collect::<Vec<_>>(),
-        "threads": qa_threads(target).map(thread_view).collect::<Vec<_>>(),
+        "count": threads.len(),
+        "threads": threads,
     }))
 }
 

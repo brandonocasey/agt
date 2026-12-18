@@ -84,7 +84,7 @@ pub fn run(plan: &Plan, now: i64, signal: bool, saved: Option<&Saved>) -> Outcom
                     item.category,
                     item.key.clone(),
                     item.path.clone(),
-                    "processes are signalled only with --only processes".into(),
+                    "processes are signalled only with --kind processes".into(),
                 ));
             }
             continue;

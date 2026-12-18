@@ -1,5 +1,5 @@
 //! Whether a linked worktree may be removed now: the one check that `agt cleanup`'s candidate
-//! list and the sweep behind `agt cleanup --only worktrees` share. It includes whether any
+//! list and the sweep behind `agt cleanup --kind worktrees` share. It includes whether any
 //! process other than agt, its ancestors and the calling session's own processes has its
 //! current directory, or a live Claude Code session its recorded directory, inside the
 //! worktree.

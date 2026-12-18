@@ -97,6 +97,7 @@ pub(super) fn list(ctx: &Ctx, args: &ListArgs) -> Result<Output> {
         .iter()
         .filter(|thread| !args.open || is_open(thread))
         .filter(|thread| in_run(&thread.id))
+        .take(args.limit.map_or(usize::MAX, |limit| limit as usize))
         .collect();
     let killed: Vec<&KilledFinding> = runs
         .iter()
@@ -131,6 +132,7 @@ pub(super) fn list(ctx: &Ctx, args: &ListArgs) -> Result<Output> {
         .collect::<Result<Vec<_>>>()?;
     Ok(Output::Json(json!({
         "target": scope.existing.as_ref().map(|_| &scope.key),
+        "count": views.len(),
         "threads": views,
         "killed": killed,
     })))

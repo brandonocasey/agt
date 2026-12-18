@@ -319,7 +319,7 @@ fn the_summary_asks_the_chosen_tracker_not_origin() {
     let summary = success(&agt(&env, &["status"], &["--all"], &[]));
     assert_eq!(summary["note"], Value::Null, "{summary}");
     let rows = summary["targets"].as_array().unwrap();
-    assert!(rows.iter().any(|row| row["mr"] == 7), "{summary}");
+    assert!(rows.iter().any(|row| row["number"] == 7), "{summary}");
     assert!(
         !env.forge_calls()
             .iter()
@@ -361,7 +361,7 @@ fn the_summary_lists_open_mrs_oldest_first_then_local_targets() {
     let rows = summary["targets"].as_array().unwrap();
     let order: Vec<(&Value, &Value)> = rows
         .iter()
-        .map(|row| (&row["mr"], &row["branch"]))
+        .map(|row| (&row["number"], &row["branch"]))
         .collect();
     assert_eq!(
         order,
@@ -404,7 +404,7 @@ fn the_offline_summary_uses_stored_reviews() {
     assert!(summary["note"].as_str().unwrap().contains("offline"));
     let rows = summary["targets"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{summary}");
-    assert_eq!(rows[0]["mr"], 42);
+    assert_eq!(rows[0]["number"], 42);
     assert_eq!(rows[0]["opened_at"], "2026-10-20T08:00:00Z");
     assert_eq!(rows[1]["branch"], "scratch");
     assert!(
@@ -568,7 +568,7 @@ fn a_pull_does_not_take_a_target_that_holds_another_review() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["mr"] == 77)
+        .find(|row| row["number"] == 77)
         .unwrap();
     assert_eq!(row["target"], Value::Null, "{summary}");
 }
@@ -734,7 +734,7 @@ fn a_fork_summary_keeps_the_open_reviews_of_the_parent_repository() {
     respond_open_pulls_of(&setup.env, "me", &[]);
     let summary = success(&agt(&setup.env, &["status"], &["--all"], &[]));
     let rows = summary["targets"].as_array().unwrap();
-    assert!(rows.iter().any(|row| row["mr"] == 42), "{summary}");
+    assert!(rows.iter().any(|row| row["number"] == 42), "{summary}");
 }
 
 #[test]
@@ -827,7 +827,7 @@ fn a_fork_pull_with_the_parents_number_and_branch_takes_no_parent_target() {
     assert_eq!(own["target"], Value::Null, "{summary}");
     assert!(
         rows.iter()
-            .any(|row| row["mr"] == 42 && row["target"] != Value::Null),
+            .any(|row| row["number"] == 42 && row["target"] != Value::Null),
         "{summary}"
     );
 }

@@ -55,7 +55,7 @@ pub struct Candidate {
 }
 
 /// Merged branches under the configured roots no worktree holds and whose tip is old, each with
-/// the command that deletes it. Merged worktrees are `agt cleanup --only worktrees`.
+/// the command that deletes it. Merged worktrees are `agt cleanup --kind worktrees`.
 fn merged(
     now: i64,
     repositories: &Repositories,

@@ -39,8 +39,8 @@ use crate::core::output::{Output, RUNTIME_ERROR};
 Examples:
   agt worktree create feat/login --prepare   # new branch under .worktrees/, dependencies installed
   agt worktree list                          # dirty counts, ahead/behind, merged state
-  agt worktree remove .worktrees/feat/login  # prints the plan; add --yes to back up and remove
-  agt worktree backups                       # backup ids for `agt worktree restore ID`")]
+  agt worktree delete feat/login            # prints the plan; add --yes to back up and remove
+  agt worktree backups list                  # backup ids for `agt worktree restore ID`")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -57,12 +57,13 @@ enum Command {
     /// Linked worktrees with their dirty counts, ahead/behind and merged state.
     List(list::Cli),
     /// Back up a worktree, then remove it; the branch stays. Without `--yes` only a plan.
-    Remove(remove::Cli),
+    #[command(alias = "remove")]
+    Delete(remove::Cli),
     /// Recreate a removed worktree and its uncommitted files from a backup.
     Restore(restore::Cli),
-    /// Trust, or stop trusting, a repository's `[worktree.hooks]`; `--list` shows what is trusted.
+    /// Trust, or stop trusting, a repository's `[worktree.hooks]`; `trust list` shows what is trusted.
     Trust(trust::Cli),
-    /// List worktree backups (one by id), or delete one.
+    /// List worktree backups, show one by id, or delete one.
     Backups(backup::Cli),
     /// Internal: the detached background setup that `create --background` starts.
     #[command(hide = true)]
@@ -75,7 +76,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         Command::Prepare(args) => prepare::run(args),
         Command::Port(args) => port::run(args),
         Command::List(args) => list::run(args),
-        Command::Remove(args) => remove::run(args),
+        Command::Delete(args) => remove::run(args),
         Command::Restore(args) => restore::run(args),
         Command::Trust(args) => trust::run(args),
         Command::Backups(args) => backup::run(args),

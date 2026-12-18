@@ -13,6 +13,7 @@ use crate::core::error::{Error, Result, ctx, fail};
 use crate::core::json_keys::snake_case_keys;
 use crate::core::local::{hostname, lock_file_or_busy, write_json};
 use crate::core::output::Output;
+use crate::core::shape;
 use crate::git::Repo;
 use crate::task::args::{Create, Target, Update};
 use crate::task::files;
@@ -269,15 +270,33 @@ fn add_check(task: &mut Value, args: &Update, name: &str, at: &str) -> Result<()
     Ok(())
 }
 
+/// A stored task as printed: snake_case keys, and `recorded_at` where the file says `at`.
+fn task_view(task: Value) -> Value {
+    let mut view = snake_case_keys(task);
+    for list in ["corrections", "checks"] {
+        let Some(items) = view.get_mut(list).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for item in items {
+            if let Some(map) = item.as_object_mut()
+                && let Some(at) = map.remove("at")
+            {
+                map.insert("recorded_at".to_owned(), at);
+            }
+        }
+    }
+    view
+}
+
 fn show_task(id: &str) -> Result<Output> {
-    Ok(Output::Json(snake_case_keys(read_task(id)?)))
+    Ok(Output::Json(task_view(read_task(id)?)))
 }
 
 pub fn show(target: &Target) -> Result<Output> {
     show_task(&target.id()?)
 }
 
-pub fn list() -> Result<Output> {
+pub fn list(limit: Option<u32>) -> Result<Output> {
     let root = files::ensure_root()?;
     let mut tasks = Vec::new();
     let mut entries = fs::read_dir(&root)
@@ -314,6 +333,7 @@ pub fn list() -> Result<Output> {
                 "objective": field("objective"),
             })
         })
+        .take(limit.map_or(usize::MAX, |limit| limit as usize))
         .collect();
-    Ok(Output::Json(Value::Array(summaries)))
+    Ok(Output::Json(shape::list("tasks", summaries)))
 }

@@ -369,9 +369,19 @@ fn events_keep_their_field_order() {
     };
     assert_eq!(
         keys(&lines[0]),
-        ["at", "event", "target", "status", "reason", "checks"]
+        [
+            "occurred_at",
+            "event",
+            "target",
+            "status",
+            "reason",
+            "checks"
+        ]
     );
-    assert_eq!(keys(&lines[1]), ["at", "event", "reason", "results"]);
+    assert_eq!(
+        keys(&lines[1]),
+        ["occurred_at", "event", "reason", "results"]
+    );
     let check: Vec<String> = serde_json::from_str::<Value>(&lines[0]).unwrap()["checks"][0]
         .as_object()
         .unwrap()
@@ -2468,19 +2478,16 @@ fn a_forgejo_actions_run_url_is_refused_as_a_usage_error() {
 }
 
 #[test]
-fn a_bare_number_on_a_forgejo_origin_says_to_write_the_pull_request_as_hash_number() {
+fn a_bare_number_on_a_forgejo_origin_is_its_pull_request() {
     let scenario = Scenario::new(&[]);
     scenario
         .env
         .git(&["remote", "add", "origin", "https://codeberg.org/o/r.git"]);
     let output = scenario.command(&["7"], &TEA).output().unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    // D3: a bare number is a PR of the tracker's forge, so it is no longer a usage error.
     let stderr = output.stderr_text();
-    assert!(
-        stderr.contains("codeberg.org/o/r is Forgejo, but"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("#7"), "{stderr}");
+    assert_ne!(output.status.code(), Some(2), "{stderr}");
+    assert!(!stderr.contains("is Forgejo, but"), "{stderr}");
 }
 
 #[test]

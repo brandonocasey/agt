@@ -189,7 +189,7 @@ fn piped_secrets_doctor_and_sessions_print_json_and_format_text_prints_the_table
     let secrets = agt(&env, &["secrets"]);
     assert_eq!(
         serde_json::from_str::<Value>(&secrets.stdout_text()).unwrap(),
-        serde_json::json!([])
+        serde_json::json!({"count": 0, "findings": []})
     );
     let doctor = env
         .bin(&env.repo)

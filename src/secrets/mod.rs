@@ -31,23 +31,30 @@ pub struct Cli {
     /// Scan the staged blobs instead of the working tree.
     #[arg(long)]
     staged: bool,
+    /// Print at most this many findings. The exit status still counts every one.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    limit: Option<u32>,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
     let rows = scan(&cli)?;
-    Ok(report(&rows))
+    Ok(report(&rows, cli.limit))
 }
 
-fn report(rows: &Findings) -> Output {
+fn report(rows: &Findings, limit: Option<u32>) -> Output {
+    let shown = rows
+        .iter()
+        .take(limit.map_or(usize::MAX, |limit| limit as usize));
     let output = if output::json_mode() {
-        Output::Json(
-            rows.iter()
+        Output::Json(crate::core::shape::list(
+            "findings",
+            shown
                 .map(|(path, line, rule)| json!({"path": path, "line": line, "rule": rule}))
                 .collect(),
-        )
+        ))
     } else {
         Output::Text(
-            rows.iter()
+            shown
                 .map(|(path, line, rule)| format!("{path}:{line} {rule}\n"))
                 .collect(),
         )

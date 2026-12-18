@@ -21,7 +21,8 @@ const LAST: u16 = 32767;
 
 #[derive(Args)]
 pub struct Cli {
-    /// The worktree; default: the current one.
+    /// The worktree, by branch or path; default: the current one.
+    #[arg(value_name = "BRANCH|PATH")]
     path: Option<PathBuf>,
     /// Print `PORT=<n>` instead of JSON.
     #[arg(long)]

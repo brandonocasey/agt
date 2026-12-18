@@ -107,7 +107,7 @@ pub(super) fn run(
     }
     let text = !output::json_mode();
     if report.all {
-        let summary = summary(ctx, section)?;
+        let summary = summary(ctx, section, report.limit)?;
         return Ok(if text {
             Output::Text(summary_text(&summary, section))
         } else {
@@ -759,8 +759,9 @@ fn counts(status: &Value, section: Section) -> Value {
 }
 
 /// Every open PR/MR, and local targets with no PR/MR, with their review and QA counts.
-fn summary(ctx: &mut Ctx, section: Section) -> Result<Value> {
-    let (rows, note) = rows(ctx)?;
+fn summary(ctx: &mut Ctx, section: Section, limit: Option<u32>) -> Result<Value> {
+    let (mut rows, note) = rows(ctx)?;
+    rows.truncate(limit.map_or(usize::MAX, |limit| limit as usize));
     let selected = ctx.selection.target.take();
     let mut entries = Vec::new();
     for row in rows {
@@ -769,7 +770,7 @@ fn summary(ctx: &mut Ctx, section: Section) -> Result<Value> {
             status(ctx, None)
         });
         let mut entry = json!({
-            "mr": row.number,
+            "number": row.number,
             "url": row.url,
             "branch": row.branch,
             "target": row.target.as_ref().map(|target| &target.key),
@@ -796,6 +797,7 @@ fn summary(ctx: &mut Ctx, section: Section) -> Result<Value> {
         "repo": ctx.repo_key,
         "offline": note.is_some(),
         "note": note,
+        "count": entries.len(),
         "targets": entries,
     }))
 }
@@ -840,7 +842,7 @@ fn summary_text(summary: &Value, section: Section) -> String {
         .iter()
         .map(|entry| {
             let mut row = vec![
-                entry["mr"].as_u64().map_or_else(
+                entry["number"].as_u64().map_or_else(
                     || "-".to_owned(),
                     |number| {
                         // GitHub and Forgejo say `#12`, GitLab `!12`.
@@ -1066,10 +1068,10 @@ mod tests {
         let summary = json!({
             "note": "offline: PRs/MRs come from stored reviews",
             "targets": [
-                {"mr": 3, "url": "https://gitlab.com/o/r/-/merge_requests/3", "branch": "feat",
+                {"number": 3, "url": "https://gitlab.com/o/r/-/merge_requests/3", "branch": "feat",
                  "opened_at": null, "unreviewed": 1,
                  "untested": 2, "open": 1, "fixed": 0, "qa": null},
-                {"mr": null, "branch": "local", "opened_at": null},
+                {"number": null, "branch": "local", "opened_at": null},
             ],
         });
         let text = summary_text(&summary, Section::All);
@@ -1083,28 +1085,26 @@ mod tests {
                 .any(|line| line.starts_with('-') && line.contains("local"))
         );
         assert!(text.contains("(offline: PRs/MRs come from stored reviews)"));
-        let github =
-            json!({"targets": [{"mr": 4, "url": "https://github.com/o/r/pull/4", "branch": "gh"}]});
+        let github = json!({"targets": [{"number": 4, "url": "https://github.com/o/r/pull/4", "branch": "gh"}]});
         assert!(
             summary_text(&github, Section::All)
                 .lines()
                 .any(|line| line.starts_with("#4"))
         );
-        let enterprise =
-            json!({"targets": [{"mr": 6, "url": "https://ghe.example/o/r/pull/6", "branch": "e"}]});
+        let enterprise = json!({"targets": [{"number": 6, "url": "https://ghe.example/o/r/pull/6", "branch": "e"}]});
         assert!(
             summary_text(&enterprise, Section::All)
                 .lines()
                 .any(|line| line.starts_with("#6"))
         );
-        let forgejo = json!({"targets": [{"mr": 7, "url": "https://codeberg.org/o/r/pulls/7", "branch": "f"}]});
+        let forgejo = json!({"targets": [{"number": 7, "url": "https://codeberg.org/o/r/pulls/7", "branch": "f"}]});
         assert!(
             summary_text(&forgejo, Section::All)
                 .lines()
                 .any(|line| line.starts_with("#7"))
         );
         let other = json!({"targets": [
-            {"mr": 5, "url": "https://git.example/o/pull/-/merge_requests/5", "branch": "x"}
+            {"number": 5, "url": "https://git.example/o/pull/-/merge_requests/5", "branch": "x"}
         ]});
         assert!(
             summary_text(&other, Section::All)

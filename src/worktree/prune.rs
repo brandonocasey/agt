@@ -2,7 +2,7 @@
 //! branch by local ancestry alone, and the backups `agt worktree remove` made; and the checkouts
 //! whose scratch it sweeps. Nothing here
 //! touches the network or runs `lsof`; removing the worktrees of landed work is
-//! `agt cleanup --only worktrees`.
+//! `agt cleanup --kind worktrees`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use crate::core::error::{Result, ctx};
 use crate::core::parallel::{parallel, workers};
 use crate::git::Repo;
 
-/// A merged branch that `agt cleanup --only worktrees` would delete and no worktree holds.
+/// A merged branch that `agt cleanup --kind worktrees` would delete and no worktree holds.
 pub struct Found {
     pub repo: PathBuf,
     pub branch: String,
@@ -51,7 +51,7 @@ pub fn backups() -> Result<Vec<Backup>> {
         .collect())
 }
 
-/// How old a worktree backup must be before `agt cleanup --only worktree-backups` deletes it.
+/// How old a worktree backup must be before `agt cleanup --kind worktree-backups` deletes it.
 const BACKUP_MIN_DAYS: i64 = 30;
 
 /// Lists each worktree backup at least [`BACKUP_MIN_DAYS`] old that may go, and deletes it
@@ -113,7 +113,7 @@ fn expiry(record: &Record, path: &Path, now: i64) -> Option<std::result::Result<
 fn backup_row(record: &Record, path: &Path) -> Value {
     json!({
         "id": record.id,
-        "created": record.created,
+        "created_at": record.created,
         "repository": record.repository,
         "head": record.head,
         "backup": path,

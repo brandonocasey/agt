@@ -38,7 +38,8 @@ Examples:
   agt sessions report --days 7                        # cost, time, tools, cache gaps, errors, friction
   agt sessions report --sections cost --by project    # one table, grouped by project
   agt sessions search --query \"agt wait\" --limit 5   # what you typed, in any session
-  agt sessions search --session SESSION_ID            # the transcripts and turn count of one session")]
+  agt sessions show SESSION_ID                        # the transcripts and turn count of one session
+  agt sessions coverage                               # what the search index covers")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -48,8 +49,16 @@ pub struct Cli {
 enum Command {
     /// Print selected reports with one transcript scan.
     Report(ReportArgs),
-    /// Search indexed human turns, resolve a session, or show index coverage.
+    /// Search indexed human turns by text.
     Search(index::SearchArgs),
+    /// Print the transcripts and turn count of one session.
+    Show {
+        /// The exact session id.
+        #[arg(value_name = "SESSION")]
+        session: String,
+    },
+    /// Print what the search index covers.
+    Coverage,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -82,9 +91,9 @@ struct Common {
     /// Include scratch and probe projects.
     #[arg(long)]
     scratch: bool,
-    /// Transcript root; repeat for several. Default: every Claude Code profile's `projects`
-    /// and Codex's session directories.
-    #[arg(long, value_name = "DIR")]
+    /// Transcript root; comma separated or repeated. Default: every Claude Code profile's
+    /// `projects` and Codex's session directories.
+    #[arg(long, value_name = "DIR", value_delimiter = ',')]
     root: Vec<String>,
     /// Rows per table.
     #[arg(long, default_value_t = 25)]
@@ -127,9 +136,10 @@ struct ReportArgs {
         default_value = "cost,time,tools,cache-gaps,errors,denials,friction"
     )]
     sections: Vec<Section>,
-    /// Cost and time grouping, comma list of agent, model, project, session, file, harness.
-    #[arg(long, default_value = "agent,model")]
-    by: String,
+    /// Cost and time grouping: agent, model, project, session, file, harness; comma separated
+    /// or repeated.
+    #[arg(long, value_delimiter = ',', default_value = "agent,model")]
+    by: Vec<String>,
     /// Idle time that counts as a cache gap [default: 5m].
     /// Takes `90s`, `5m` or `1h`; a plain number is minutes.
     #[arg(long, value_parser = duration::parse_minutes)]
@@ -312,7 +322,7 @@ fn build_section(
 fn report(args: ReportArgs) -> Result<Output> {
     let scope = scope(args.common, args.files)?;
     let options = SectionOptions {
-        by: args.by,
+        by: args.by.join(","),
         gap: args.gap,
         tsv: args.tsv,
         width: args.width,
@@ -383,5 +393,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     match cli.command {
         Command::Report(args) => report(args),
         Command::Search(args) => index::search(&args),
+        Command::Show { session } => index::search(&index::SearchArgs::session(session)),
+        Command::Coverage => index::search(&index::SearchArgs::coverage()),
     }
 }

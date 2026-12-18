@@ -59,7 +59,7 @@ impl Task {
             "agt task {args:?}: {}",
             output.stderr_text()
         );
-        serde_json::from_slice(&output.stdout).unwrap()
+        rows_of(serde_json::from_slice(&output.stdout).unwrap())
     }
 
     pub(crate) fn fail(&self, args: &[&str]) -> String {
@@ -88,6 +88,17 @@ pub(crate) fn lines(entries: &[Value]) -> String {
 
 pub(crate) fn user(session: &str, text: &str) -> Value {
     json!({"type": "user", "sessionId": session, "message": {"role": "user", "content": text}})
+}
+
+/// A list prints `{count, tasks|results: [...]}`: check the count, then hand back the rows.
+fn rows_of(value: Value) -> Value {
+    for key in ["tasks", "results"] {
+        if let Some(rows) = value.get(key).and_then(Value::as_array) {
+            assert_eq!(value["count"], rows.len(), "{value}");
+            return value[key].clone();
+        }
+    }
+    value
 }
 
 pub(crate) fn mode(path: &Path) -> u32 {
@@ -240,7 +251,7 @@ fn task_commands_print_compact_snake_case_and_store_camel_case() {
     }
     assert_eq!(shown["parent_pr"], "42");
     assert_eq!(shown["next_step"], "Ship");
-    assert_eq!(shown["updated_at"], "2026-01-02T00:00:00.000Z");
+    assert_eq!(shown["updated_at"], "2026-01-02T00:00:00Z");
     assert_eq!(shown["corrections"][0]["text"], "Use B");
     assert_eq!(updated["next_step"], "Done");
     assert_eq!(updated["checks"][1]["name"], "lint");
