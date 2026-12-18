@@ -7,7 +7,7 @@ mod pushed;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, Result, fail};
 use crate::core::output::{Output, RUNTIME_ERROR};
 use crate::forge::auto::Offline;
 use crate::git::Repo;
@@ -142,6 +142,6 @@ fn branch_of(repo: &Repo, branch: Option<String>) -> Result<String> {
 fn tip(repo: &Repo, branch: &str) -> Result<String> {
     match repo.branch_tip(branch)? {
         Some(commit) => Ok(commit),
-        None => fail(format!("no local branch {branch}")),
+        None => Err(Error::not_found(format!("local branch {branch}"))),
     }
 }

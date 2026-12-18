@@ -393,7 +393,7 @@ fn view_without_a_branch_reads_the_current_one_and_a_detached_head_needs_a_name(
     assert!(err(&env, &["view"]).contains("HEAD is detached"));
     assert_eq!(ok(&env, &["view", "feat"])["head_branch"], "feat");
     assert!(err(&env, &["view", "main"]).contains("is the local default branch"));
-    assert!(err(&env, &["view", "missing"]).contains("no local branch missing"));
+    assert!(err(&env, &["view", "missing"]).contains("local branch missing not found"));
 }
 
 #[test]

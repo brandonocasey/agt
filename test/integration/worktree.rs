@@ -682,7 +682,7 @@ fn refuses_what_it_must_not_remove() {
     f.refuses(
         &f.env.repo,
         &["remove", "/nonexistent/dir", "--yes"],
-        "not a linked worktree",
+        "worktree /nonexistent/dir not found",
     );
     f.refuses(&f.wt, &["remove", &wt, "--yes"], "current directory");
     fs::create_dir(f.wt.join("deep")).unwrap();

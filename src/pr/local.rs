@@ -57,7 +57,7 @@ impl<'a> Local<'a> {
     fn tip(&self, branch: &str) -> Result<String> {
         self.repo
             .branch_tip(branch)?
-            .ok_or_else(|| Error::new(format!("no local branch {branch}")))
+            .ok_or_else(|| Error::not_found(format!("local branch {branch}")))
     }
 
     /// The PR of `branch` against `target` at `target_tip`, with its messages as body.

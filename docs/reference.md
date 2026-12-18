@@ -78,7 +78,7 @@ A missing thing reads `<thing> not found`, with ` in <place>` when a place is kn
 The kind sets the status: `usage` exits 2, `timeout` 3, and the rest 6.
 A usage error clap finds (an unknown flag) is a `usage` line too when stdout is not a terminal.
 
-`AGT_TRACE=1` logs every `git`, `gh`, `glab` and `tea` call to stderr as `agt: trace: <command> (<ms>ms, <exit status>)`; long arguments are cut.
+`AGT_TRACE=1` logs every `git`, `gh`, `glab` and `tea` call to stderr as `agt: trace: <command> (<ms>ms, exit status: <code>)`, for instance `exit status: 0`; a call killed by a signal reads `signal: <n>` and one that cannot start gives the error text instead. Long arguments are cut.
 
 ### Durations
 
