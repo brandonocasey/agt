@@ -30,7 +30,9 @@ A `v*` tag publishes release archives through the [release workflow](../.github/
 
 ## Output and errors
 
-Piped output is JSON, compact. A terminal gets the table where a command has one, and indented JSON otherwise.
+Piped output is compact JSON for each command with a JSON form.
+A terminal gets the table where a command has one, and indented JSON otherwise.
+`wait`, `cleanup --count`, `ci log`, `completions` and `worktree port --env` print text even when piped.
 `--format json|table|text` forces the form, and `--json` is the same as `--format json`.
 Both go before or after the subcommand.
 
@@ -38,7 +40,6 @@ Both go before or after the subcommand.
 A command with no text form always prints JSON and ignores them.
 Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list` and `worktree port` (`--env`).
 `review list --format text`, also spelled `prompt`, prints the agent prompt.
-`wait`, `cleanup --count`, `ci log` and `completions` print text only.
 
 `sessions report` in JSON mode prints the cost rows as JSON.
 With several sections it prints an object of section name to those rows.
@@ -65,8 +66,8 @@ One table for every command:
 Where one run has several results, the highest of 4, 5 and 6 wins in `branch check`.
 
 ### Errors
+
 A terminal gets `agt: error: <message>` on stderr; a command line that clap refuses prints clap's own `error:` text there.
-A terminal gets `agt: error: <message>` on stderr.
 In JSON mode (stdout piped, or `--format json`) stderr carries one JSON line instead:
 
 ```json
@@ -74,12 +75,18 @@ In JSON mode (stdout piped, or `--format json`) stderr carries one JSON line ins
 ```
 
 `kind` is one of `not_found`, `offline`, `refused`, `conflict`, `timeout`, `usage` or `other`.
-A missing thing reads `<thing> not found`, with ` in <place>` when a place is known.
 The kind sets the status: `usage` exits 2, `timeout` 3, and the rest 6.
 A usage error clap finds (an unknown flag) is a `usage` line too when stdout is not a terminal.
-`--pick` does not change the error line: at a terminal it stays `agt: error: <message>`.
 
-`AGT_TRACE=1` logs every `git`, `gh`, `glab` and `tea` call to stderr as `agt: trace: <command> (<ms>ms, exit status: <code>)`, for instance `exit status: 0`; a call killed by a signal reads `signal: <n>` and one that cannot start gives the error text instead. Long arguments are cut.
+A missing thing reads `<thing> not found`, with ` in <place>` when a place is known.
+`--pick` does not change the error line.
+At a terminal it stays `agt: error: <message>`.
+
+`AGT_TRACE=1` logs every `git`, `gh`, `glab` and `tea` call to stderr.
+The line reads `agt: trace: <command> (<ms>ms, exit status: <code>)`, for instance `exit status: 0`.
+A call killed by a signal reads `signal: <n>` in place of the exit status.
+A call that cannot start gives the error text instead.
+Long arguments are cut.
 
 ### Durations
 
@@ -1981,7 +1988,11 @@ Failures print the error line and exit 6.
 
 `agt sessions` reports on Claude Code transcripts (`~/.claude*/projects`)
 and Codex rollouts (`~/.codex/sessions`, `~/.codex/archived_sessions`). Reports are text
-tables at a terminal; piped, or with `--json`, `report` prints JSON (the cost section as indented JSON with `rows`, `unpriced` and `fast_calls`; see [Output and errors](#output-and-errors) for several sections). `--format table` forces the tables.
+tables at a terminal.
+Piped, or with `--json`, `report` prints JSON.
+The cost section is indented JSON with `rows`, `unpriced` and `fast_calls`.
+See [Output and errors](#output-and-errors) for several sections.
+`--format table` forces the tables.
 
 ```sh
 agt sessions report [--sections cost,time,tools,cache-gaps,errors,denials,friction,agents,hooks] [--by agent,model] [--gap TIME]
@@ -2354,12 +2365,17 @@ entries whose path no longer exists are dropped on every write. `--env` prints `
 `agt secrets [PATH...] [--staged] [--format json|text]` looks for leaked credentials without ever printing
 them. It reads the files `git ls-files -co --exclude-standard` lists (tracked and unignored), or
 only the staged blobs with `--staged`, limited to `PATH`s when given, and skips binary files.
-Output is `path:line rule` per hit at a terminal (`--format text`), or piped and with `--json` rows of `{path, line, rule}`; the matched
-text is never printed, not even in errors. Rules (one table in `src/secrets/rules.rs`):
+At a terminal (`--format text`), output is `path:line rule` per hit.
+Piped, and with `--json`, it is rows of `{path, line, rule}`.
+The matched text is never printed, not even in errors.
+Rules (one table in `src/secrets/rules.rs`):
 `github-token`, `gitlab-token`, `slack-token`, `aws-key-id`, `private-key`, `jwt` and
 `generic-assignment` (`key`, `token`, `secret` or `password` set to a quoted value of 8 or more characters, or a bare 16+ character token ending the line as in `.env`, `export` and YAML lines; neither
-may be a placeholder, `$VAR`, `${VAR}`, an env var name or `changeme`). A line
-containing `agt-secrets: allow` is skipped. Exit status: 0 clean, 1 on any match, 6 on an error (reported as the error line), including a `PATH` that does not exist (with `--staged`, one that is not on disk, in the index or in the staged diff).
+may be a placeholder, `$VAR`, `${VAR}`, an env var name or `changeme`).
+A line containing `agt-secrets: allow` is skipped.
+Exit status: 0 clean, 1 on any match, 6 on an error (reported as the error line).
+A `PATH` that does not exist is such an error.
+With `--staged`, so is one that is not on disk, in the index or in the staged diff.
 Files that disappear after listing are skipped. Other filesystem inspection or read errors
 fail the scan with exit status 6 and identify the path.
 

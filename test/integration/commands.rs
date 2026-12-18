@@ -1331,7 +1331,7 @@ fn run_lookup_never_picks_another_branch_target() {
 fn failed_first_pass_leaves_no_run() {
     let env = Env::with_branch();
     env.usage_fail_with(&["pass", "start", "--kind", "fix-check"], None);
-    env.fail(
+    env.usage_fail_with(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
         Some("not json"),
     );

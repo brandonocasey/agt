@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Error, Result, ctx, fail, usage, usage_ctx};
+use crate::core::error::{Error, Result, fail, usage, usage_ctx};
 use crate::core::harness::Identity;
 use crate::core::local::read_source;
 use crate::git::CommitInfo;
@@ -188,7 +188,7 @@ pub(super) fn read_reviewers(source: Option<&Path>) -> Result<Vec<ReviewerInput>
         return Ok(Vec::new());
     };
     serde_json::from_str(&read_source(source, "reviewers")?)
-        .map_err(ctx("parse reviewers (expected a JSON array)"))
+        .map_err(usage_ctx("parse reviewers (expected a JSON array)"))
 }
 
 /// The reviewer id of the fixer, which signs fix replies. `manual` is the main session's own pass.

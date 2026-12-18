@@ -90,7 +90,8 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
 }
 
 /// Exits like clap does.
-/// Usage errors print a JSON error line when stdout is not a terminal, with `hint` in the message.
+/// Usage errors print a JSON error line when stdout is not a terminal.
+/// The line carries `hint` in the message.
 /// At a terminal they print clap's text and then `hint`.
 fn exit_with_parse_error(error: &clap::Error, hint: Option<&str>) -> ! {
     if error.use_stderr() && !std::io::stdout().is_terminal() {

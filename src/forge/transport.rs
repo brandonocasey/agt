@@ -106,3 +106,27 @@ impl From<Error> for TransportError {
         Self::new(error.message)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kind_and_exit(status: Option<u16>, timed_out: bool) -> (&'static str, u8) {
+        let error = Error::from(TransportError {
+            status,
+            message: "refused".to_owned(),
+            timed_out,
+        });
+        (error.kind.name(), error.kind.exit_code())
+    }
+
+    #[test]
+    fn a_host_status_sets_the_error_kind_and_exit_status() {
+        assert_eq!(kind_and_exit(None, true), ("timeout", 3));
+        assert_eq!(kind_and_exit(Some(408), false), ("timeout", 3));
+        assert_eq!(kind_and_exit(Some(409), false), ("conflict", 6));
+        assert_eq!(kind_and_exit(Some(404), false), ("not_found", 6));
+        assert_eq!(kind_and_exit(Some(403), false), ("refused", 6));
+        assert_eq!(kind_and_exit(Some(500), false), ("other", 6));
+    }
+}

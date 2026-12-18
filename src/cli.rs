@@ -31,7 +31,7 @@ pub struct Cli {
     /// Print only this field of a JSON result: a dotted path such as `run` or `thread.id`.
     /// Strings print raw, numbers and booleans as text, objects and arrays as compact JSON.
     /// Name several paths, comma separated, to print one line each.
-    /// `*` maps the rest of a path over an array (`issues.*.key`). It fails on a command that prints text.
+    /// `*` maps the rest of a path over an array (`issues.*.key`). `--pick` fails on a command that prints text.
     #[arg(long, global = true, value_name = "PATH")]
     pick: Option<String>,
     /// How to print the result: `json`, `table` or `text`. Left out, a pipe gets JSON; a terminal

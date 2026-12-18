@@ -307,7 +307,8 @@ fn build_section(
 
 /// Runs the selected sections over one transcript scan.
 /// As text, one section prints bare and several print under their headings.
-/// As JSON, a lone cost section prints its rows and any other output is an object by section name.
+/// As JSON, a lone cost section prints its rows.
+/// Any other output is an object by section name.
 fn report(args: ReportArgs) -> Result<Output> {
     let scope = scope(args.common, args.files)?;
     let options = SectionOptions {

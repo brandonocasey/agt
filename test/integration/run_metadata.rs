@@ -289,7 +289,8 @@ fn pass_start_dry_run_refuses_what_a_real_start_refuses() {
     ] {
         let mut args = vec!["pass", "start", "--run", &run, "--kind", "fix-check"];
         args.extend(&extra);
-        // A flag value of the wrong form is a usage error; a value the stored run refuses is not.
+        // A flag value of the wrong form is a usage error.
+        // A value the stored run refuses is not.
         let code = if extra[1].is_empty() || extra[1].contains('\n') {
             2
         } else {

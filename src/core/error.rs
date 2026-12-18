@@ -43,7 +43,6 @@ pub struct Error {
 }
 
 impl Error {
-    /// An error of kind [`ErrorKind::Other`].
     pub fn new(message: impl Into<String>) -> Self {
         Self::of(ErrorKind::Other, message)
     }
@@ -60,7 +59,6 @@ impl Error {
         Self::of(ErrorKind::NotFound, format!("{what} not found"))
     }
 
-    /// `<what> not found in <scope>`.
     pub fn not_found_in(what: impl Display, scope: impl Display) -> Self {
         Self::of(ErrorKind::NotFound, format!("{what} not found in {scope}"))
     }
