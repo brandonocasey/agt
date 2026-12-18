@@ -1,4 +1,4 @@
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, usage};
 use crate::core::text::{MAX_TEXT, argument_or_stdin, bounded};
 use crate::store::model::{Anchor, Side};
 
@@ -12,7 +12,7 @@ pub(super) fn implementer_name(text: String) -> Result<String> {
     let name = text.trim();
     bounded(name, "--implementer", 200, true)?;
     if name.chars().any(char::is_control) {
-        return fail("--implementer must be one line of text");
+        return usage("--implementer must be one line of text");
     }
     Ok(name.to_owned())
 }
@@ -30,7 +30,7 @@ pub(super) fn validate_path(path: &str) -> Result<()> {
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..");
     if bad {
-        return fail(format!(
+        return usage(format!(
             "path must be relative to the repository root: {path}"
         ));
     }
@@ -56,13 +56,13 @@ pub(super) fn build_anchor(
             || input.side.is_some()
             || input.start_line.is_some()
         {
-            return fail("line, old_line, side and start_line need a path");
+            return usage("line, old_line, side and start_line need a path");
         }
         return Ok(None);
     };
     validate_path(path)?;
     if [input.line, input.old_line, input.start_line].contains(&Some(0)) {
-        return fail("line numbers start at 1");
+        return usage("line numbers start at 1");
     }
     let side = input
         .side
@@ -72,19 +72,19 @@ pub(super) fn build_anchor(
             Side::New
         });
     match side {
-        Side::Old if input.old_line.is_none() => return fail("side old needs old_line"),
+        Side::Old if input.old_line.is_none() => return usage("side old needs old_line"),
         Side::Old if input.start_line.is_some() => {
-            return fail("start_line is for new-side ranges; side old takes one old_line");
+            return usage("start_line is for new-side ranges; side old takes one old_line");
         }
         Side::New if input.line.is_none() && input.start_line.is_some() => {
-            return fail("start_line needs line");
+            return usage("start_line needs line");
         }
         _ => {}
     }
     if let (Some(start), Some(line)) = (input.start_line, input.line)
         && start > line
     {
-        return fail("start_line must not be after line");
+        return usage("start_line must not be after line");
     }
     Ok(Some(Anchor {
         path: path.to_owned(),

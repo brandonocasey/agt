@@ -52,7 +52,7 @@ pub fn is_pull_request(item: &Value) -> bool {
 pub fn read_issue(transport: &dyn Transport, subject: IssueSubject) -> Result<Value> {
     let issue = transport.json(&Request::get(base(subject)))?;
     if is_pull_request(&issue) {
-        return Err(Error(format!(
+        return Err(Error::new(format!(
             "{}#{} is a pull request, not an issue",
             subject.repo, subject.number
         )));

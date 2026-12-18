@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 use crate::support::{Env, OutputText};
 
 fn scan(env: &Env, args: &[&str]) -> Output {
+    let json = args.contains(&"--json");
     env.bin(&env.repo)
         .arg("secrets")
+        .args(if json { &[][..] } else { &["--format", "text"] })
         .args(args)
         .output()
         .expect("agt runs")
@@ -74,9 +76,9 @@ fn a_missing_path_fails_instead_of_reporting_clean() {
     env.git(&["add", "."]);
     for args in [&["scan"][..], &["scan", "--staged"][..]] {
         let output = scan(&env, args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.status.code(), Some(6), "{args:?}");
         let stderr = output.stderr_text();
-        assert!(stderr.contains("no such path: scan"), "{stderr}");
+        assert!(stderr.contains("path scan not found"), "{stderr}");
     }
     // Staged but deleted from disk: the index still holds the blob that would be committed.
     fs::remove_file(env.repo.join("a.txt")).unwrap();
@@ -98,7 +100,7 @@ fn outside_a_repository_it_fails_with_exit_2() {
         .env("GIT_CEILING_DIRECTORIES", env.path(""))
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
 }
 
 #[test]
@@ -207,7 +209,7 @@ fn filesystem_lookup_errors_fail_the_secret_scan() {
     fs::remove_dir(env.repo.join("blocked")).unwrap();
     std::os::unix::fs::symlink("blocked", env.repo.join("blocked")).unwrap();
     let output = scan(&env, &[]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(output.stderr_text().contains("blocked/file"));
 }
 
@@ -233,7 +235,7 @@ fn a_path_with_dot_dot_from_a_subdirectory_is_scanned() {
     ] {
         let output = env
             .bin(&env.repo.join("sub"))
-            .arg("secrets")
+            .args(["secrets", "--format", "text"])
             .args(args)
             .output()
             .unwrap();

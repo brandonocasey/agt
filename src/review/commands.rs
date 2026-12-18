@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
 use crate::core::text::cut;
 use crate::git::Repo;
@@ -92,7 +92,9 @@ fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -
             args,
         )?;
         if args.all {
-            return fail("--sync syncs one PR/MR and cannot be combined with --all");
+            return crate::core::error::usage(
+                "--sync syncs one PR/MR and cannot be combined with --all",
+            );
         }
         // A NAME that is a PR/MR is the one to import, as `sync --pr` would, even before
         // its branch has a target here.
@@ -113,7 +115,9 @@ fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -
                 None => true,
             };
             if !has_review && first.pr.is_none() {
-                return fail("--sync needs a NAME whose target has a PR/MR; pass --pr");
+                return crate::core::error::usage(
+                    "--sync needs a NAME whose target has a PR/MR; pass --pr",
+                );
             }
         }
     }
@@ -283,7 +287,9 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     pass?
                 }
                 None => {
-                    return fail("--run is required unless --kind is full, which starts the run");
+                    return crate::core::error::usage(
+                        "--run is required unless --kind is full, which starts the run",
+                    );
                 }
             }
         }
@@ -344,7 +350,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         } => {
             let mut approval_id = None;
             if !approval.approve && (approval.author.is_set()) {
-                return fail("author flags on publish need --approve");
+                return crate::core::error::usage("author flags on publish need --approve");
             }
             if approval.approve {
                 let approved = approve(&ctx, &approval)?;
@@ -511,7 +517,7 @@ fn only_open_run(ctx: &Ctx, given: Option<String>, qa: bool) -> Result<String> {
     };
     match open.as_slice() {
         [only] => Ok((*only).to_owned()),
-        _ => fail(format!(
+        _ => usage(format!(
             "--run is needed: target {} has {} open {kind}s: {}",
             scope.key,
             open.len(),
@@ -558,9 +564,12 @@ fn open_ids<T: RunRecord>(runs: &[T]) -> Vec<&str> {
 /// Names the open runs, so a wrong id costs no second lookup.
 fn run_missing<T: RunRecord>(target_key: &str, runs: &[T], id: &str) -> Error {
     let kind = T::KIND;
-    Error(format!(
-        "{kind} {} not found in target {target_key}; open {kind}s: {}",
-        cut(id, 40, 37),
+    Error::not_found_in(
+        format!("{kind} {}", cut(id, 40, 37)),
+        format!("target {target_key}"),
+    )
+    .with_hint(format!(
+        "open {kind}s: {}",
         list_or_none(open_ids(runs).into_iter())
     ))
 }
@@ -584,9 +593,8 @@ fn find_in_mut<'a, T: RunRecord>(
 
 /// Names the run's passes, so a wrong id costs no second lookup.
 fn pass_missing(run: &Run, pass: &str) -> Error {
-    Error(format!(
-        "pass {}.{pass} not found; its passes: {}",
-        run.id,
+    Error::not_found(format!("pass {}.{pass}", run.id)).with_hint(format!(
+        "its passes: {}",
         list_or_none(run.passes.iter().map(|pass| pass.id.as_str()))
     ))
 }
@@ -618,7 +626,7 @@ fn find_pass_mut<'a>(target: &'a mut Target, run: &str, pass: &str) -> Result<&'
 fn find_thread_mut<'a>(target: &'a mut Target, id: &str) -> Result<&'a mut Thread> {
     target
         .thread_mut(id)
-        .ok_or_else(|| Error(format!("thread {id} not found")))
+        .ok_or_else(|| Error::not_found(format!("thread {id}")))
 }
 
 fn is_major(kind: ThreadType, severity: Option<Severity>) -> bool {

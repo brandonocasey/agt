@@ -7,7 +7,7 @@ use super::idle::{Cwds, note_listed};
 use super::info;
 use super::{gate, hooks, nested, snapshot};
 use crate::core::cwd;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, Result, fail};
 use crate::core::output::Output;
 use crate::git::{Repo, Worktree};
 
@@ -34,7 +34,7 @@ pub struct Cli {
 pub fn run(cli: Cli) -> Result<Output> {
     let path = match info::real(&cli.path) {
         Ok(path) => path,
-        Err(_) => return fail(format!("{} is not a linked worktree", cli.path.display())),
+        Err(_) => return Err(Error::not_found(format!("worktree {}", cli.path.display()))),
     };
     let listing = Repo::at(&path)
         .worktrees()

@@ -44,6 +44,7 @@ fn bare(env: &Env, args: &[&str]) -> Command {
         .env("AGT_PRICES", fixtures().join("prices.json"))
         .env("TZ", "UTC")
         .arg("sessions")
+        .args(["--format", "text"])
         .args(report_args(args));
     command
 }
@@ -278,7 +279,7 @@ fn reports_need_a_home_directory() {
     let mut command = sessions(&env, &["cost"]);
     command.env_remove("HOME");
     let (code, _, err) = run(command);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(6));
     assert!(err.contains("HOME is not set"), "{err}");
 }
 
@@ -289,16 +290,16 @@ fn bad_input_fails_with_a_reason() {
         &env,
         &["cost", "--by", "colour", "--root", "projects"],
     ));
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(2));
     assert!(err.contains("--by takes agent, model"), "{err}");
     let (code, _, err) = run(bare(&env, &["cost", "--since", "2026-02-30"]));
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(2));
     assert!(err.contains("--since needs YYYY-MM-DD"), "{err}");
     let (code, _, err) = run(sessions(&env, &["cost", "/nonexistent/run.jsonl"]));
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(6));
     assert!(err.contains("read /nonexistent/run.jsonl"), "{err}");
     let (code, _, err) = run(sessions(&env, &["cost", "projects"]));
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(2));
     assert!(
         err.contains("not a file; --root takes a directory"),
         "{err}"
@@ -308,7 +309,7 @@ fn bad_input_fails_with_a_reason() {
     let mut invalid = sessions(&env, &["cost", "--root", "projects"]);
     invalid.env("AGT_PRICES", &broken);
     let (code, _, err) = run(invalid);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(6));
     assert!(
         err.contains(&format!("cannot read prices from {}", broken.display())),
         "{err}"
@@ -317,7 +318,7 @@ fn bad_input_fails_with_a_reason() {
     let mut named = sessions(&env, &["cost", "--root", "projects"]);
     named.env("AGT_PRICES", &missing);
     let (code, _, err) = run(named);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(6));
     assert!(
         err.contains(&format!("cannot read prices from {}", missing.display())),
         "{err}"
@@ -360,7 +361,7 @@ fn prices_are_built_in_and_the_agt_config_directory_overrides_them_per_model() {
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(current.join("model-prices.json"), "{}").unwrap();
     let (code, _, err) = default_prices(&env);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(6));
     assert!(
         err.contains("cannot read prices from") && err.contains("config/agt/model-prices.json"),
         "{err}"

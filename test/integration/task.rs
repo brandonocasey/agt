@@ -329,7 +329,7 @@ fn rejects_oversized_persisted_fields_without_changing_or_locking_the_task() {
     assert!(!task.tasks().join("large-create.json").exists());
     assert!(!task.tasks().join(".large-create.flock").exists());
     let error = task.fail(&["update", "nosuch", "--revision", "1", "--next-step", "x"]);
-    assert!(error.contains("does not exist"), "{error}");
+    assert!(error.contains("not found"), "{error}");
     assert!(!task.tasks().join(".nosuch.flock").exists());
     task.run(&["create", "dup", "--objective", "Work"]);
     task.fail(&["create", "dup", "--objective", "Again"]);
@@ -367,8 +367,12 @@ fn a_held_task_lock_fails_fast_and_dies_with_its_holder() {
         .open(task.tasks().join(".busy.flock"))
         .unwrap();
     held.lock().unwrap();
-    let error = task.fail(&["update", "busy", "--revision", "1", "--next-step", "x"]);
+    let busy = task.raw(&["update", "busy", "--revision", "1", "--next-step", "x"]);
+    assert_eq!(busy.status.code(), Some(6));
+    let error = busy.stderr_text();
     assert!(error.contains("is being updated; retry"), "{error}");
+    let line: Value = serde_json::from_str(error.trim_end()).expect(&error);
+    assert_eq!(line["error"]["kind"], "conflict", "{error}");
     drop(held);
     assert_eq!(
         task.run(&["update", "busy", "--revision", "1", "--next-step", "x"])["revision"],
@@ -432,7 +436,7 @@ fn input_errors_fail_with_a_reason() {
     );
     assert!(
         task.fail(&["show", "missing"])
-            .contains("task missing does not exist")
+            .contains("task missing not found")
     );
     task.run(&["create", "a", "--objective", "x"]);
     assert!(

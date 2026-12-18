@@ -7,7 +7,7 @@ use std::path::{self, Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::provider::Provider;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::output::{self, Output};
 
 /// The image types both forges render, by lowercase file extension.
@@ -41,8 +41,9 @@ impl Image {
         let shown = given.display();
         // An absolute path also keeps glab from reading stdin for a file named `-`. A symlink
         // keeps its own name, which names the upload and decides its type.
-        let path = path::absolute(given).map_err(|error| Error(format!("{shown}: {error}")))?;
-        let meta = fs::metadata(&path).map_err(|error| Error(format!("{shown}: {error}")))?;
+        let path =
+            path::absolute(given).map_err(|error| Error::new(format!("{shown}: {error}")))?;
+        let meta = fs::metadata(&path).map_err(|error| Error::new(format!("{shown}: {error}")))?;
         if !meta.is_file() {
             return fail(format!("{shown} is not a file"));
         }
@@ -53,7 +54,7 @@ impl Image {
             path.to_str(),
             path.file_name().and_then(|name| name.to_str()),
         ) else {
-            return fail(format!("{shown} must have a UTF-8 path"));
+            return usage(format!("{shown} must have a UTF-8 path"));
         };
         let extension = Path::new(name)
             .extension()
@@ -63,7 +64,7 @@ impl Image {
         let Some((_, content_type)) = IMAGE_TYPES.iter().find(|(known, _)| *known == extension)
         else {
             let known: Vec<&str> = IMAGE_TYPES.iter().map(|(known, _)| *known).collect();
-            return fail(format!(
+            return usage(format!(
                 "{shown} is not an image type the forges render: use {}",
                 known.join(", ")
             ));
@@ -109,7 +110,10 @@ pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
                     output::print(Output::Json(Value::Array(done)))?;
                 }
                 // The cause comes first, with the login or install hint it carries.
-                return fail(format!("{}\nupload of {} failed", error.0, image.name));
+                return Err(Error::of(
+                    error.kind,
+                    format!("{}\nupload of {} failed", error.message, image.name),
+                ));
             }
         }
     }

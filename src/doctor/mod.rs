@@ -10,7 +10,7 @@ use clap::Args;
 use serde_json::json;
 
 use crate::core::error::Result;
-use crate::core::output::Output;
+use crate::core::output::{self, Output};
 use crate::forge::transport::{clear_deadline, set_deadline};
 
 /// All checks together may take this long; later subprocesses then report as unavailable.
@@ -21,13 +21,9 @@ const BUDGET: Duration = Duration::from_secs(30);
 /// Checks tools (git >= 2.38, gh, glab, tea, mise), forge logins, the agt version pinned in mise,
 /// the global git ignore for `.worktrees/`, `/.agt/` and `/.cache/agents/scratch/`, agt state and config,
 /// and, inside a repository, origin, the default branch. Each failed check
-/// prints a fix hint. Exit status: 0 all ok, 1 any check failed, 2 only warnings.
+/// prints a fix hint. Exit status: 0 all ok or only warnings, 1 any check failed.
 #[derive(Args)]
-pub struct Cli {
-    /// Print the rows as JSON instead of a table.
-    #[arg(long)]
-    json: bool,
-}
+pub struct Cli {}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
@@ -93,7 +89,7 @@ fn table(rows: &[Row]) -> String {
     text
 }
 
-pub fn run(cli: Cli) -> Result<Output> {
+pub fn run(_cli: Cli) -> Result<Output> {
     set_deadline(BUDGET);
     let rows = checks::all();
     clear_deadline();
@@ -102,7 +98,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         .map(|row| row.status)
         .max()
         .unwrap_or(Status::Ok);
-    let output = if cli.json {
+    let output = if output::json_mode() {
         let rows: Vec<_> = rows
             .iter()
             .map(|row| {
@@ -119,8 +115,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         Output::Text(table(&rows))
     };
     Ok(output.exiting(match worst {
-        Status::Ok => 0,
+        Status::Ok | Status::Warn => 0,
         Status::Fail => 1,
-        Status::Warn => 2,
     }))
 }

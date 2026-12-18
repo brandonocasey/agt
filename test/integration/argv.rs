@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::support::{Env, OutputText, numbered};
+use crate::support::{Env, OutputText, error_message, numbered};
 
 #[test]
 fn a_joined_flag_is_split_and_the_command_runs() {
@@ -42,7 +42,7 @@ fn a_joined_flag_that_still_fails_shows_the_hint() {
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    let text = output.stderr_text();
+    let text = error_message(&output.stderr_text());
     assert!(text.contains("unexpected argument"), "{text}");
     assert!(
         text.contains("hint: \"--bogus value\" looks like several arguments passed as one"),

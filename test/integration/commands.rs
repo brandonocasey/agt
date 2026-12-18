@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 
 use crate::support::scenario::end_first_pass;
-use crate::support::{Env, OutputText, numbered, snapshot, unix_now};
+use crate::support::{Env, OutputText, error_message, numbered, snapshot, unix_now};
 
 const FINDINGS: &str = include_str!("../fixtures/findings.json");
 const REVIEWER: &str = r#"[{"model":"gpt-6","effort":"high","harness":"codex","harness_version":"0.162.1","starting_context":"fresh"}]"#;
@@ -191,7 +191,7 @@ fn pass_end_findings_record_verified_and_killed() {
         r#"{"type":"nit","path":"a.txt","line":1,"scenario":"Rename it."}"#,
     );
     assert_eq!(more["added"][0], format!("{run}.c1p1.r1.f1"));
-    let aliased = env.fail(
+    let aliased = env.usage_fail_with(
         &[
             "pass",
             "end",
@@ -229,7 +229,7 @@ fn pass_end_findings_record_verified_and_killed() {
             "relative",
         ),
     ] {
-        let error = env.fail(
+        let error = env.usage_fail_with(
             &[
                 "pass",
                 "end",
@@ -244,8 +244,8 @@ fn pass_end_findings_record_verified_and_killed() {
             ],
             Some(input),
         );
-        assert!(error.starts_with("agt: "), "{error}");
-        assert!(error.contains(message), "{input}: {error}");
+        assert!(error.starts_with(r#"{"error":"#), "{error}");
+        assert!(error_message(&error).contains(message), "{input}: {error}");
     }
     let unknown = env.fail(
         &[
@@ -318,18 +318,18 @@ fn comment_and_reply() {
     let author = &replied["thread"]["comments"][1]["author"];
     assert_eq!(author["kind"], "agent");
     assert_eq!(author["model"], "gpt-6");
-    let bad = env.fail(
+    let bad = env.usage_fail_with(
         &[
             "reply", "h1", "--body", "x", "--author", "bob", "--model", "m",
         ],
         None,
     );
     assert!(bad.contains("drop the agent flags"), "{bad}");
-    let half = env.fail(&["reply", "h1", "--body", "x", "--model", "m"], None);
+    let half = env.usage_fail_with(&["reply", "h1", "--body", "x", "--model", "m"], None);
     assert!(half.contains("--harness"), "{half}");
 
     env.git(&["config", "user.name", ""]);
-    let anonymous = env.fail(&["comment", "--body", "x"], None);
+    let anonymous = env.usage_fail_with(&["comment", "--body", "x"], None);
     assert!(anonymous.contains("no author"), "{anonymous}");
 }
 
@@ -455,10 +455,10 @@ fn range_and_commit_targets() {
     assert_eq!(status["reviewed"], true);
     assert!(status["worktree"].is_null());
 
-    let symmetric = env.fail(&["--range", "main...HEAD", "status"], None);
+    let symmetric = env.usage_fail_with(&["--range", "main...HEAD", "status"], None);
     assert!(symmetric.contains("symmetric"), "{symmetric}");
     env.git(&["switch", "-q", "--detach", "HEAD"]);
-    let detached = env.fail(&["status", "--full"], None);
+    let detached = env.usage_fail_with(&["status", "--full"], None);
     assert!(detached.contains("HEAD is detached"), "{detached}");
 }
 
@@ -475,8 +475,12 @@ fn errors_outside_a_repository() {
         )
     };
 
-    let output = env.agt(&home).arg("status").output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    let output = env
+        .agt(&home)
+        .args(["--format", "table", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(String::from_utf8(output.stderr).unwrap(), expected(&home));
 
     // With -C, the error names the directory searched, not the one agt started in.
@@ -484,10 +488,10 @@ fn errors_outside_a_repository() {
         .agt(&home)
         .arg("-C")
         .arg(&plain)
-        .arg("status")
+        .args(["--format", "table", "status"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(String::from_utf8(output.stderr).unwrap(), expected(&plain));
 }
 
@@ -1298,7 +1302,10 @@ fn run_id_finds_its_range_target() {
     let ended = env.run(&["run", "end", "--run", &run]);
     assert_eq!(ended["target"], key, "{ended}");
     let error = env.fail(&["pass", "end", "--run", "rv-zzzz", "--pass", "c1p0"], None);
-    assert!(error.starts_with("agt: error: "), "{error}");
+    assert!(
+        error.starts_with(r#"{"error":{"kind":"not_found""#),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1323,8 +1330,8 @@ fn run_lookup_never_picks_another_branch_target() {
 #[test]
 fn failed_first_pass_leaves_no_run() {
     let env = Env::with_branch();
-    env.fail(&["pass", "start", "--kind", "fix-check"], None);
-    env.fail(
+    env.usage_fail_with(&["pass", "start", "--kind", "fix-check"], None);
+    env.usage_fail_with(
         &["pass", "start", "--kind", "full", "--reviewers", "-"],
         Some("not json"),
     );
@@ -1392,7 +1399,7 @@ fn usage_and_time_are_recorded() {
         pass["pass"]["reviewers"][0]["usage"]["tool_uses"], 9,
         "{pass}"
     );
-    let error = env.fail(
+    let error = env.usage_fail_with(
         &[
             "pass",
             "end",

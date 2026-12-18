@@ -815,7 +815,7 @@ fn a_file_path_submodule_needs_what_git_needs_to_clone_over_the_file_transport()
         let agt = file_submodule_create(&env, &format!("agt-{label}"), extra);
         let git = git_submodule_update(&env, &format!("git-{label}"), extra, None);
         let stderr = agt.stderr_text();
-        assert_eq!(agt.status.code(), Some(1), "{label}: {stderr}");
+        assert_eq!(agt.status.code(), Some(6), "{label}: {stderr}");
         assert!(!git.status.success(), "{label}: git cloned it");
         assert!(
             stderr.contains("transport 'file' not allowed"),
@@ -1062,7 +1062,7 @@ fn a_credential_helper_runs_without_a_way_to_prompt() {
         .env_remove("GIT_TERMINAL_PROMPT")
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
     let recorded = fs::read_to_string(&seen).unwrap();
     for line in ["GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"] {
         assert!(
@@ -1084,7 +1084,7 @@ fn an_online_create_takes_a_relative_submodule_url_for_a_network_url_when_the_or
         .unwrap();
     let stderr = output.stderr_text();
     assert!(!stderr.contains("transport 'file' not allowed"), "{stderr}");
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(6), "{stderr}");
     assert!(host.accepted.try_recv().is_ok(), "never connected");
 }
 
@@ -1277,7 +1277,7 @@ fn a_failed_install_with_the_main_lockfile_offers_a_clone() {
     // The clone has something to copy only when the main checkout has a `node_modules`.
     fs::create_dir_all(env.repo.join("node_modules/dep")).unwrap();
     let output = prepare_output(&env, &tools, &worktree, &["prepare"], "npm ci");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["ok"], false);
     assert_eq!(value["steps"][0]["exit"], 1);
@@ -1286,7 +1286,7 @@ fn a_failed_install_with_the_main_lockfile_offers_a_clone() {
 
     fs::write(worktree.join("package-lock.json"), "{\"changed\":1}").unwrap();
     let output = prepare_output(&env, &tools, &worktree, &["prepare"], "npm ci");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["clone_available"], false);
 }
@@ -1303,7 +1303,7 @@ fn a_missing_tool_is_a_failed_step_with_an_error() {
         .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["steps"][0]["ok"], false);
     assert_eq!(value["steps"][0]["exit"], Value::Null);
@@ -1585,7 +1585,7 @@ fn a_branch_origin_does_not_have_still_starts_new_and_an_unreachable_origin_is_a
         ],
     );
     let output = agt(&env, &env.repo, &["create", "unknowable"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(
         error.contains("unknowable") && error.contains("--base"),
@@ -1616,7 +1616,7 @@ fn linked_with_uv(node_modules: bool) -> (Env, PathBuf, PathBuf) {
 fn a_failed_non_node_install_never_offers_a_clone() {
     let (env, tools, worktree) = linked_with_uv(true);
     let output = prepare_output(&env, &tools, &worktree, &["prepare"], "uv sync");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     let steps = value["steps"].as_array().unwrap();
     let uv = steps
@@ -1659,7 +1659,7 @@ fn clone_deps_still_runs_the_other_installs_and_fails_when_one_fails() {
         &["prepare", "--clone-deps"],
         "uv sync",
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["ok"], false);
     assert_eq!(value["deps_from"], "clone");
@@ -1692,7 +1692,7 @@ fn offline_create(env: &Env, tools: &Path, args: &[&str]) -> Output {
 fn offline_create_prepare_reports_the_refusal_as_a_failed_step_and_runs_the_hooks() {
     let (env, tools) = offline_prepare_repo();
     let output = offline_create(&env, &tools, &["--prepare"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["prepare"]["ok"], false);
     assert!(

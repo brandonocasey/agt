@@ -290,9 +290,9 @@ fn a_github_pr_that_does_not_exist_exits_2() {
         r#"{"data": {"repository": {"pullRequest": null}}}"#,
     );
     let output = failures(&env, "owner/repo#42");
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
-        output.stderr_text().contains("owner/repo#42 was not found"),
+        output.stderr_text().contains("owner/repo#42 not found"),
         "{}",
         output.stderr_text()
     );

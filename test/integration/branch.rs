@@ -209,6 +209,22 @@ fn pushed_skips_a_worktree_whose_directory_is_gone() {
 }
 
 #[test]
+fn a_failed_pick_exits_6_even_when_the_check_would_exit_4() {
+    let site = Site::new();
+    site.pulls(&[]);
+    let output = site.agt(&["check", "--checks", "pushed", "--pick", "checks.nope"]);
+    assert_eq!(output.status.code(), Some(6), "{}", output.stderr_text());
+    let picked = site.agt(&[
+        "check",
+        "--checks",
+        "pushed",
+        "--pick",
+        "checks.pushed.status",
+    ]);
+    assert_eq!(picked.status.code(), Some(4));
+}
+
+#[test]
 fn pushed_counts_ahead_behind_diverged_and_missing() {
     let site = Site::new();
     site.pulls(&[]);
@@ -446,7 +462,7 @@ fn landable_without_a_default_branch_names_its_own_flag() {
         .args(["branch", "check", "--checks", "landable"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let error = report["checks"]["landable"]["error"].as_str().unwrap();
     assert!(
@@ -594,7 +610,7 @@ fn several_trackers_without_origin_need_remote_for_the_pushed_check() {
     add_tracker_remote(&site, "fork", "fork");
     site.env.git(&["remote", "remove", "origin"]);
     let output = site.agt(&["check", "--checks", "pushed"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let error = report["checks"]["pushed"]["error"].as_str().unwrap();
     assert!(error.contains("pass --remote with"), "{error}");
@@ -660,10 +676,10 @@ fn check_fatal_errors_take_priority_over_conflicts() {
     site.env.commit_all("main");
     site.env.git(&["checkout", "-q", "topic"]);
     let output = site.agt(&["check", "--remote", "invalid", "--base", "main"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["status"], 1);
-    assert_eq!(report["checks"]["pushed"]["status"], 1);
+    assert_eq!(report["status"], 6);
+    assert_eq!(report["checks"]["pushed"]["status"], 6);
     assert_eq!(report["checks"]["landable"]["status"], 5);
 }
 
@@ -673,15 +689,15 @@ fn check_reports_errors_without_hiding_the_other_check() {
     site.pulls(&[]);
     for options in [["--base", "invalid"], ["--remote", "invalid"]] {
         let output = site.agt(&["check", options[0], options[1]]);
-        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.status.code(), Some(6));
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         let (failed, other) = if options[0] == "--base" {
             ("landable", "pushed")
         } else {
             ("pushed", "landable")
         };
-        assert_eq!(report["status"], 1);
-        assert_eq!(report["checks"][failed]["status"], 1);
+        assert_eq!(report["status"], 6);
+        assert_eq!(report["checks"][failed]["status"], 6);
         assert!(report["checks"][failed]["error"].as_str().is_some());
         assert!(report["checks"][other]["report"].is_object());
     }

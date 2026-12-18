@@ -127,9 +127,6 @@ pub struct ReportArgs {
     /// List every open PR/MR, and local targets with no PR/MR, instead of one target.
     #[arg(long)]
     pub all: bool,
-    /// Print JSON even at a terminal; piped output is always JSON.
-    #[arg(long)]
-    pub json: bool,
 }
 
 /// What a status report evaluates and how it prints.
@@ -486,16 +483,8 @@ pub struct ListArgs {
     /// head].
     #[arg(long)]
     pub head: Option<String>,
-    #[arg(long, value_enum, default_value = "json")]
-    pub format: Format,
     #[command(flatten)]
     pub sync: SyncFirst,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum Format {
-    Json,
-    Prompt,
 }
 
 /// `agt qa`: what was tested, where, and what came up, stored with the review threads.

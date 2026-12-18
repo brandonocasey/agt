@@ -11,7 +11,50 @@ pub struct Captured {
 
 /// Captures both streams while writing input concurrently. A deadline also bounds inherited
 /// pipes and kills the process group on failure, including children of an exited command.
+/// With `AGT_TRACE` set, each call logs its command line and duration to stderr.
 pub fn output(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    deadline: Option<Instant>,
+) -> io::Result<Captured> {
+    if !super::env::flag(TRACE) {
+        return capture(command, input, deadline);
+    }
+    let started = Instant::now();
+    let result = capture(command, input, deadline);
+    let ended = match &result {
+        Ok(captured) => captured.output.status.to_string(),
+        Err(error) => error.to_string(),
+    };
+    eprintln!(
+        "agt: trace: {} ({}ms, {ended})",
+        command_line(command),
+        started.elapsed().as_millis()
+    );
+    result
+}
+
+/// The environment variable that turns on [`output`]'s trace lines.
+const TRACE: &str = "AGT_TRACE";
+
+/// The longest argument a trace line shows whole; a body or a query is cut.
+const TRACE_ARG_CHARS: usize = 60;
+
+fn command_line(command: &Command) -> String {
+    std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|part| {
+            let text = part.to_string_lossy();
+            match text.char_indices().nth(TRACE_ARG_CHARS) {
+                Some((end, _)) => format!("{}...", &text[..end]),
+                None => text.into_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn capture(
     command: &mut Command,
     input: Option<&[u8]>,
     deadline: Option<Instant>,

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::Only;
 use super::plan::{Action, Item, Plan};
 use crate::core::clock;
-use crate::core::error::{Error, Result, ctx, fail};
+use crate::core::error::{Error, Result, ctx, fail, usage};
 use crate::core::local;
 use crate::core::random;
 use crate::worktree::cleanup::{Row, Rows, Scope, not_in_plan};
@@ -78,7 +78,7 @@ fn plan_path(id: &str) -> Result<PathBuf> {
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
     if !well_formed {
-        return fail(format!("{id} is not a cleanup plan id"));
+        return usage(format!("{id} is not a cleanup plan id"));
     }
     Ok(plans_dir()?.join(format!("{id}.json")))
 }
@@ -101,10 +101,10 @@ impl Saved {
     pub fn load(id: &str, now: i64) -> Result<Self> {
         let path = plan_path(id)?;
         let text = fs::read_to_string(&path).map_err(|error| match error.kind() {
-            ErrorKind::NotFound => Error(format!(
+            ErrorKind::NotFound => Error::new(format!(
                 "no saved cleanup plan {id}; run `agt cleanup` without --yes to make one"
             )),
-            _ => Error(format!("read {}: {error}", path.display())),
+            _ => Error::new(format!("read {}: {error}", path.display())),
         })?;
         let saved: Self = serde_json::from_str(&text).map_err(ctx(format!(
             "{} is not a readable cleanup plan",

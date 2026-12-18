@@ -102,12 +102,12 @@ impl Repo {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
         let captured = process::output(&mut command, None, Some(deadline)).map_err(|error| {
             if error.kind() == ErrorKind::TimedOut {
-                Error(format!(
+                Error::new(format!(
                     "git {} took longer than {seconds}s",
                     args.join(" ")
                 ))
             } else {
-                Error(format!("run git {}: {error}", args.join(" ")))
+                Error::new(format!("run git {}: {error}", args.join(" ")))
             }
         })?;
         if !captured.output.status.success() {

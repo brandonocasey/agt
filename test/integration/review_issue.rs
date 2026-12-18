@@ -101,7 +101,7 @@ fn resolve_issue_refuses_an_issue_that_is_not_on_the_host() {
     let error = output.stderr_text();
     assert!(error.contains("cannot be used with"), "{error}");
     let error = env.fail(&["resolve", &f1, "--issue", "o/r#99"], None);
-    assert!(error.contains("no issue o/r#99"), "{error}");
+    assert!(error.contains("issue o/r#99 not found"), "{error}");
 }
 
 #[test]
@@ -213,8 +213,14 @@ fn a_finding_issue_that_cannot_be_posted_is_refused() {
         .as_str()
         .unwrap()
         .to_owned();
-    let end = |findings: &str| {
-        env.fail(
+    let end = |usage: bool, findings: &str| {
+        let fail = if usage {
+            Env::usage_fail_with
+        } else {
+            Env::fail
+        };
+        fail(
+            env,
             &[
                 "pass",
                 "end",
@@ -230,10 +236,12 @@ fn a_finding_issue_that_cannot_be_posted_is_refused() {
             Some(findings),
         )
     };
-    let error = end(r#"[{"type":"nit","scenario":"x","issue":"o/r#99"}]"#);
-    assert!(error.contains("no issue o/r#99"), "{error}");
-    let error =
-        end(r#"[{"type":"nit","scenario":"x","issue":"o/r#1","killed":true,"reason":"not real"}]"#);
+    let error = end(false, r#"[{"type":"nit","scenario":"x","issue":"o/r#99"}]"#);
+    assert!(error.contains("issue o/r#99 not found"), "{error}");
+    let error = end(
+        true,
+        r#"[{"type":"nit","scenario":"x","issue":"o/r#1","killed":true,"reason":"not real"}]"#,
+    );
     assert!(error.contains("takes no issue"), "{error}");
     let list = env.run(&["list"]);
     assert!(
@@ -525,7 +533,7 @@ fn a_bad_run_or_check_issue_is_refused_before_anything_is_written() {
     for dry_run in [false, true] {
         let args = [&pass[..], if dry_run { &["--dry-run"] } else { &[] }].concat();
         let error = env.fail(&args, Some(ONE_REVIEWER));
-        assert!(error.contains("no issue o/r#99"), "{error}");
+        assert!(error.contains("issue o/r#99 not found"), "{error}");
     }
     for args in [
         vec!["run", "start", "--issue", "o/r#99"],
@@ -542,7 +550,7 @@ fn a_bad_run_or_check_issue_is_refused_before_anything_is_written() {
         ],
     ] {
         let error = qa_fails(env, &args);
-        assert!(error.contains("no issue o/r#99"), "{error}");
+        assert!(error.contains("issue o/r#99 not found"), "{error}");
     }
     let after = (
         env.run(&["list"]),
@@ -560,9 +568,18 @@ fn stored(env: &Env) -> Vec<(std::path::PathBuf, Vec<u8>, std::time::SystemTime)
 }
 
 /// Runs `agt qa <args>` expecting exit 1, returning stderr.
+#[track_caller]
 fn qa_fails(env: &Env, args: &[&str]) -> String {
     let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
-    assert_eq!(output.status.code(), Some(1), "{args:?}");
+    assert_eq!(output.status.code(), Some(6), "{args:?}");
+    output.stderr_text()
+}
+
+/// Like `qa_fails`, for a command line agt rejects: exit 2.
+#[track_caller]
+fn qa_usage_fails(env: &Env, args: &[&str]) -> String {
+    let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{args:?}");
     output.stderr_text()
 }
 
@@ -756,7 +773,7 @@ fn a_qa_command_its_target_refuses_links_no_issue() {
         ],
     );
     assert!(error.contains("check qa-zzzz.k1 not found"), "{error}");
-    let error = qa_fails(
+    let error = qa_usage_fails(
         env,
         &["run", "start", "--reviewer", "r1", "--issue", "o/r#3"],
     );
@@ -784,7 +801,7 @@ fn a_first_pass_with_bad_reviewers_links_no_issue() {
     let env = &setup.env;
     let before = stored(env);
     for (reviewers, message) in BAD_REVIEWERS {
-        let error = env.fail(
+        let error = env.usage_fail_with(
             &[
                 "pass",
                 "start",
@@ -820,9 +837,9 @@ fn a_pass_start_dry_run_refuses_the_reviewers_a_real_start_refuses() {
             "--reviewers",
             "-",
         ];
-        let real = env.fail(&args, Some(reviewers));
+        let real = env.usage_fail_with(&args, Some(reviewers));
         assert!(real.contains(message), "{reviewers}: {real}");
-        let dry = env.fail(&[&args[..], &["--dry-run"]].concat(), Some(reviewers));
+        let dry = env.usage_fail_with(&[&args[..], &["--dry-run"]].concat(), Some(reviewers));
         assert_eq!(dry, real, "{reviewers}");
     }
     assert_eq!(stored(env), before, "a refused pass wrote");
@@ -836,9 +853,9 @@ fn a_first_pass_dry_run_refuses_the_reviewers_a_real_start_refuses() {
     let before = stored(env);
     for (reviewers, message) in BAD_REVIEWERS {
         let args = ["pass", "start", "--kind", "full", "--reviewers", "-"];
-        let real = env.fail(&args, Some(reviewers));
+        let real = env.usage_fail_with(&args, Some(reviewers));
         assert!(real.contains(message), "{reviewers}: {real}");
-        let dry = env.fail(&[&args[..], &["--dry-run"]].concat(), Some(reviewers));
+        let dry = env.usage_fail_with(&[&args[..], &["--dry-run"]].concat(), Some(reviewers));
         assert_eq!(dry, real, "{reviewers}");
     }
     assert_eq!(stored(env), before, "a refused pass wrote");

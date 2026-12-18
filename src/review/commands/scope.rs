@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::core::clock;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::core::text::prefix;
 use crate::git::{CommitInfo, Repo};
 use crate::store::model::{Author, CommitPatch, Target, TargetKind, VERSION};
@@ -115,7 +115,7 @@ impl Ctx {
         let target = self
             .store
             .load(&self.dir, key)?
-            .ok_or_else(|| Error(format!("target {key} does not exist")))?;
+            .ok_or_else(|| Error::not_found(format!("target {key}")))?;
         let mut headless = false;
         let (base, head) = match target.kind {
             TargetKind::Branch => {
@@ -151,7 +151,7 @@ impl Ctx {
                 let head = target
                     .head
                     .clone()
-                    .ok_or_else(|| Error(format!("target {key} has no head")))?;
+                    .ok_or_else(|| Error::new(format!("target {key} has no head")))?;
                 (target.base.clone(), head)
             }
         };
@@ -175,7 +175,7 @@ impl Ctx {
     pub(super) fn scope_for_range(&self, range: &str) -> Result<Scope> {
         let (kind, key, base, head) = match range.split_once("..") {
             Some((_, to)) if to.starts_with('.') => {
-                return fail("symmetric ranges (a...b) are not supported");
+                return usage("symmetric ranges (a...b) are not supported");
             }
             Some((from, to)) => {
                 let from = self.repo.commit(from)?;
@@ -216,7 +216,7 @@ impl Ctx {
     /// an older target this branch continues; otherwise a new target.
     pub(super) fn scope_for_branch(&self) -> Result<Scope> {
         let branch = self.repo.current_branch()?.ok_or_else(|| {
-            Error("HEAD is detached; pass --range <rev> or --target <key>".into())
+            Error::usage("HEAD is detached; pass --range <rev> or --target <key>")
         })?;
         let head = self.repo.head()?;
         self.scope_of_branch(branch, head)
@@ -381,7 +381,7 @@ impl Ctx {
         let base = self
             .repo
             .merge_base(head, &default)?
-            .ok_or_else(|| Error(format!("{branch} has no merge-base with {default}")))?;
+            .ok_or_else(|| Error::new(format!("{branch} has no merge-base with {default}")))?;
         Ok((base.clone(), base))
     }
 

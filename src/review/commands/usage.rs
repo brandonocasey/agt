@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::core::clock;
-use crate::core::error::{Result, ctx};
+use crate::core::error::{Result, usage_ctx};
 use crate::core::local::read_source;
 use crate::store::model::{RoleUsage, Run, Usage};
 
@@ -47,7 +47,7 @@ pub(super) fn read_role_usage_opt(source: Option<&Path>) -> Result<Vec<RoleUsage
 /// The main session's spend by role, as `run end --usage` reads it from a file or `-` (stdin).
 pub(super) fn read_role_usage(source: &Path) -> Result<Vec<RoleUsage>> {
     let inputs: Vec<UsageInput> =
-        serde_json::from_str(&read_source(source, "usage")?).map_err(ctx(format!(
+        serde_json::from_str(&read_source(source, "usage")?).map_err(usage_ctx(format!(
             "parse usage (expected a JSON array; {USAGE_FIELDS})"
         )))?;
     Ok(inputs

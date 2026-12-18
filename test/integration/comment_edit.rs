@@ -53,7 +53,7 @@ fn edit_rewrites_an_unposted_comment_from_text_or_stdin() {
 #[test]
 fn delete_without_yes_removes_nothing() {
     let env = thread_with_a_reply();
-    let error = env.fail(&["delete", "h1/c2"], None);
+    let error = env.usage_fail_with(&["delete", "h1/c2"], None);
     assert!(error.contains("needs --yes"), "{error}");
     assert_eq!(bodies(&env), ["Opening.", "Answer."]);
 }
@@ -98,7 +98,7 @@ fn an_unknown_comment_is_refused_and_a_thread_id_is_not_a_comment_id() {
 #[test]
 fn an_empty_edit_is_refused_like_an_empty_comment() {
     let env = thread_with_a_reply();
-    let error = env.fail(&["edit", "h1/c1", "--body", ""], None);
+    let error = env.usage_fail_with(&["edit", "h1/c1", "--body", ""], None);
     assert!(error.contains("body"), "{error}");
     assert_eq!(bodies(&env), ["Opening.", "Answer."]);
 }

@@ -1173,7 +1173,7 @@ fn rejected_findings_resolve_with_a_reason_and_count_in_the_record(svc: Svc) {
     // f1 is already posted: a finding rejected before it was posted never is.
     svc.land_inline(&setup);
     assert!(
-        env.fail(&["resolve", &f1, "--rejected", ""], None)
+        env.usage_fail_with(&["resolve", &f1, "--rejected", ""], None)
             .contains("--rejected must not be empty")
     );
     let thread = &env.run(&["resolve", &f1, "--rejected", "Intended behavior."])["thread"];
@@ -1614,7 +1614,7 @@ fn pending_changes_are_not_sent_offline_or_while_push_is_off(svc: Svc) {
         None,
         &[("AGT_OFFLINE", "1")],
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(
         error.contains("offline mode forbids review sync and publish"),

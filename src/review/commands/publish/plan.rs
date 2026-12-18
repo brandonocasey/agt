@@ -281,7 +281,7 @@ impl<'a> Planner<'a> {
         let review = target
             .review
             .as_ref()
-            .ok_or_else(|| Error(format!("target {} has no synced PR/MR", target.key)))?;
+            .ok_or_else(|| Error::new(format!("target {} has no synced PR/MR", target.key)))?;
         Ok(Self {
             ctx,
             attempt,

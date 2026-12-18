@@ -331,7 +331,7 @@ pub fn remove(
         return Ok(Removal::Kept);
     }
     if !trusted(root, path) {
-        return Err(Error(format!(
+        return Err(Error::new(format!(
             "{}: not deleted, a directory above it is a link or another user's",
             path.display()
         )));
@@ -339,7 +339,7 @@ pub fn remove(
     let (newest, bytes) = match measure(path) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Removal::Kept),
-        Err(error) => return Err(Error(format!("{}: {error}", path.display()))),
+        Err(error) => return Err(Error::new(format!("{}: {error}", path.display()))),
     };
     if now - newest <= days * clock::SECS_PER_DAY {
         return Ok(Removal::Kept);
@@ -355,7 +355,7 @@ pub fn remove(
         Ok(()) => {}
         // Another process deleted it first.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Removal::Kept),
-        Err(error) => return Err(Error(format!("{}: {error}", path.display()))),
+        Err(error) => return Err(Error::new(format!("{}: {error}", path.display()))),
     }
     if prune_parent && let Some(parent) = path.parent() {
         // Fails, and is meant to, while anything else is in it.
@@ -433,7 +433,7 @@ pub fn remove_browser_profile(path: &Path, now: i64) -> Result<Removal> {
         return Ok(Removal::Kept);
     }
     let Some(days) = browser_dir_days(path).filter(|_| browser_profile(path)) else {
-        return Err(Error(format!(
+        return Err(Error::new(format!(
             "{}: not deleted, it is a link, another user's or not a browser directory",
             path.display()
         )));
@@ -449,7 +449,7 @@ pub fn remove_browser_profile(path: &Path, now: i64) -> Result<Removal> {
     let (newest, bytes) = match measure(path) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Removal::Kept),
-        Err(error) => return Err(Error(format!("{}: {error}", path.display()))),
+        Err(error) => return Err(Error::new(format!("{}: {error}", path.display()))),
     };
     if now - newest <= days * clock::SECS_PER_DAY {
         return Ok(Removal::Kept);
@@ -457,6 +457,6 @@ pub fn remove_browser_profile(path: &Path, now: i64) -> Result<Removal> {
     match fs::remove_dir_all(path) {
         Ok(()) => Ok(Removal::Removed(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Removal::Kept),
-        Err(error) => Err(Error(format!("{}: {error}", path.display()))),
+        Err(error) => Err(Error::new(format!("{}: {error}", path.display()))),
     }
 }

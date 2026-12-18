@@ -7,7 +7,7 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, usage};
 use crate::core::local;
 use crate::core::output;
 use crate::core::transcripts::json::{tail, text};
@@ -186,7 +186,7 @@ impl Cost {
 pub fn by_keys(by: &str) -> Result<Vec<String>> {
     let keys: Vec<String> = by.split(',').map(str::to_owned).collect();
     if let Some(bad) = keys.iter().find(|key| !BY_KEYS.contains(&key.as_str())) {
-        return fail(format!("--by takes {}; got {bad}", BY_KEYS.join(", ")));
+        return usage(format!("--by takes {}; got {bad}", BY_KEYS.join(", ")));
     }
     Ok(keys)
 }

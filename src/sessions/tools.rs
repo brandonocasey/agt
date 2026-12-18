@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use regex::Regex;
@@ -292,7 +293,7 @@ pub(super) fn gap_tool(block: &Value) -> String {
 
 pub struct CacheGaps {
     prices: Rc<Prices>,
-    gap: Option<f64>,
+    gap: Option<Duration>,
     gaps: i64,
     expired: i64,
     rewrite_tokens: i64,
@@ -303,7 +304,7 @@ pub struct CacheGaps {
 }
 
 impl CacheGaps {
-    pub fn new(gap: Option<f64>, prices: Rc<Prices>) -> Result<Self> {
+    pub fn new(gap: Option<Duration>, prices: Rc<Prices>) -> Result<Self> {
         Ok(Self {
             prices,
             gap,
@@ -317,7 +318,7 @@ impl CacheGaps {
         })
     }
     pub fn feed(&mut self, transcript: &Loaded) {
-        let minutes = self.gap.unwrap_or(5.0);
+        let minutes = self.gap.map_or(5.0, |gap| gap.as_secs_f64() / 60.0);
         let mut previous: Option<Previous> = None;
         let mut last_tool: Option<String> = None;
         let mut current = Value::Null;
@@ -431,7 +432,10 @@ impl CacheGaps {
             mut worst,
             ..
         } = self;
-        let shown = gap.map_or_else(|| "5".to_owned(), |gap| gap.to_string());
+        let shown = gap.map_or_else(
+            || "5".to_owned(),
+            |gap| (gap.as_secs_f64() / 60.0).to_string(),
+        );
         let mut out = format!(
             "Gaps over {shown} min: {gaps}; cache expired in {expired}; rewritten {} tokens, about ${} (as 5m writes)\n",
             tok(rewrite_tokens as f64),

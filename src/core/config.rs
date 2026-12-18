@@ -333,12 +333,12 @@ impl Config {
             .clone()
             .try_into()
             .map_err(|error: toml::de::Error| {
-                Error(format!("parse {}: {}", global.display(), error.message()))
+                Error::new(format!("parse {}: {}", global.display(), error.message()))
             })?;
         merge_values(&mut merged, overrides);
         raise_push(&mut merged, &global_value);
         let mut config: Self = merged.try_into().map_err(|error: toml::de::Error| {
-            Error(format!("parse {}: {}", local.display(), error.message()))
+            Error::new(format!("parse {}: {}", local.display(), error.message()))
         })?;
         config.repo_trackers = repo_trackers;
         config.global_floor = Some(Box::new(floor));
@@ -349,7 +349,7 @@ impl Config {
         read_value(path)?
             .try_into()
             .map_err(|error: toml::de::Error| {
-                Error(format!("parse {}: {}", path.display(), error.message()))
+                Error::new(format!("parse {}: {}", path.display(), error.message()))
             })
     }
 
@@ -632,11 +632,11 @@ fn read_value(path: &Path) -> Result<toml::Value> {
         Err(error) => return fail(format!("read {}: {error}", path.display())),
     };
     let value: toml::Value = toml::from_str(&text)
-        .map_err(|error| Error(format!("parse {}: {error}", path.display())))?;
+        .map_err(|error| Error::new(format!("parse {}: {error}", path.display())))?;
     check_removed_keys(&value, path)?;
     check_choices(&value, path)?;
     let config: Config = value.clone().try_into().map_err(|error: toml::de::Error| {
-        Error(format!("parse {}: {}", path.display(), error.message()))
+        Error::new(format!("parse {}: {}", path.display(), error.message()))
     })?;
     config.validate(path)?;
     Ok(value)
@@ -924,7 +924,7 @@ mod tests {
     #[test]
     fn sync_auto_is_an_unknown_key() {
         let (_, config) = load("[sync]\nauto = true\n");
-        assert!(config.unwrap_err().0.contains("unknown field"));
+        assert!(config.unwrap_err().message.contains("unknown field"));
     }
 
     #[test]
@@ -1047,7 +1047,7 @@ mod tests {
                 "tracker[0].pull_requests.pull",
             ),
         ] {
-            let error = load(text).1.unwrap_err().0;
+            let error = load(text).1.unwrap_err().message;
             assert!(error.contains(key), "{key}: {error}");
         }
         assert_eq!(
@@ -1106,7 +1106,7 @@ mod tests {
             let (dir, config) = load(text);
             let file = dir.path().join("config.toml");
             assert_eq!(
-                config.unwrap_err().0,
+                config.unwrap_err().message,
                 format!("config: {old} in {} was removed; {advice}", file.display()),
                 "{text}"
             );
@@ -1224,7 +1224,7 @@ mod tests {
     #[test]
     fn a_tracker_on_an_unknown_host_needs_its_forge() {
         let (_dir, config) = load("[[tracker]]\nhost = \"git.example.invalid\"\nrepo = \"o/r\"\n");
-        let error = config.unwrap_err().0;
+        let error = config.unwrap_err().message;
         assert!(error.contains("tracker[0].forge"), "{error}");
         let (_dir, config) = load(
             "[[tracker]]\nforge = \"gitlab\"\nhost = \"git.example.invalid\"\nrepo = \"o/r\"\n",
@@ -1248,7 +1248,7 @@ mod tests {
             "",
         )
         .unwrap_err()
-        .0;
+        .message;
         assert!(error.contains("global.toml"), "{error}");
         assert!(error.contains("host"), "{error}");
     }
@@ -1263,7 +1263,7 @@ mod tests {
             "[sync]\nremotes = \"some\"\n",
         ] {
             let (_dir, config) = load(text);
-            let error = config.unwrap_err().0;
+            let error = config.unwrap_err().message;
             assert!(error.contains("config.toml"), "{error}");
         }
     }
@@ -1296,7 +1296,7 @@ mod tests {
                 "[[tracker]] issues push = \"x\"",
             ),
         ] {
-            let error = load(text).1.unwrap_err().0;
+            let error = load(text).1.unwrap_err().message;
             assert!(error.contains(expected), "{expected}: {error}");
             assert!(!error.contains("unknown variant"), "{error}");
         }
@@ -1329,7 +1329,7 @@ mod tests {
     #[test]
     fn invalid_toml_names_the_file() {
         let (dir, config) = load("[[tracker\n");
-        let error = config.unwrap_err().0;
+        let error = config.unwrap_err().message;
         assert!(
             error.contains(&dir.path().join("config.toml").display().to_string()),
             "{error}"
@@ -1345,7 +1345,7 @@ mod tests {
             "[[tracker]]\nforge = \"github\"\nhost = \"h\"\nrepo = \"o/r\"\nissues = { bogus = 1 }\n",
         ] {
             let (dir, config) = load(text);
-            let error = config.unwrap_err().0;
+            let error = config.unwrap_err().message;
             assert!(error.contains("config.toml"), "{error}");
             assert!(error.contains("unknown field"), "{error}");
             drop(dir);
@@ -1355,13 +1355,13 @@ mod tests {
     #[test]
     fn a_wrong_value_names_the_key() {
         let (_dir, config) = load("[[tracker]]\nforge = \"jira\"\nhost = \"h\"\nrepo = \"o/r\"\n");
-        let error = config.unwrap_err().0;
+        let error = config.unwrap_err().message;
         assert!(error.contains("forge") || error.contains("jira"), "{error}");
         let (_dir, config) = load("[[tracker]]\nforge = \"github\"\nhost = \"h\"\n");
-        assert!(config.unwrap_err().0.contains("repo"));
+        assert!(config.unwrap_err().message.contains("repo"));
         let (_dir, config) =
             load("[[tracker]]\nforge = \"github\"\nhost = \"h\"\nrepo = \"o/r\"\nissues = 3\n");
-        assert!(config.unwrap_err().0.contains("table of overrides"));
+        assert!(config.unwrap_err().message.contains("table of overrides"));
     }
 
     #[test]
@@ -1380,7 +1380,7 @@ mod tests {
             ),
         ] {
             let (dir, config) = load(&format!("[[tracker]]\nforge = \"github\"\n{body}\n"));
-            let error = config.unwrap_err().0;
+            let error = config.unwrap_err().message;
             assert!(error.contains(key), "{error}");
             assert!(error.contains(&dir.path().join("config.toml").display().to_string()));
         }

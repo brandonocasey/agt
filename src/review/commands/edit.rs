@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::Ctx;
 use super::input::read_body;
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::review::cli::{DeleteArgs, EditArgs};
 use crate::store::model::{Comment, PostState, Target};
 
@@ -39,13 +39,13 @@ pub(super) fn locate(target: &Target, id: &str) -> Result<(usize, usize)> {
             let comment = found.comments.iter().position(|comment| comment.id == id)?;
             Some((thread, comment))
         })
-        .ok_or_else(|| Error(format!("comment {id} not found")))
+        .ok_or_else(|| Error::not_found(format!("comment {id}")))
 }
 
 pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("comment {} not found", args.id));
+        return Err(Error::not_found(format!("comment {}", args.id)));
     }
     let body = read_body(&args.body, "--body")?;
     let thread = ctx.update(&scope, |target, now| {
@@ -66,14 +66,14 @@ pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
 
 pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
     if !(args.yes || args.force) {
-        return fail(format!(
+        return usage(format!(
             "delete of comment {} needs --yes; nothing was removed",
             args.id
         ));
     }
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
-        return fail(format!("comment {} not found", args.id));
+        return Err(Error::not_found(format!("comment {}", args.id)));
     }
     let (posted, thread_removed) = ctx.update(&scope, |target, now| {
         let (at, index) = locate(target, &args.id)?;

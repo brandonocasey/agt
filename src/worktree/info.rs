@@ -17,12 +17,13 @@ pub fn main_checkout(repo: &Repo) -> Result<Worktree> {
     repo.worktrees()?
         .into_iter()
         .next()
-        .ok_or_else(|| Error("git worktree list printed nothing".into()))
+        .ok_or_else(|| Error::new("git worktree list printed nothing"))
 }
 
 /// The root of the work tree that contains `dir`.
 pub fn toplevel(dir: &Path) -> Result<PathBuf> {
-    let not_in_work_tree = || Error(format!("{} is not inside a git work tree", dir.display()));
+    let not_in_work_tree =
+        || Error::new(format!("{} is not inside a git work tree", dir.display()));
     // Git cannot run in a missing directory, so report it as outside any work tree.
     if !dir.is_dir() {
         return Err(not_in_work_tree());
@@ -331,5 +332,5 @@ pub fn dir_or_cwd(path: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 pub fn real(path: &Path) -> Result<PathBuf> {
-    fs::canonicalize(path).map_err(|error| Error(format!("{}: {error}", path.display())))
+    fs::canonicalize(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))
 }

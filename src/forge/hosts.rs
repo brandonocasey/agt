@@ -28,7 +28,7 @@ pub fn named(host: &str) -> Result<Option<Forge>> {
     // Entries stay unparsed until one names this host, so an entry for another host that this
     // build does not understand never breaks it.
     let hosts: HashMap<String, serde_json::Value> = serde_json::from_str(&text)
-        .map_err(|error| Error(format!("parse {}: {error}", path.display())))?;
+        .map_err(|error| Error::new(format!("parse {}: {error}", path.display())))?;
     let Some((_, entry)) = hosts
         .into_iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(host))
@@ -36,7 +36,7 @@ pub fn named(host: &str) -> Result<Option<Forge>> {
         return Ok(None);
     };
     let entry: HostEntry = serde_json::from_value(entry)
-        .map_err(|error| Error(format!("{} entry for {host}: {error}", path.display())))?;
+        .map_err(|error| Error::new(format!("{} entry for {host}: {error}", path.display())))?;
     Ok(Some(entry.service))
 }
 

@@ -41,11 +41,23 @@ fn ok(env: &Env, args: &[&str]) -> Value {
 }
 
 /// The stderr of a command that failed with status 1.
+#[track_caller]
 fn err(env: &Env, args: &[&str]) -> String {
+    failed_with(env, 6, args)
+}
+
+/// The error of a command line agt rejects: exit 2.
+#[track_caller]
+fn usage_err(env: &Env, args: &[&str]) -> String {
+    failed_with(env, 2, args)
+}
+
+#[track_caller]
+fn failed_with(env: &Env, code: i32, args: &[&str]) -> String {
     let output = local(env, args);
     assert_eq!(
         output.status.code(),
-        Some(1),
+        Some(code),
         "agt pr --local {args:?} should fail: {}",
         output.stdout_text()
     );
@@ -177,9 +189,19 @@ fn state(env: &Env) -> String {
 }
 
 /// Runs a merge that must fail. Checks that no ref, head or work tree changed.
+#[track_caller]
 fn refused(env: &Env, args: &[&str]) -> String {
     let before = state(env);
     let message = err(env, args);
+    assert_eq!(state(env), before, "{message}");
+    message
+}
+
+/// Like `refused`, for a command line agt rejects: exit 2.
+#[track_caller]
+fn refused_usage(env: &Env, args: &[&str]) -> String {
+    let before = state(env);
+    let message = usage_err(env, args);
     assert_eq!(state(env), before, "{message}");
     message
 }
@@ -390,10 +412,10 @@ fn view_without_a_branch_reads_the_current_one_and_a_detached_head_needs_a_name(
     assert_eq!(ok(&env, &["view"])["head_branch"], "feat");
 
     git_ok(&env, &env.repo, &["switch", "-q", "--detach"]);
-    assert!(err(&env, &["view"]).contains("HEAD is detached"));
+    assert!(usage_err(&env, &["view"]).contains("HEAD is detached"));
     assert_eq!(ok(&env, &["view", "feat"])["head_branch"], "feat");
     assert!(err(&env, &["view", "main"]).contains("is the local default branch"));
-    assert!(err(&env, &["view", "missing"]).contains("no local branch missing"));
+    assert!(err(&env, &["view", "missing"]).contains("local branch missing not found"));
 }
 
 #[test]
@@ -836,7 +858,7 @@ fn the_merge_methods_that_create_commits_are_refused() {
     let env = setup();
     let sha = add_branch(&env, "feat", "b.txt", "b\n");
     for method in ["merge", "squash"] {
-        let message = refused(&env, &merge_args(&sha, "feat", &["--method", method]));
+        let message = refused_usage(&env, &merge_args(&sha, "feat", &["--method", method]));
         assert!(message.contains("creates no commit"), "{message}");
     }
 }
@@ -1375,7 +1397,7 @@ fn local_is_never_chosen_for_remote_and_needs_no_tracker_network_or_push() {
         .args(["pr", "view", "feat"])
         .output()
         .unwrap();
-    assert_eq!(plain.status.code(), Some(1));
+    assert_eq!(plain.status.code(), Some(6));
 
     assert_eq!(ok(&env, &merge_args(&sha, "feat", &[]))["state"], "merged");
 }
@@ -1550,6 +1572,8 @@ fn assert_gate_times_out(gate: &str) {
         output.stderr_text()
     );
     let message = output.stderr_text();
+    let line: Value = serde_json::from_str(message.trim_end()).expect(&message);
+    assert_eq!(line["error"]["kind"], "timeout", "{gate}: {message}");
     assert!(message.contains(&format!("{gate}:")), "{message}");
     for other in ["checks", "review", "approval"]
         .iter()
@@ -1702,7 +1726,7 @@ fn a_rebase_that_conflicts_is_a_final_failure_that_clears_the_intent() {
         &env,
         &merge_args(&sha, "feat", &["--auto", "--method", "rebase"]),
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("conflicts in a.txt"),
         "{}",
@@ -1741,7 +1765,7 @@ fn auto_merge_off_stops_a_waiter_and_on_restores_the_method_it_recorded() {
     assert_eq!(off["changed"], true);
     assert_eq!(off["pr"]["auto_merge"], "off");
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("turned off"),
         "{}",
@@ -1800,7 +1824,7 @@ fn a_second_waiter_replaces_the_first() {
     let second = waiting(&env, &args);
     assert_eq!(second.status.code(), Some(3));
     let output = first.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("took over"),
         "{}",
@@ -1819,7 +1843,7 @@ fn a_waiter_whose_branch_moved_fails_and_clears_the_intent() {
     let moved = commit_on(&env, &sha, "c.txt", "c\n");
     point(&env, "feat", &moved);
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("was cleared"),
         "{}",
@@ -1842,7 +1866,7 @@ fn a_waiter_whose_intent_was_cleared_by_a_moved_branch_says_it_moved() {
     point(&env, "feat", &moved);
     assert_eq!(ok(&env, &["view", "feat"])["auto_merge"], "off");
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let message = output.stderr_text();
     assert!(
         message.contains(&format!("feat moved to {moved}")),

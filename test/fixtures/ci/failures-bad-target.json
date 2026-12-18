@@ -7,5 +7,5 @@
  "responses": [],
  "code": 2,
  "stdout": "",
- "stderr": "agt: error: expected an MR or PR (an id, !id, GROUP/PROJECT!IID, OWNER/REPO#PR, #PR or a PR or MR URL), got 'abc'\n"
+ "stderr": "{\"error\":{\"kind\":\"usage\",\"message\":\"expected an MR or PR (an id, !id, GROUP/PROJECT!IID, OWNER/REPO#PR, #PR or a PR or MR URL), got 'abc'\"}}\n"
 }

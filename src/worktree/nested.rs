@@ -126,7 +126,7 @@ fn descend(
     // Git stops at the first directory it cannot empty, after it deleted part of the worktree
     // and its registration, so such a directory refuses removal, with what to do about it.
     let stuck = |cause: String| {
-        Error(format!(
+        Error::new(format!(
             "cannot delete what is in {}: {cause}; git would stop partway through removing the \
              worktree, so run chmod -R u+rwX on it (or chown it back when another user owns \
              it) or delete it, then retry",

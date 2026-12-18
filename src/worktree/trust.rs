@@ -13,7 +13,7 @@ use serde_json::json;
 use super::info::{dir_or_cwd, main_checkout, toplevel};
 use super::port;
 use crate::core::config::{Config, repo_file};
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::core::local::{read_json, update_json};
 use crate::core::output::Output;
 use crate::git::Repo;
@@ -45,13 +45,16 @@ pub fn run(cli: Cli) -> Result<Output> {
         return Ok(Output::Json(json!({"file": key, "removed": removed})));
     }
     if let Some(reason) = symlink_reason(&main) {
-        return fail(format!("refusing to trust: {reason}"));
+        return Err(Error::of(
+            ErrorKind::Refused,
+            format!("refusing to trust: {reason}"),
+        ));
     }
     let bytes = fs::read(&file).map_err(|_| {
-        crate::core::error::Error(format!(
-            "{} does not exist; nothing to trust",
-            file.display()
-        ))
+        crate::core::error::Error::of(
+            crate::core::error::ErrorKind::NotFound,
+            format!("{} not found; nothing to trust", file.display()),
+        )
     })?;
     if !has_hooks(&bytes) {
         return fail(format!("{} has no [worktree.hooks]", file.display()));

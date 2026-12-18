@@ -146,7 +146,7 @@ fn locked(
         SYNC_LOCK,
         key.map(|key| (key, "a publish is running")),
     )?
-    .map_err(|busy| Error(busy.into()))?;
+    .map_err(Error::new)?;
     let result = find(ctx).and_then(|found| match found {
         Some(connection) => sync::sync_with(ctx, &connection).map(|_| true),
         None => Ok(false),

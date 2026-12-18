@@ -37,7 +37,7 @@ fn local_create_reparent_remove_and_filter() {
     );
     assert!(
         env.issue_fail(&["create", "--title", "Missing", "--parent", "local-missing"])
-            .contains("no issue")
+            .contains("not found")
     );
     assert_eq!(env.issue(&["list", "--state", "all"])["count"], 3);
     assert!(

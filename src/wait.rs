@@ -10,8 +10,9 @@ use clap::Args;
 use regex::{Regex, RegexBuilder};
 
 use crate::core::agents::{self, Proc};
+use crate::core::duration;
 use crate::core::error::{Error, Result};
-use crate::core::output::{FAILED, Output, TIMED_OUT};
+use crate::core::output::{Output, TIMED_OUT};
 use crate::core::process::{self, Polled};
 
 #[derive(Args)]
@@ -23,12 +24,13 @@ Examples:
   agt wait --gone 4242                # until process 4242 ends
   agt wait -- test -d dist            # until the command succeeds")]
 pub struct Cli {
-    /// Give up after this many seconds, stopping any check still running and its children.
-    #[arg(long, default_value_t = 270, value_parser = clap::value_parser!(u64).range(1..=process::MAX_WAIT_SECS))]
-    timeout: u64,
-    /// Seconds between checks.
-    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=process::MAX_WAIT_SECS))]
-    interval: u64,
+    /// Give up after this long (`90s`, `5m`, `1h` or plain seconds).
+    /// Stop any check still running, with its children.
+    #[arg(long, default_value = "270s", value_parser = duration::parse_positive)]
+    timeout: Duration,
+    /// Time between checks.
+    #[arg(long, default_value = "5s", value_parser = duration::parse_positive)]
+    interval: Duration,
     /// Done once this path exists.
     #[arg(long, value_name = "PATH", group = "condition")]
     exists: Option<PathBuf>,
@@ -78,7 +80,7 @@ enum Condition {
 }
 
 impl Cli {
-    fn condition(self) -> (Condition, u64, u64) {
+    fn condition(self) -> (Condition, Duration, Duration) {
         let condition = if !self.check.is_empty() {
             Condition::Check(self.check)
         } else if let Some(path) = self.exists {
@@ -156,15 +158,15 @@ pub fn run(cli: Cli) -> Result<Output> {
     // `last` cannot tell `agt wait --` from `agt wait`, and a check that expands to nothing
     // MUST NOT read as a condition that holds.
     if cli.check.is_empty() && std::env::args_os().any(|arg| arg == "--") {
-        return Ok(Output::Failure(
-            Error("a check is required after `--`".into()),
-            FAILED,
-        ));
+        return Err(Error::usage("a check is required after `--`"));
     }
     let (condition, timeout, interval) = cli.condition();
     if matches!(condition, Condition::Sleep) {
-        std::thread::sleep(Duration::from_secs(timeout));
-        return Ok(Output::Text(format!("agt wait: slept {timeout}s\n")));
+        std::thread::sleep(timeout);
+        return Ok(Output::Text(format!(
+            "agt wait: slept {}s\n",
+            timeout.as_secs_f64()
+        )));
     }
     let (skip, agt_comm) = match condition {
         Condition::GoneMatching(_) => (
@@ -175,25 +177,22 @@ pub fn run(cli: Cli) -> Result<Output> {
     };
     let mut warned = false;
     let start = Instant::now();
-    let polled = process::poll_until(
-        Duration::from_secs(timeout),
-        Duration::from_secs(interval),
-        |deadline| {
-            let met = match &condition {
-                Condition::Sleep => false,
-                // A check that exits 0 after the deadline does not count.
-                Condition::Check(check) => passes(check, deadline) && Instant::now() < deadline,
-                Condition::Exists(path) => path.exists(),
-                Condition::Nonempty(path) => path
-                    .metadata()
-                    .is_ok_and(|meta| meta.is_file() && meta.len() > 0),
-                Condition::Match(pattern, file) => file_matches(pattern, file),
-                Condition::Gone(pid) => agents::is_gone(*pid),
-                Condition::GoneMatching(pattern) => {
-                    let ignored = |proc: &Proc, argv: &[String]| {
-                        skip.contains(&proc.pid) || is_agt_wait(proc, argv, &agt_comm)
-                    };
-                    none_matching(pattern, ignored, agents::pids_checked()).unwrap_or_else(
+    let polled = process::poll_until(timeout, interval, |deadline| {
+        let met = match &condition {
+            Condition::Sleep => false,
+            // A check that exits 0 after the deadline does not count.
+            Condition::Check(check) => passes(check, deadline) && Instant::now() < deadline,
+            Condition::Exists(path) => path.exists(),
+            Condition::Nonempty(path) => path
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() > 0),
+            Condition::Match(pattern, file) => file_matches(pattern, file),
+            Condition::Gone(pid) => agents::is_gone(*pid),
+            Condition::GoneMatching(pattern) => {
+                let ignored = |proc: &Proc, argv: &[String]| {
+                    skip.contains(&proc.pid) || is_agt_wait(proc, argv, &agt_comm)
+                };
+                none_matching(pattern, ignored, agents::pids_checked()).unwrap_or_else(
                         |error| {
                             if !warned {
                                 warned = true;
@@ -204,18 +203,20 @@ pub fn run(cli: Cli) -> Result<Output> {
                             false
                         },
                     )
-                }
-            };
-            Ok::<_, Error>(met.then_some(()))
-        },
-    )?;
+            }
+        };
+        Ok::<_, Error>(met.then_some(()))
+    })?;
     Ok(match polled {
         Polled::Done(()) => Output::Text(format!(
             "agt wait: done after {}s\n",
             start.elapsed().as_secs()
         )),
-        Polled::TimedOut => Output::Text(format!("agt wait: condition not met after {timeout}s\n"))
-            .exiting(TIMED_OUT),
+        Polled::TimedOut => Output::Text(format!(
+            "agt wait: condition not met after {}s\n",
+            timeout.as_secs_f64()
+        ))
+        .exiting(TIMED_OUT),
     })
 }
 

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::core::config::{self, Config, Kind};
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::forge::service;
 use crate::store::Store;
 use crate::store::issues::{Issue, TRACKER_FILE, TrackerDoc, parse_ref};
@@ -71,7 +71,7 @@ pub fn configured<'a>(
         .collect();
     if found.is_empty() {
         return match filter {
-            Some(filter) => fail(format!(
+            Some(filter) => usage(format!(
                 "no configured tracker matches {filter}; trackers in scope: {}; add a [[tracker]] with host and repo to {}",
                 key_list(trackers.iter()),
                 config::path()?.display()
@@ -165,7 +165,7 @@ pub fn stored(store: &Store, filter: Option<&str>) -> Result<Vec<Tracker>> {
     if found.is_empty()
         && let Some(filter) = filter
     {
-        return fail(format!("no synced tracker matches {filter}"));
+        return usage(format!("no synced tracker matches {filter}"));
     }
     Ok(found)
 }
@@ -196,9 +196,9 @@ pub fn find(store: &Store, filter: Option<&str>, text: &str) -> Result<(Tracker,
         }
     }
     match hits.len() {
-        0 => fail(format!("no issue {text}; run `agt issue sync` first")),
+        0 => Err(Error::not_found(format!("issue {text}")).with_hint("run `agt issue sync` first")),
         1 => Ok(hits.remove(0)),
-        _ => fail(format!(
+        _ => usage(format!(
             "{text} is in several trackers; pass --tracker or owner/repo#<number>"
         )),
     }
@@ -226,7 +226,7 @@ pub fn destinations(
         trackers.retain(|tracker| tracker.remote.as_deref() == Some("origin"));
     }
     if automatic && configured(&trackers, filter)?.len() > 1 {
-        return fail("several automatic issue destinations; pass --tracker");
+        return usage("several automatic issue destinations; pass --tracker");
     }
     Ok(trackers)
 }

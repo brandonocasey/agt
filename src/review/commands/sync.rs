@@ -11,7 +11,7 @@ use super::scope::Adoption;
 use super::{Ctx, Scope};
 use crate::core::clock;
 use crate::core::config::{Config, Kind};
-use crate::core::error::{Error, Result, fail};
+use crate::core::error::{Error, Result, fail, usage};
 use crate::forge::select::{Selected, at_location, require_tracker, select_tracker};
 use crate::forge::service::{self, ReviewService, ReviewSubject};
 use crate::forge::{self, Fetched};
@@ -137,7 +137,7 @@ pub(super) fn choose(
         // Without one, the current branch's PR/MR would be imported into another branch's
         // records.
         if target.branch.is_none() || target.branch != ctx.repo.current_branch()? {
-            return fail(format!(
+            return usage(format!(
                 "target {key} has no PR/MR and is not the current branch's; pass --pr"
             ));
         }
@@ -186,11 +186,11 @@ pub(super) fn connect_chosen(ctx: &Ctx, chosen: Chosen) -> Result<Connection> {
                     let branch = ctx
                         .repo
                         .current_branch()?
-                        .ok_or_else(|| Error("HEAD is detached; pass --pr <number|url>".into()))?;
+                        .ok_or_else(|| Error::usage("HEAD is detached; pass --pr <number|url>"))?;
                     service
                         .find_review(&selected.repo, &branch)?
                         .ok_or_else(|| {
-                            Error(format!(
+                            Error::new(format!(
                                 "no PR/MR found for branch {branch} in {}",
                                 selected.repo
                             ))
@@ -269,7 +269,7 @@ fn known_forge(ctx: &Ctx, host: &str) -> Result<Option<Forge>> {
 /// The forge of `host`, never guessed; see [`known_forge`].
 fn detect(ctx: &Ctx, host: &str) -> Result<Forge> {
     known_forge(ctx, host)?.ok_or_else(|| {
-        Error(format!(
+        Error::new(format!(
             "unsupported forge {host}: sync and publish need github.com or a host `gh auth \
              status` knows, or gitlab.com, GITLAB_HOST, glab's configured host, a host \
              `glab auth status` knows, codeberg.org, a host `tea logins list` shows, or an entry \

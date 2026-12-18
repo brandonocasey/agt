@@ -875,6 +875,6 @@ fn input_errors_fail_with_a_reason() {
     );
     assert!(
         task.fail(&["search", "--session", "nope-id"])
-            .contains("session nope-id was not found")
+            .contains("session nope-id not found")
     );
 }

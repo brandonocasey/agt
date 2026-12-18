@@ -108,7 +108,7 @@ fn pick(taken: &HashSet<u16>) -> Result<u16> {
             FIRST + u16::try_from(offset).unwrap_or(0)
         })
         .find(|port| !taken.contains(port) && is_free(*port))
-        .ok_or_else(|| Error(format!("no free port in {FIRST}-{LAST}")))
+        .ok_or_else(|| Error::new(format!("no free port in {FIRST}-{LAST}")))
 }
 
 /// Nothing listens on the port and it can be bound. Binding alone can succeed beside a

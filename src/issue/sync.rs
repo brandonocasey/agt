@@ -25,7 +25,7 @@ pub fn connect(tracker: &Tracker) -> Result<(Box<dyn IssueService>, String)> {
     let forge = tracker
         .doc
         .forge
-        .ok_or_else(|| Error("local tracker has no remote destination".into()))?;
+        .ok_or_else(|| Error::new("local tracker has no remote destination"))?;
     let service = (service::kind(forge).connect_issue)(&tracker.doc.host);
     let login = service.login()?;
     Ok((service, login))
@@ -51,8 +51,8 @@ pub fn run(
         match outcome {
             Ok(report) => reports.push(report),
             Err(error) => {
-                reports.push(json!({"tracker": configured.name(), "error": error.0}));
-                failed.push((configured.name(), error.0));
+                reports.push(json!({"tracker": configured.name(), "error": error.message}));
+                failed.push((configured.name(), error.message));
             }
         }
     }
@@ -227,7 +227,7 @@ fn listed_hierarchy(pass: &Pass, number: u64) -> Result<IssueHierarchy> {
     pass.service
         .hierarchy(IssueSubject { repo, number })?
         .ok_or_else(|| {
-            Error(format!(
+            Error::new(format!(
                 "listed issue {repo}#{number} is no longer available; retry sync"
             ))
         })
@@ -347,7 +347,7 @@ pub fn adopt(store: &Store, tracker: &Tracker, local_key: &str, data: &IssueData
     let key = format!("{}#{}", tracker.doc.repo, data.number);
     let seed = store
         .load_doc::<Issue>(&tracker.dir, local_key)?
-        .ok_or_else(|| Error(format!("issue {local_key} vanished")))?;
+        .ok_or_else(|| Error::new(format!("issue {local_key} vanished")))?;
     store.update_doc(
         &tracker.dir,
         local_key,

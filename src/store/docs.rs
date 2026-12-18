@@ -347,7 +347,7 @@ mod tests {
         let dir = store.repo_dir("t").unwrap();
         create_dir(&dir).unwrap();
         fs::write(dir.join("1.json"), r#"{"version":2,"text":"x"}"#).unwrap();
-        let error = store.load_doc::<Note>(&dir, "1").err().unwrap().0;
+        let error = store.load_doc::<Note>(&dir, "1").err().unwrap().message;
         assert!(error.contains("upgrade agt"), "{error}");
         assert!(
             store
@@ -379,7 +379,7 @@ mod tests {
             .unwrap();
         assert_eq!(loaded["text"], "migrated");
         assert_eq!(loaded["version"], 2);
-        let error = store.load_doc::<Note>(&dir, "0").err().unwrap().0;
+        let error = store.load_doc::<Note>(&dir, "0").err().unwrap().message;
         assert!(error.contains("unsupported version 0"), "{error}");
     }
 
@@ -394,7 +394,7 @@ mod tests {
             .update_doc(&dir, "1", || note("a"), |_| Ok(()))
             .err()
             .unwrap()
-            .0;
+            .message;
         assert!(error.contains("field extra"), "{error}");
     }
 

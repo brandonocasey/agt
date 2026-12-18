@@ -30,7 +30,7 @@ pub fn run(target: &Resolved, out: &Out) -> Result<()> {
                 forgejo::connect(&target.host).pull_checks(&target.repo, target.target.number)?;
             (pull.view, pull.checks)
         }
-        Forge::Gitlab => return Err(Error("a GitLab MR is read by its own path".to_owned())),
+        Forge::Gitlab => return Err(Error::new("a GitLab MR is read by its own path")),
     };
     let blocking: Vec<&Check> = checks
         .iter()

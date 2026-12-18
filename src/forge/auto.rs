@@ -12,7 +12,7 @@ use clap::Args;
 use crate::core::clock;
 use crate::core::config::{Config, Kind, Mode, Tracker};
 use crate::core::env;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::forge::transport;
 use crate::store::Store;
 use crate::store::sidecars::Lookups;
@@ -43,7 +43,7 @@ impl Policy {
         let trackers = match config.trackers_for(repo, kind) {
             Ok(trackers) => trackers,
             Err(error) => {
-                skipped(&error.0);
+                skipped(&error.message);
                 return None;
             }
         };
@@ -117,7 +117,7 @@ pub fn attempt<T>(work: impl FnOnce() -> Result<T>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
         Err(error) => {
-            skipped(&error.0);
+            skipped(&error.message);
             None
         }
     }
@@ -141,7 +141,7 @@ pub fn push_config(repo: &crate::git::Repo, offline: Offline, kind: Kind) -> Opt
     let trackers = match config.trackers_for(repo, kind) {
         Ok(trackers) => trackers,
         Err(error) => {
-            skipped(&error.0);
+            skipped(&error.message);
             return None;
         }
     };
@@ -196,7 +196,7 @@ fn load_unless_offline(repo: &crate::git::Repo, offline: Offline) -> Option<Conf
     match Config::load_for_repo(repo) {
         Ok(config) => Some(config),
         Err(error) => {
-            skipped(&error.0);
+            skipped(&error.message);
             None
         }
     }
@@ -262,7 +262,10 @@ impl Offline {
     /// Refuses `what` when offline.
     pub fn forbid(self, what: &str) -> Result<()> {
         if self.is_set() {
-            return fail(format!("offline mode forbids {what}"));
+            return Err(Error::of(
+                ErrorKind::Offline,
+                format!("offline mode forbids {what}"),
+            ));
         }
         Ok(())
     }

@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use clap::Args;
 use serde_json::json;
 
-use crate::core::error::{Result, ctx, fail};
-use crate::core::output::Output;
+use crate::core::error::{Error, Result, ctx};
+use crate::core::output::{self, Output};
 use crate::git::Repo;
 
 use rules::RULES;
@@ -23,7 +23,6 @@ type Findings = BTreeSet<(String, usize, &'static str)>;
 
 const ALLOW: &str = "agt-secrets: allow";
 const FOUND: u8 = 1;
-const FAILED: u8 = 2;
 
 #[derive(Args)]
 pub struct Cli {
@@ -32,20 +31,15 @@ pub struct Cli {
     /// Scan the staged blobs instead of the working tree.
     #[arg(long)]
     staged: bool,
-    /// Print JSON rows instead of `path:line rule` lines.
-    #[arg(long)]
-    json: bool,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    match scan(&cli) {
-        Ok(rows) => report(&cli, &rows),
-        Err(error) => Ok(Output::Failure(error, FAILED)),
-    }
+    let rows = scan(&cli)?;
+    Ok(report(&rows))
 }
 
-fn report(args: &Cli, rows: &Findings) -> Result<Output> {
-    let output = if args.json {
+fn report(rows: &Findings) -> Output {
+    let output = if output::json_mode() {
         Output::Json(
             rows.iter()
                 .map(|(path, line, rule)| json!({"path": path, "line": line, "rule": rule}))
@@ -58,7 +52,7 @@ fn report(args: &Cli, rows: &Findings) -> Result<Output> {
                 .collect(),
         )
     };
-    Ok(output.exiting(if rows.is_empty() { 0 } else { FOUND }))
+    output.exiting(if rows.is_empty() { 0 } else { FOUND })
 }
 
 fn scan(args: &Cli) -> Result<Findings> {
@@ -149,7 +143,7 @@ fn scan_paths(repo: &Repo, args: &Cli) -> Result<Vec<PathBuf>> {
                         )?
                         .is_empty()));
         if !found {
-            return fail(format!("no such path: {}", path.display()));
+            return Err(Error::not_found(format!("path {}", path.display())));
         }
     }
     Ok(paths)

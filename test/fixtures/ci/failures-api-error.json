@@ -16,7 +16,7 @@
    "fail": "glab: 404 Not Found"
   }
  ],
- "code": 2,
+ "code": 6,
  "stdout": "",
- "stderr": "agt: error: glab api failed: glab: 404 Not Found\n"
+ "stderr": "{\"error\":{\"kind\":\"other\",\"message\":\"glab api failed: glab: 404 Not Found\"}}\n"
 }

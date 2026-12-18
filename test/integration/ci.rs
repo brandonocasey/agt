@@ -172,7 +172,7 @@ fn offline_refuses_ci_commands() {
             .args(&args)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.status.code(), Some(6), "{args:?}");
         assert!(
             output.stderr_text().contains("offline mode forbids agt ci"),
             "{args:?}"
@@ -190,7 +190,7 @@ fn offline_refuses_ci_wait_on_a_forgejo_pull_request_without_running_tea() {
         .args(["ci", "wait", "https://codeberg.org/o/r/pulls/5"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(output.stderr_text().contains("offline mode forbids agt ci"));
     assert!(env.forge_calls().is_empty());
 }

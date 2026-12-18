@@ -69,10 +69,26 @@ fn ok(env: &Env, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+#[track_caller]
 fn err(env: &Env, args: &[&str]) -> String {
+    failed_with(env, 6, args)
+}
+
+/// The error of a command line agt rejects: exit 2.
+#[track_caller]
+fn usage_err(env: &Env, args: &[&str]) -> String {
+    failed_with(env, 2, args)
+}
+
+#[track_caller]
+fn failed_with(env: &Env, code: i32, args: &[&str]) -> String {
     let output = pr(env, args);
-    assert_eq!(output.status.code(), Some(1), "agt pr {args:?} should fail");
-    output.stderr_text()
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "agt pr {args:?} should exit {code}"
+    );
+    crate::support::error_message(&output.stderr_text())
 }
 
 fn node(number: u64, extra: &Value) -> String {
@@ -297,7 +313,7 @@ fn create_without_a_default_branch_asks_for_base() {
     env.git(&["switch", "-q", "-c", "work"]);
     env.git(&["branch", "-D", "feat"]);
     gh_list(&env, "work", &[]);
-    let message = err(&env, &["create", "--title", "T"]);
+    let message = usage_err(&env, &["create", "--title", "T"]);
     assert!(
         message.contains("--base") && !message.contains("--default-branch"),
         "{message}"
@@ -315,7 +331,7 @@ fn create_refuses_when_the_branch_has_a_pr() {
         ),
     );
     let output = pr(&env, &["create", "--title", "t"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["number"], 7);
     assert!(output.stderr_text().contains("already has 7"));
@@ -407,7 +423,7 @@ fn update_replaces_the_label_set() {
         inputs(&env)[0].1,
         json!({"title": "New", "labels": ["ship"]})
     );
-    assert!(err(&env, &["update", "7"]).contains("nothing to update"));
+    assert!(usage_err(&env, &["update", "7"]).contains("nothing to update"));
 }
 
 #[test]
@@ -709,7 +725,7 @@ fn auto_merge_of_a_pr_whose_merge_state_stays_unknown_enables_auto_merge_and_say
     env.respond(&auto, "{}");
     env.fail_call_with(&auto, "Auto merge is not allowed for this repository");
     let output = merge_auto_now(&env);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let stderr = output.stderr_text();
     assert!(stderr.contains("Auto merge is not allowed"), "{stderr}");
     assert!(
@@ -1479,7 +1495,7 @@ fn forgejo_create_refuses_when_the_branch_has_a_pr() {
         &json!([fj_pr(7, &json!({}))]),
     );
     let output = pr(&env, &["create", "--title", "t"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["number"], 7);
     assert!(output.stderr_text().contains("already has 7"));
@@ -1508,7 +1524,7 @@ fn forgejo_update_edits_the_title_then_replaces_the_label_set() {
     let sent = inputs(&env);
     assert_eq!(sent[0].1, json!({"title": "New"}));
     assert_eq!(sent[1].1, json!({"labels": ["ship"]}));
-    assert!(err(&env, &["update", "7"]).contains("nothing to update"));
+    assert!(usage_err(&env, &["update", "7"]).contains("nothing to update"));
 }
 
 #[test]
@@ -1802,7 +1818,7 @@ fn offline_refuses_every_forgejo_pr_command_without_running_tea() {
         .args(["pr", "list"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let stderr = output.stderr_text();
     assert!(stderr.contains("offline mode forbids agt pr"), "{stderr}");
     assert!(env.forge_calls().is_empty());
@@ -1819,7 +1835,7 @@ fn offline_refuses_every_pr_command() {
             command.env("AGT_OFFLINE", "1");
         }
         let output = command.args(["pr", "list"]).output().unwrap();
-        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.status.code(), Some(6));
         assert!(
             output.stderr_text().contains("offline mode forbids agt pr"),
             "{}",
@@ -1893,7 +1909,7 @@ fn remote_names_any_remote_even_when_only_origin_is_a_tracker() {
         ok(&env, &["--remote", "upstream", "view", "7"])["url"],
         "https://github.com/o/r/pull/7"
     );
-    let message = err(&env, &["--remote", "nowhere", "view", "7"]);
+    let message = usage_err(&env, &["--remote", "nowhere", "view", "7"]);
     assert!(message.contains("--remote nowhere"), "{message}");
     assert!(message.contains("`origin` (github.com/me/r)"), "{message}");
 }
@@ -1904,7 +1920,9 @@ fn several_trackers_without_origin_ask_for_remote() {
     env.git(&["remote", "add", "one", "https://github.com/o/r.git"]);
     env.git(&["remote", "add", "two", "https://gitlab.com/g/p.git"]);
     env.write_config("[sync]\nremotes = \"all\"\n");
-    let message = err(&env, &["view", "7"]);
+    let output = pr(&env, &["view", "7"]);
+    assert_eq!(output.status.code(), Some(2), "{}", output.stderr_text());
+    let message = crate::support::error_message(&output.stderr_text());
     assert!(message.contains("pass --remote"), "{message}");
     assert!(message.contains("`one` (github.com/o/r)"), "{message}");
     assert!(message.contains("`two` (gitlab.com/g/p)"), "{message}");
@@ -2045,6 +2063,21 @@ fn github_upload_says_which_token_it_needs_when_refused() {
 }
 
 #[test]
+fn github_upload_refused_prints_kind_refused() {
+    let env = github();
+    env.write("my shot [1].PNG", "png");
+    env.respond(&["api", "--method", "GET", "repos/o/r"], r#"{"id": 42}"#);
+    let file = absolute(&env, "my shot [1].PNG");
+    env.fail_call_with(
+        &gh_upload_args(GH_UPLOAD, &file),
+        "gh: Resource not accessible by integration (HTTP 403)",
+    );
+    let output = pr(&env, &["upload", "my shot [1].PNG"]);
+    let line: Value = serde_json::from_str(output.stderr_text().trim_end()).unwrap();
+    assert_eq!(line["error"]["kind"], "refused", "{line}");
+}
+
+#[test]
 fn github_upload_says_which_token_it_needs_when_the_repository_lookup_is_refused() {
     let env = github();
     env.write("a.png", "png");
@@ -2099,13 +2132,13 @@ fn upload_checks_every_file_before_the_first_call() {
     env.write("notes.txt", "text");
     env.write("empty.png", "");
     std::fs::create_dir(env.repo.join("dir.png")).unwrap();
-    for (bad, wanted) in [
-        ("notes.txt", "not an image type"),
-        ("missing.png", "missing.png"),
-        ("empty.png", "is empty"),
-        ("dir.png", "is not a file"),
+    for (bad, wanted, code) in [
+        ("notes.txt", "not an image type", 2),
+        ("missing.png", "missing.png", 6),
+        ("empty.png", "is empty", 6),
+        ("dir.png", "is not a file", 6),
     ] {
-        let message = err(&env, &["upload", "ok.png", bad]);
+        let message = failed_with(&env, code, &["upload", "ok.png", bad]);
         assert!(message.contains(wanted), "{bad}: {message}");
         assert!(message.contains(bad), "{bad}: {message}");
     }
@@ -2123,7 +2156,7 @@ fn upload_prints_the_finished_images_when_a_later_one_fails() {
         r#"{"url": "/uploads/x/a.png", "full_path": "/-/project/1/uploads/x/a.png", "markdown": "![a](/uploads/x/a.png)"}"#,
     );
     let output = pr(&env, &["upload", "a.png", "b.png"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(printed.as_array().unwrap().len(), 1);
     assert_eq!(printed[0]["markdown"], "![a](/uploads/x/a.png)");

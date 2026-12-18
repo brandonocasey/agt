@@ -20,8 +20,9 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 
-use crate::core::error::{Error, Result, fail};
-use crate::core::output::{FAILED, Output};
+use crate::core::duration;
+use crate::core::error::{Error, Result, usage};
+use crate::core::output::Output;
 use crate::forge::auto::Offline;
 use crate::store::model::Forge;
 
@@ -46,15 +47,15 @@ pub struct Cli {
 /// How long `wait` and `watch` poll and how far apart.
 #[derive(Args)]
 struct Polling {
-    /// Give up after this many seconds.
-    #[arg(long, value_name = "SEC", default_value_t = 3600.0, value_parser = seconds)]
-    timeout: f64,
-    /// Seconds before the second poll; each wait doubles up to --max-interval.
-    #[arg(long, value_name = "SEC", default_value_t = 15.0, value_parser = positive)]
-    interval: f64,
-    /// The longest wait between polls, in seconds.
-    #[arg(long, value_name = "SEC", default_value_t = 120.0, value_parser = positive)]
-    max_interval: f64,
+    /// Give up after this long: `90s`, `5m`, `1h` or plain seconds.
+    #[arg(long, value_name = "TIME", default_value = "1h", value_parser = duration::parse)]
+    timeout: Duration,
+    /// Time before the second poll; each wait doubles up to --max-interval.
+    #[arg(long, value_name = "TIME", default_value = "15s", value_parser = duration::parse_positive)]
+    interval: Duration,
+    /// The longest wait between polls.
+    #[arg(long, value_name = "TIME", default_value = "120s", value_parser = duration::parse_positive)]
+    max_interval: Duration,
 }
 
 #[derive(Subcommand)]
@@ -116,7 +117,7 @@ enum Command {
     /// Stdout gets one JSON event per line: `initial` and `change` per target, then `final` with
     /// each target's state and failed jobs or checks. Exit codes: 0 all targets passed or
     /// merged, 1 a target needs action (failed, canceled, skipped or manual, head changed,
-    /// closed), 2 usage or query error, 3 timeout, 130 or 143 after SIGINT or SIGTERM.
+    /// closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or SIGTERM.
     ///
     /// With --job, only the jobs (on GitHub and Forgejo, the checks or commit statuses of the
     /// head, by exact context name) with those exact names count, whatever else the pipeline
@@ -176,8 +177,8 @@ enum Command {
     /// --until looks at every event, printed or not.
     ///
     /// Exit codes: 0 every target met --until (or the reader closed stdout), 1 a PR or MR closed
-    /// or merged before it met --until, 2 usage or query error, 3 timeout, 130 or 143 after
-    /// SIGINT or SIGTERM.
+    /// or merged before it met --until, 2 usage, 3 timeout, 6 query or runtime error, 130 or 143
+    /// after SIGINT or SIGTERM.
     #[command(verbatim_doc_comment)]
     Watch {
         #[arg(value_name = "TARGET", required = true)]
@@ -207,7 +208,7 @@ enum Command {
     ///   a job id in the current repository's tracker (GitLab, GitHub or Forgejo; see --remote)
     ///
     /// On GitHub the id is that of an Actions check run in `agt ci failures`.
-    /// An unknown job exits 2.
+    /// An unknown job exits 6.
     #[command(verbatim_doc_comment)]
     Log {
         #[arg(value_name = "JOB")]
@@ -260,33 +261,16 @@ fn at_least_one(text: &str) -> std::result::Result<usize, String> {
     }
 }
 
-fn seconds(text: &str) -> std::result::Result<f64, String> {
-    match text.parse::<f64>() {
-        Ok(value) if (0.0..=1e9).contains(&value) => Ok(value),
-        _ => Err("expected a number of seconds".to_owned()),
-    }
-}
-
-fn positive(text: &str) -> std::result::Result<f64, String> {
-    seconds(text).and_then(|value| {
-        if value > 0.0 {
-            Ok(value)
-        } else {
-            Err("must be greater than 0".to_owned())
-        }
-    })
-}
-
 /// An MR or PR in any form `agt ci wait` takes. A bare id is an MR.
 fn parse_target(value: &str) -> Result<target::Target> {
     let parsed = target::parse_as(value, false)
         .map_err(|_| {
-            Error(format!(
+            Error::usage(format!(
                 "expected an MR or PR (an id, !id, GROUP/PROJECT!IID, OWNER/REPO#PR, #PR or a PR or MR URL), got '{value}'"
             ))
         })?;
     if parsed.sha.is_some() {
-        return fail("failures takes no @SHA");
+        return usage("failures takes no @SHA");
     }
     Ok(parsed)
 }
@@ -295,12 +279,7 @@ fn connect(target: &target::Target) -> Result<Project> {
     Project::connect(target.repo.as_deref(), target.host.as_deref())
 }
 
-/// Runs the command; an error exits 2 rather than 1.
 pub fn run(cli: Cli) -> Result<Output> {
-    Ok(execute(cli).unwrap_or_else(|error| Output::Failure(error, FAILED)))
-}
-
-fn execute(cli: Cli) -> Result<Output> {
     Offline::current().forbid("agt ci")?;
     let code = match cli.command {
         Command::Failures {
@@ -309,7 +288,7 @@ fn execute(cli: Cli) -> Result<Output> {
             remote,
         } => {
             if limit < 1 {
-                return fail("--limit must be at least 1");
+                return usage("--limit must be at least 1");
             }
             failures_of(&parse_target(&target)?, limit, remote.as_deref())?;
             0
@@ -327,13 +306,13 @@ fn execute(cli: Cli) -> Result<Output> {
             merged,
         } => {
             if interval > max_interval {
-                return fail("--interval cannot exceed --max-interval");
+                return usage("--interval cannot exceed --max-interval");
             }
             wait::run(&wait::Options {
                 targets: wait_targets(&targets, &jobs, merged, remote.as_deref())?,
-                timeout: Duration::from_secs_f64(timeout),
-                interval: Duration::from_secs_f64(interval),
-                max_interval: Duration::from_secs_f64(max_interval),
+                timeout,
+                interval,
+                max_interval,
                 merged,
             })
         }
@@ -350,15 +329,15 @@ fn execute(cli: Cli) -> Result<Output> {
             remote,
         } => {
             if interval > max_interval {
-                return fail("--interval cannot exceed --max-interval");
+                return usage("--interval cannot exceed --max-interval");
             }
             watch::run(&watch::Options {
                 targets: watch_targets(&targets, &until, remote.as_deref())?,
                 on,
                 until,
-                timeout: Duration::from_secs_f64(timeout),
-                interval: Duration::from_secs_f64(interval),
-                max_interval: Duration::from_secs_f64(max_interval),
+                timeout,
+                interval,
+                max_interval,
             })
         }
         Command::Log {
@@ -393,7 +372,7 @@ fn failures_of(parsed: &target::Target, limit: i64, remote: Option<&str>) -> Res
     let out = Out::default();
     if parsed.platform != Forge::Gitlab {
         if parsed.pipeline {
-            return fail("failures takes a PR, not an Actions run");
+            return usage("failures takes a PR, not an Actions run");
         }
         let resolved = target::resolve(parsed.clone(), remote)?;
         return pull_failures::run(&resolved, &out);
@@ -406,7 +385,7 @@ fn failures_of(parsed: &target::Target, limit: i64, remote: Option<&str>) -> Res
     }
     let gitlab = connect(&parsed)?;
     if parsed.pipeline {
-        return fail("failures takes an MR, not a pipeline");
+        return usage("failures takes an MR, not a pipeline");
     }
     failures::run(
         &gitlab,
@@ -424,17 +403,17 @@ fn wait_targets(
     remote: Option<&str>,
 ) -> Result<Vec<target::Resolved>> {
     if jobs.iter().any(|job| job.trim().is_empty()) {
-        return fail("--job needs a job name");
+        return usage("--job needs a job name");
     }
     let resolved = targets
         .iter()
         .map(|arg| {
             let parsed = target::parse(arg)?;
             if merged && (parsed.pipeline || parsed.commit) {
-                return fail(format!("--merged takes a PR or MR, not {arg}"));
+                return usage(format!("--merged takes a PR or MR, not {arg}"));
             }
             if merged && parsed.sha.is_some() {
-                return fail(format!("--merged takes a PR or MR without @SHA: {arg}"));
+                return usage(format!("--merged takes a PR or MR without @SHA: {arg}"));
             }
             let mut resolved = target::resolve(parsed, remote)?;
             resolved.jobs = jobs.to_vec();
@@ -460,11 +439,11 @@ fn watch_targets(
         .map(|arg| {
             let parsed = target::parse(arg)?;
             if parsed.pipeline || parsed.commit || parsed.sha.is_some() {
-                return fail(format!("watch takes a PR or MR without @SHA, not {arg}"));
+                return usage(format!("watch takes a PR or MR without @SHA, not {arg}"));
             }
             let resolved = target::resolve(parsed, remote)?;
             if until_conflict && resolved.target.platform == Forge::Forgejo {
-                return fail(format!(
+                return usage(format!(
                     "--until conflict is not available on Forgejo, which does not report merge conflicts: {arg}"
                 ));
             }
@@ -477,7 +456,7 @@ fn watch_targets(
 fn reject_duplicates(resolved: Vec<target::Resolved>) -> Result<Vec<target::Resolved>> {
     let mut seen = HashSet::new();
     if let Some(duplicate) = resolved.iter().find(|target| !seen.insert(&target.key)) {
-        return fail(format!("duplicate target: {}", duplicate.key));
+        return usage(format!("duplicate target: {}", duplicate.key));
     }
     Ok(resolved)
 }

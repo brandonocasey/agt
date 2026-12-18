@@ -313,7 +313,7 @@ impl ReviewService for Forgejo {
         response: &Value,
     ) -> Result<(String, Vec<Posted>)> {
         let review = forge::id(response, "/id")
-            .ok_or_else(|| Error("Forgejo returned no review id".into()))?;
+            .ok_or_else(|| Error::new("Forgejo returned no review id"))?;
         let path = format!("{}/{review}/comments", reviews_path(subject));
         let posted = Posted::listed(&unpaged(self.transport(), path)?);
         Ok((review, posted))
@@ -337,7 +337,7 @@ impl BatchPoster for Forgejo {
 fn unpaged(transport: &dyn Transport, path: String) -> Result<Vec<Value>> {
     match transport.json(&Request::get(path))? {
         Value::Array(items) => Ok(items),
-        other => Err(Error(format!(
+        other => Err(Error::new(format!(
             "the host sent a list that is not an array: {other}"
         ))),
     }
@@ -394,7 +394,7 @@ fn find_pull(forgejo: &dyn Transport, origin: &str, branch: &str) -> Result<Opti
 fn comment(node: &Value) -> Result<CommentData> {
     let what = "Forgejo comment";
     Ok(CommentData {
-        id: forge::id(node, "/id").ok_or_else(|| Error("Forgejo comment has no id".into()))?,
+        id: forge::id(node, "/id").ok_or_else(|| Error::new("Forgejo comment has no id"))?,
         url: forge::text(node, "/html_url"),
         body: forge::text(node, "/body").unwrap_or_default(),
         created_at: clock::normalize(&forge::required(node, "/created_at", what)?)?,
@@ -415,7 +415,7 @@ fn review_body(node: &Value, reviews: Reviews) -> Result<Option<ThreadData>> {
         return Ok(None);
     }
     let review = CommentData {
-        id: forge::id(node, "/id").ok_or_else(|| Error("Forgejo review has no id".into()))?,
+        id: forge::id(node, "/id").ok_or_else(|| Error::new("Forgejo review has no id"))?,
         url: forge::text(node, "/html_url"),
         body,
         created_at: clock::normalize(&submitted)?,
@@ -526,8 +526,7 @@ fn threads(
         if review["comments_count"].as_u64() == Some(0) {
             continue;
         }
-        let id =
-            forge::id(review, "/id").ok_or_else(|| Error("Forgejo review has no id".into()))?;
+        let id = forge::id(review, "/id").ok_or_else(|| Error::new("Forgejo review has no id"))?;
         inline.extend(unpaged(forgejo, format!("{path}/reviews/{id}/comments"))?);
     }
     let mut all = code_threads(&inline)?;

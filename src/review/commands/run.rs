@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::clock;
-use crate::core::error::{Error, Result, ctx, fail};
+use crate::core::error::{Error, Result, fail, usage, usage_ctx};
 use crate::core::harness::Identity;
 use crate::core::local::read_source;
 use crate::git::CommitInfo;
@@ -68,7 +68,10 @@ pub(super) fn run_end(
 ) -> Result<Value> {
     let scope = ctx.scope_at(head)?;
     let Some(existing) = &scope.existing else {
-        return fail(format!("run {run_id} not found in target {}", scope.key));
+        return Err(Error::not_found_in(
+            format!("run {run_id}"),
+            format!("target {}", scope.key),
+        ));
     };
     let adoption = ctx.adoption(&scope)?;
     let repair = match existing.runs.iter().find(|run| run.id == run_id) {
@@ -185,7 +188,7 @@ pub(super) fn read_reviewers(source: Option<&Path>) -> Result<Vec<ReviewerInput>
         return Ok(Vec::new());
     };
     serde_json::from_str(&read_source(source, "reviewers")?)
-        .map_err(ctx("parse reviewers (expected a JSON array)"))
+        .map_err(usage_ctx("parse reviewers (expected a JSON array)"))
 }
 
 /// The reviewer id of the fixer, which signs fix replies. `manual` is the main session's own pass.
@@ -230,7 +233,7 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
         let id = match input.id {
             Some(id) => {
                 if !is_reviewer_id(&id) {
-                    return fail(format!(
+                    return usage(format!(
                         "reviewer id must be lowercase letters, digits and hyphens, starting with a letter, such as r1, w1, manual or fix: {id}"
                     ));
                 }
@@ -242,7 +245,7 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
             }
         };
         if reviewers.iter().any(|reviewer| reviewer.id == id) {
-            return fail(format!("reviewer {id} is listed twice"));
+            return usage(format!("reviewer {id} is listed twice"));
         }
         let earlier = known.iter().rev().find(|reviewer| reviewer.id == id);
         let identity = Identity {
@@ -256,10 +259,10 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
             earlier.map_or_else(Identity::default, |reviewer| reviewer.identity.clone()),
         );
         if identity.model.is_none() {
-            return fail(format!("reviewer {id} needs a model"));
+            return usage(format!("reviewer {id} needs a model"));
         }
         if identity.harness.is_none() {
-            return fail(format!("reviewer {id} needs a harness"));
+            return usage(format!("reviewer {id} needs a harness"));
         }
         reviewers.push(Reviewer {
             identity: Identity {
@@ -394,7 +397,7 @@ pub(super) fn pass_dry_run(
     meta: &PassMeta,
 ) -> Result<Value> {
     if run_id.is_none() && kind != PassKind::Full {
-        return fail("--run is required unless --kind is full, which starts the run");
+        return usage("--run is required unless --kind is full, which starts the run");
     }
     if run_id.is_none() {
         meta.check_reviewers(&[])?;
@@ -503,9 +506,9 @@ impl PassMeta {
         }
         for rev in revs {
             let sha = ctx.repo.commit(rev).map_err(|cause| {
-                Error(format!(
+                Error::new(format!(
                     "--cover {rev} is not a commit of {range}: {}",
-                    cause.0
+                    cause.message
                 ))
             })?;
             let Some(commit) = commits.iter().find(|commit| commit.sha == sha) else {
@@ -732,7 +735,7 @@ pub(super) fn pass_abort(ctx: &Ctx, run_id: &str, pass_id: Option<&str>) -> Resu
                 .passes
                 .iter()
                 .position(|pass| pass.ended_at.is_none())
-                .ok_or_else(|| Error(format!("run {run_id} has no open pass")))?,
+                .ok_or_else(|| Error::new(format!("run {run_id} has no open pass")))?,
         };
         let id = run.passes[index].id.clone();
         // A fix-check reviewer can reopen a thread or reply while its pass is still open.
@@ -810,7 +813,7 @@ pub(super) fn pass_end(
             .take()
             .or_else(|| reviewer.map(str::to_owned))
             .ok_or_else(|| {
-                Error(format!(
+                Error::usage(format!(
                     "finding {index}: no reviewer; add one or --reviewer"
                 ))
             })?;
@@ -935,7 +938,7 @@ fn record_usage(pass: &mut Pass, usage: &[UsageInput], pass_id: &str) -> Result<
             .reviewers
             .iter_mut()
             .find(|reviewer| reviewer.id == id)
-            .ok_or_else(|| Error(format!("usage: reviewer {id} is not in pass {pass_id}")))?;
+            .ok_or_else(|| Error::new(format!("usage: reviewer {id} is not in pass {pass_id}")))?;
         reviewer.usage = Some(spent.usage());
     }
     Ok(())
@@ -954,7 +957,7 @@ fn swap_in_host_issue_key(ctx: &Ctx, finding: &mut FindingInput) -> Result<Optio
 /// `pass end --findings` input: a findings array, or `{"findings": [...], "usage": [...]}`.
 pub(super) fn read_pass_input(source: &Path) -> Result<(Vec<FindingInput>, Vec<UsageInput>)> {
     let value: Value = serde_json::from_str(&read_source(source, "findings")?)
-        .map_err(ctx("parse findings JSON"))?;
+        .map_err(usage_ctx("parse findings JSON"))?;
     match value {
         Value::Object(mut fields)
             if fields.contains_key("findings") || fields.contains_key("usage") =>
@@ -963,13 +966,13 @@ pub(super) fn read_pass_input(source: &Path) -> Result<(Vec<FindingInput>, Vec<U
                 .keys()
                 .find(|key| *key != "findings" && *key != "usage")
             {
-                return fail(format!(
+                return usage(format!(
                     "unknown field {other}; expected findings and usage"
                 ));
             }
             let findings = parse_findings(fields.remove("findings").unwrap_or(json!([])), true)?;
             let usage = serde_json::from_value(fields.remove("usage").unwrap_or(json!([])))
-                .map_err(ctx(format!("parse usage ({USAGE_FIELDS})")))?;
+                .map_err(usage_ctx(format!("parse usage ({USAGE_FIELDS})")))?;
             Ok((findings, usage))
         }
         value => Ok((parse_findings(value, true)?, Vec::new())),

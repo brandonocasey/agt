@@ -48,7 +48,7 @@ pub fn parse_ref(arg: &str, pipelines: bool) -> Result<PrRef> {
             pipeline: false,
         });
     }
-    let invalid = || Error(format!("--pr must be a number or a PR/MR URL: {arg}"));
+    let invalid = || Error::usage(format!("--pr must be a number or a PR/MR URL: {arg}"));
     let (_, rest) = arg.split_once("://").ok_or_else(invalid)?;
     let (host, path) = rest.split_once('/').ok_or_else(invalid)?;
     let host = host
@@ -379,7 +379,7 @@ pub fn required(value: &Value, pointer: &str, what: &str) -> Result<String> {
 
 /// The error for a field `what` lacks at `pointer`.
 pub fn missing(pointer: &str, what: &str) -> Error {
-    Error(format!("{what} is missing {pointer}"))
+    Error::new(format!("{what} is missing {pointer}"))
 }
 
 #[cfg(test)]

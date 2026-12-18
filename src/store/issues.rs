@@ -252,7 +252,7 @@ pub struct IssueRef {
 }
 
 pub fn parse_ref(text: &str) -> crate::core::error::Result<IssueRef> {
-    let invalid = || crate::core::error::Error(format!("not an issue key: {text}"));
+    let invalid = || crate::core::error::Error::usage(format!("not an issue key: {text}"));
     if text.starts_with("local-") && text.len() > 6 {
         return Ok(IssueRef {
             repo: None,
@@ -303,7 +303,7 @@ impl super::Store {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(crate::core::error::Error(format!(
+                return Err(crate::core::error::Error::new(format!(
                     "stat {}: {error}",
                     destination.display()
                 )));

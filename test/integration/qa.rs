@@ -34,9 +34,22 @@ fn qa(env: &Env, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+#[track_caller]
 fn qa_fail(env: &Env, args: &[&str]) -> String {
     let output = exec(env, args);
-    assert_eq!(output.status.code(), Some(1), "agt qa {args:?} should fail");
+    assert_eq!(output.status.code(), Some(6), "agt qa {args:?} should fail");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// Like `qa_fail`, for a command line agt rejects: exit 2.
+#[track_caller]
+fn qa_usage_fail(env: &Env, args: &[&str]) -> String {
+    let output = exec(env, args);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "agt qa {args:?} should exit 2"
+    );
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -123,7 +136,7 @@ fn an_open_finding_blocks_approval_until_resolved() {
     let run = start(&env, &["--model", "m1", "--harness", "claude-code"]);
     let k1 = check(&env, &run, "checkout", "pass", &[]);
     assert!(
-        qa_fail(
+        qa_usage_fail(
             &env,
             &["finding", "--check", &k1, "--type", "bug", "--body", "x"]
         )
@@ -183,7 +196,7 @@ fn qa_comments_are_edited_and_deleted_and_stay_qa() {
         .clone();
     assert_eq!(edited["comments"][1]["body"], "Yes, at 60.");
     assert_eq!(edited["comments"][1]["qa"], true);
-    let refused = qa_fail(&env, &["delete", &format!("{id}/c2")]);
+    let refused = qa_usage_fail(&env, &["delete", &format!("{id}/c2")]);
     assert!(refused.contains("needs --yes"), "{refused}");
     let deleted = qa(&env, &["delete", "--yes", &format!("{id}/c2")]);
     assert_eq!(deleted["thread_removed"], false);
@@ -284,7 +297,7 @@ fn resolve_default_replies_name_the_outcome() {
 fn show_finds_qa_runs_and_checks_and_ended_runs_take_no_checks() {
     let env = changed_branch();
     let run = start(&env, &["--env", "device=pixel"]);
-    assert!(qa_fail(&env, &["run", "start", "--env", "novalue"]).contains("key=value"));
+    assert!(qa_usage_fail(&env, &["run", "start", "--env", "novalue"]).contains("key=value"));
     let k1 = check(&env, &run, "share", "skipped", &["--steps", "tap share"]);
     let shown = qa(&env, &["show", &k1]);
     assert_eq!(shown["kind"], "check");
@@ -315,7 +328,7 @@ fn run_is_optional_when_the_target_has_one_open_run() {
         vec!["check", "--name", "two", "--outcome", "pass"],
         vec!["run", "end"],
     ] {
-        let error = qa_fail(&env, &args);
+        let error = qa_usage_fail(&env, &args);
         assert!(error.contains("--run is needed"), "{error}");
         assert!(error.contains("2 open QA runs"), "{error}");
         assert!(error.contains(&first) && error.contains(&second), "{error}");
@@ -324,7 +337,7 @@ fn run_is_optional_when_the_target_has_one_open_run() {
     // One run is open again.
     let ended = qa(&env, &["run", "end"]);
     assert_eq!(ended["id"], second.as_str());
-    let error = qa_fail(&env, &["run", "end"]);
+    let error = qa_usage_fail(&env, &["run", "end"]);
     assert!(error.contains("0 open QA runs: none"), "{error}");
 }
 
@@ -417,9 +430,20 @@ fn pick_prints_one_field_of_the_json_result() {
     );
     let flag = picked(&["status", "--pick", "qa.approved"]);
     assert_eq!(flag, "false\n");
-    // A miss still prints the whole result, so a write's id is not lost, then exits 1.
+    // Several paths print one line each. `*` maps the rest over an array.
+    assert_eq!(
+        picked(&["list", "--pick", "checks,runs.0.id"]),
+        format!("[]\n{run}\n")
+    );
+    assert_eq!(
+        picked(&["list", "--pick", "runs.*.id"]),
+        format!("[\"{run}\"]\n")
+    );
+    let unmapped = exec(&env, &["list", "--pick", "runs.*.no_such_key"]);
+    assert_eq!(unmapped.status.code(), Some(6));
+    // A miss prints the whole result, then exits 6.
     let started = exec(&env, &["run", "start", "--pick", "no.such.field"]);
-    assert_eq!(started.status.code(), Some(1));
+    assert_eq!(started.status.code(), Some(6));
     let error = String::from_utf8(started.stderr).unwrap();
     assert!(error.contains("no.such.field"), "{error}");
     assert!(error.contains("top-level keys: "), "{error}");
@@ -429,7 +453,7 @@ fn pick_prints_one_field_of_the_json_result() {
         "{document}"
     );
     let listed = exec(&env, &["list", "--pick", "runs.9.id"]);
-    assert_eq!(listed.status.code(), Some(1));
+    assert_eq!(listed.status.code(), Some(6));
     let document: Value = serde_json::from_slice(&listed.stdout).unwrap();
     assert!(document["runs"].is_array(), "{document}");
     let error = String::from_utf8(listed.stderr).unwrap();

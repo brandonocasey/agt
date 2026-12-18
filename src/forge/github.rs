@@ -368,8 +368,8 @@ impl ReviewService for Github {
         subject: ReviewSubject,
         response: &Value,
     ) -> Result<(String, Vec<Posted>)> {
-        let review = forge::id(response, "/id")
-            .ok_or_else(|| Error("GitHub returned no review id".into()))?;
+        let review =
+            forge::id(response, "/id").ok_or_else(|| Error::new("GitHub returned no review id"))?;
         let path = format!("{}/{review}/comments", reviews_path(subject));
         let listed = self.transport().json(&Request::get(path))?;
         let posted = Posted::listed(listed.as_array().into_iter().flatten());
@@ -484,7 +484,7 @@ impl Pager<'_> {
             let response = pager.read()?;
             let page = response
                 .pointer(&pointer)
-                .ok_or_else(|| Error(format!("GitHub returned no {connection}")))?;
+                .ok_or_else(|| Error::new(format!("GitHub returned no {connection}")))?;
             nodes.extend(connection_nodes(page)?.iter().cloned());
             let more = pager.advance(page)?;
             if first.is_none() {
@@ -513,7 +513,7 @@ impl Pager<'_> {
             let response = pager.read()?;
             let page = response
                 .pointer("/data/node/comments")
-                .ok_or_else(|| Error(format!("GitHub returned no comments for {thread}")))?;
+                .ok_or_else(|| Error::new(format!("GitHub returned no comments for {thread}")))?;
             nodes.extend(connection_nodes(page)?.iter().cloned());
             more = pager.advance(page)?;
         }
@@ -524,14 +524,14 @@ impl Pager<'_> {
 fn connection_nodes(page: &Value) -> Result<&Vec<Value>> {
     page["nodes"]
         .as_array()
-        .ok_or_else(|| Error("GitHub connection nodes is not an array".into()))
+        .ok_or_else(|| Error::new("GitHub connection nodes is not an array"))
 }
 
 fn comment(node: &Value) -> Result<CommentData> {
     let created = forge::required(node, "/createdAt", "GitHub comment")?;
     Ok(CommentData {
         id: forge::id(node, "/databaseId")
-            .ok_or_else(|| Error("GitHub comment has no databaseId".into()))?,
+            .ok_or_else(|| Error::new("GitHub comment has no databaseId"))?,
         url: forge::text(node, "/url"),
         body: forge::text(node, "/body").unwrap_or_default(),
         created_at: clock::normalize(&created)?,
@@ -651,7 +651,7 @@ fn review_bodies(pager: &Pager, reviews: Reviews) -> Result<Vec<ThreadData>> {
         }
         let review = CommentData {
             id: forge::id(&node, "/databaseId")
-                .ok_or_else(|| Error("GitHub review has no databaseId".into()))?,
+                .ok_or_else(|| Error::new("GitHub review has no databaseId"))?,
             url: forge::text(&node, "/url"),
             body,
             created_at: clock::normalize(&submitted)?,
@@ -687,7 +687,7 @@ fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
     let (first, mut threads) = review_threads(&pager)?;
     let pull = first
         .pointer(&format!("/data/repository/{}", pager.root))
-        .ok_or_else(|| Error(format!("GitHub has no PR {repo}#{number}")))?;
+        .ok_or_else(|| Error::new(format!("GitHub has no PR {repo}#{number}")))?;
     let pr = PrInfo {
         repo: forge::text(pull, "/baseRepository/nameWithOwner").unwrap_or_else(|| repo.to_owned()),
         url: forge::required(pull, "/url", "GitHub PR")?,

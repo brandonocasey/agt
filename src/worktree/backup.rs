@@ -261,9 +261,11 @@ pub fn find(id: &str) -> Result<(Record, PathBuf)> {
                 "{} cannot be read; `agt worktree backups rm {id} --yes` deletes it",
                 path.display()
             )),
-            None => fail(format!("no worktree backup {id}")),
+            None => Err(Error::not_found(format!("worktree backup {id}"))),
         },
         1 => Ok(matches.remove(0)),
-        _ => Err(Error(format!("several worktree backups are named {id}"))),
+        _ => Err(Error::new(format!(
+            "several worktree backups are named {id}"
+        ))),
     }
 }

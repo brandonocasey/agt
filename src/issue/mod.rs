@@ -21,8 +21,8 @@ pub use fixes::close_fixed;
 use cli::Command;
 
 use crate::core::config::{Config, Mode};
-use crate::core::error::Result;
-use crate::core::output::Output;
+use crate::core::error::{Error, Result};
+use crate::core::output::{self, Output, RUNTIME_ERROR};
 use crate::git::Repo;
 use crate::store::{Namespace, Store};
 
@@ -151,12 +151,12 @@ pub fn run(cli: Cli) -> Result<Output> {
                     .iter()
                     .map(|(name, error)| format!("{name}: {error}"))
                     .collect();
-                eprintln!(
-                    "agt: error: issue sync failed for {} tracker(s): {}",
+                output::report_error(&Error::new(format!(
+                    "issue sync failed for {} tracker(s): {}",
                     failures.len(),
                     failures.join("; ")
-                );
-                return Ok(Output::Json(value).exiting(1));
+                )));
+                return Ok(Output::Json(value).exiting(RUNTIME_ERROR));
             }
             value
         }

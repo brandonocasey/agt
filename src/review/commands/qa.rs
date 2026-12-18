@@ -333,7 +333,7 @@ fn facts(env: Vec<String>) -> Result<Vec<String>> {
     env.into_iter()
         .map(|fact| match fact.split_once('=') {
             Some((key, _)) if !key.trim().is_empty() => limited(fact, "--env"),
-            _ => fail(format!("--env must be key=value: {fact}")),
+            _ => crate::core::error::usage(format!("--env must be key=value: {fact}")),
         })
         .collect()
 }
@@ -346,7 +346,9 @@ pub(super) fn check_run<'a>(target: &'a Target, check: &str) -> Result<&'a QaRun
         .qa_runs
         .iter()
         .find(|run| run.checks.iter().any(|known| known.id == check))
-        .ok_or_else(|| Error(format!("check {check} not found in target {}", target.key)))
+        .ok_or_else(|| {
+            Error::not_found_in(format!("check {check}"), format!("target {}", target.key))
+        })
 }
 
 pub(super) fn qa_author(
@@ -356,7 +358,9 @@ pub(super) fn qa_author(
     run: Option<&str>,
 ) -> Result<Author> {
     if args.reviewer.is_some() {
-        return fail("--reviewer names a review pass reviewer; QA takes --model and --harness");
+        return crate::core::error::usage(
+            "--reviewer names a review pass reviewer; QA takes --model and --harness",
+        );
     }
     let mut found = author(args, target, default, Workflow::Qa)?;
     if let (Author::Agent { run: owner, .. }, Some(run)) = (&mut found, run) {
@@ -453,12 +457,14 @@ fn run_end(ctx: &Ctx, id: &str, usage: Vec<crate::store::model::RoleUsage>) -> R
 fn check(ctx: &Ctx, args: CheckArgs) -> Result<Value> {
     let scope = ctx.scope()?;
     if !scope.head_known {
-        return fail("a check needs a head: check out the branch or pass --target");
+        return crate::core::error::usage(
+            "a check needs a head: check out the branch or pass --target",
+        );
     }
     let run = only_open_run(ctx, args.run.clone(), true)?;
     let name = limited(args.name.trim().to_owned(), "--name")?;
     if name.is_empty() {
-        return fail("--name must not be empty");
+        return crate::core::error::usage("--name must not be empty");
     }
     let steps = match &args.steps {
         Some(steps) => Some(limited(argument_or_stdin(steps, "steps")?, "--steps")?),
@@ -521,7 +527,7 @@ pub(super) fn finding_author(
 
 fn finding(ctx: &Ctx, args: QaFindingArgs) -> Result<Value> {
     if args.kind == ThreadType::Bug && args.severity.is_none() {
-        return fail("a bug needs --severity");
+        return crate::core::error::usage("a bug needs --severity");
     }
     let comment = CommentArgs {
         body: args.body,
@@ -593,7 +599,9 @@ fn list(ctx: &Ctx) -> Result<Value> {
 fn approve(ctx: &Ctx) -> Result<Value> {
     let scope = ctx.scope()?;
     if !scope.head_known {
-        return fail("approve needs a head: check out the branch or pass --target");
+        return crate::core::error::usage(
+            "approve needs a head: check out the branch or pass --target",
+        );
     }
     let (commit, tree) = ctx.reviewed_state(&scope)?;
     let Some(head) = commit else {
@@ -610,7 +618,7 @@ fn approve(ctx: &Ctx) -> Result<Value> {
         let run = target
             .qa_runs
             .last_mut()
-            .ok_or_else(|| Error("no QA run to approve".into()))?;
+            .ok_or_else(|| Error::new("no QA run to approve"))?;
         let approval = QaApproval {
             head: head.clone(),
             approved_at: now.to_owned(),

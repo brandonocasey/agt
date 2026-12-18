@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::Local;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::git::fast_forward::{check, moves_submodule};
 use crate::git::{Repo, error_line, nul_fields, unfinished_markers};
 
@@ -181,7 +181,10 @@ impl Local<'_> {
         let error = error_line(&error);
         if !started_here(&work.git_dir()?, branch, target_tip, tip) {
             let now = self.tip(branch)?;
-            return fail(format!("git rebase refused: {error}; {branch} is at {now}"));
+            return Err(Error::of(
+                ErrorKind::Refused,
+                format!("git rebase refused: {error}; {branch} is at {now}"),
+            ));
         }
         let conflicts = work.git(&["diff", "--name-only", "--diff-filter=U", "-z"]);
         work.git(&["rebase", "--abort"])?;

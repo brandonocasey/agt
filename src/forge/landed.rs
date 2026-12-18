@@ -53,7 +53,7 @@ impl Source {
             Some(tracker) => tracker.forge,
             None => service::detect(&selected.host, hosts::named(&selected.host)?, None)
                 .ok_or_else(|| {
-                    Error(format!(
+                    Error::new(format!(
                         "origin is not a GitHub or GitLab host that gh or glab is logged in to, or a Forgejo host that tea is logged in to ({} is an unknown forge, or gh/glab/tea is not authenticated for it)",
                         selected.host
                     ))
@@ -211,7 +211,7 @@ impl Source {
             let response = pager.read()?;
             let page = response
                 .pointer("/data/repository/pullRequests")
-                .ok_or_else(|| Error("GitHub returned no pull requests".into()))?;
+                .ok_or_else(|| Error::new("GitHub returned no pull requests"))?;
             for node in page["nodes"].as_array().into_iter().flatten() {
                 pulls.push(github_pull(node)?);
             }
@@ -285,7 +285,7 @@ fn gitlab_pull(node: &Value) -> Result<Pull> {
 /// when the node says so.
 fn pull(node: PullNode, no_number: &str) -> Result<Pull> {
     Ok(Pull {
-        number: node.number.ok_or_else(|| Error(no_number.into()))?,
+        number: node.number.ok_or_else(|| Error::new(no_number))?,
         url: node.url,
         title: node.title,
         closed_at: node.closed_at,

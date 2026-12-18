@@ -30,20 +30,78 @@ A `v*` tag publishes release archives through the [release workflow](../.github/
 
 ## Output and errors
 
-Most commands print JSON on stdout, indented at a terminal and compact when piped.
-Exceptions include session reports, `ps`, `doctor`, `secrets`, and `review list --format prompt`.
-Several offer `--json`; each command's section describes its output.
-`sessions report --json` always uses indented JSON, including when piped.
-`worktree port --env` prints a shell assignment, and `wait` prints a completion message.
-`cleanup --count` prints a count message when saved candidates remain.
+Piped output is compact JSON for each command with a JSON form.
+A terminal gets the table where a command has one, and indented JSON otherwise.
+`wait`, `cleanup --count`, `ci log`, `completions` and `worktree port --env` print text even when piped.
+`--format json|table|text` forces the form, and `--json` is the same as `--format json`.
+Both go before or after the subcommand.
 
-Errors print `agt: error: <message>` on stderr and normally exit with status 1.
-`agt ci` and `agt secrets` exit with status 2 for an error, with the same message line.
-Usage errors exit with status 2. Some commands use additional exit statuses for
-results such as conflicts, timeouts, or warnings; see their sections below.
+`table` and `text` differ only for a command with both.
+A command with no text form always prints JSON and ignores them.
+Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list` and `worktree port` (`--env`).
+`review list --format text`, also spelled `prompt`, prints the agent prompt.
+
+`sessions report` in JSON mode prints the cost rows as JSON.
+With several sections it prints an object of section name to those rows.
+A section with no JSON form yet appears as its table text.
+A single section other than cost prints that object too, such as `{"tools": "<text>"}`.
 Timestamps are RFC 3339 in UTC, such as `2026-10-16T12:00:00Z`.
 
-`--pick <path>` (see [Global flags](#global-flags)) reduces any JSON result to one field.
+### Exit status
+
+One table for every command:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | ok (`doctor` with only warnings is 0) |
+| 1 | a negative result: `ci` needs action, `secrets` found something, `doctor` has a failed check |
+| 2 | usage: an argument error clap rejects, or any command line agt finds wrong itself (a missing or conflicting flag, a value of the wrong form, nothing to change, tracker selection); errors about state exit 6 |
+| 3 | timeout: `wait`, `ci`, `pr --auto` or `worktree prepare --wait` ran past its limit |
+| 4 | `branch check`: the branch is not pushed |
+| 5 | `branch check`: merging the branch conflicts |
+| 6 | a runtime error: a failed call, a missing thing, a refusal; also a failed `--pick` and a failed `worktree` step |
+| 130, 143 | `ci wait` and `ci watch` after SIGINT or SIGTERM |
+
+`agt check run` exits with the status of the command it ran.
+Where one run has several results, the highest of 4, 5 and 6 wins in `branch check`.
+
+### Errors
+
+A terminal gets `agt: error: <message>` on stderr; a command line that clap refuses prints clap's own `error:` text there.
+In JSON mode (stdout piped, or `--format json`) stderr carries one JSON line instead:
+
+```json
+{"error": {"kind": "not_found", "message": "thread rv-1 not found"}}
+```
+
+`kind` is one of `not_found`, `offline`, `refused`, `conflict`, `timeout`, `usage` or `other`.
+The kind sets the status: `usage` exits 2, `timeout` 3, and the rest 6.
+A usage error clap finds (an unknown flag) is a `usage` line too when stdout is not a terminal.
+
+A missing thing reads `<thing> not found`, with ` in <place>` when a place is known.
+`--pick` does not change the error line.
+At a terminal it stays `agt: error: <message>`.
+
+`AGT_TRACE=1` logs every `git`, `gh`, `glab` and `tea` call to stderr.
+The line reads `agt: trace: <command> (<ms>ms, exit status: <code>)`, for instance `exit status: 0`.
+A call killed by a signal reads `signal: <n>` in place of the exit status.
+A call that cannot start gives the error text instead.
+Long arguments are cut.
+
+### Durations
+
+These flags take a duration:
+
+- `wait --timeout` and `--interval`
+- `ci wait` and `ci watch --timeout`, `--interval` and `--max-interval`
+- `worktree prepare --timeout`
+- `ps --interval`
+- `sessions report --gap`, the idle gap that counts as a cache gap
+
+A duration is `90s`, `5m`, `1h` or plain seconds.
+Fractions are allowed (`0.5`, `1.5m`).
+A plain number is seconds, except for `sessions report --gap`, where it is minutes.
+A duration over one year is refused.
 
 A reader that closes stdout early, such as `head`, ends the command quietly.
 It prints no error.
@@ -60,16 +118,21 @@ A missing `DIR` is an error.
 Relative path arguments, such as the files of `agt secrets`, are taken from `DIR`.
 
 `--pick <path>` prints one field of a JSON result instead of the whole document, so no `jq` is needed.
-The path is dotted keys; a number picks an array item (`runs.0.id`).
+The path is dotted keys; a number picks an array item (`runs.0.id`), and `*` maps the rest of the path over an array (`issues.*.key` is the array of every key).
+Several paths, comma separated (`--pick run,pass.id`), print one line each, in order.
 It goes before or after the subcommand.
 A string prints raw, a number or boolean as text, and an object or array as compact JSON.
 
 A path that is not in the result still prints the whole result on stdout, so the id of what a write created is not lost.
 Stderr names the path and, when the result is an object, its top-level keys.
 A top-level array has no keys to name.
-The exit status is 1. Do not retry such a write.
+The exit status is 6. Do not retry such a write.
+A `*` path fails when one item lacks the key.
 
-Output that is not a JSON document, and commands that stream lines, print as they do without `--pick`.
+`--pick` on a command that prints text (a table, a prompt, a message) prints nothing.
+It says so on stderr and exits 6.
+Pair it with `--format json` where the command has a JSON form.
+Commands that stream lines print as they do without `--pick`.
 
 ```sh
 R=$(agt qa run start --pick id)
@@ -1457,13 +1520,13 @@ what it covers. They are stored together as `authorization.provenance` and
 `create --authorization` sets the scope to `unspecified` unless `--scope` is given.
 `create --scope` alone stores nothing.
 
-`update` keeps the value it is not given. It fails with exit 1 when either value would still
+`update` keeps the value it is not given. It fails with exit 6 when either value would still
 be missing, such as `--scope` on a task created with no authorization. `update --correction
 TEXT` appends `{text, at}` to `corrections`, the user's corrections.
 
 Arguments are parsed like every other `agt` command, so a usage error (a missing value, an
 unknown flag or command, a bad `--status`, a `--revision` below 1, no command at all) exits with
-2 and clap's message; other errors exit with 1.
+2 and clap's message; other errors exit with 6.
 
 Task records are one pretty-printed JSON file each in `$XDG_STATE_HOME/agents/tasks/<id>.json`
 (mode 0600, directory 0700), guarded by a `.<id>.flock` file (an advisory lock that goes when the process dies) and a `revision` that every
@@ -1474,8 +1537,7 @@ write must name (record `version` 1). The keys are camelCase, such as `updatedAt
 
 The root `--offline` flag (or `AGT_OFFLINE=1`) keeps agt from running `git fetch`, `git ls-remote`
 and `git push` and from calling `gh` or `glab`. A step that only refreshes is skipped; a command
-whose answer comes from the remote refuses with `offline mode forbids <what>` (exit 1, or 2 for
-`ci`) before it calls anything.
+whose answer comes from the remote refuses with `offline mode forbids <what>` (exit 6) before it calls anything.
 
 | Command | Under `--offline` |
 | --- | --- |
@@ -1485,7 +1547,7 @@ whose answer comes from the remote refuses with `offline mode forbids <what>` (e
 | `branch check` | `--checks pushed` refuses (the remote tip and the PR/MR are the answer, also by default). `--checks landable` weighs the local default branch only and fetches no remote. |
 | `worktree create` | Weighs the local default branch only. A branch with no local branch and no `origin/<branch>` tracking ref refuses unless `--base` is given, since only origin can say whether it exists. Submodules are cloned over no network transport: one whose URL is a local path (including one the main checkout has already registered) is filled, any other is skipped with a `warnings` entry and the hooks still run. |
 | `worktree remove` | Checks as `agt cleanup --only worktrees --offline` does: a tag that no commit elsewhere holds counts as unheld, so removal refuses naming it. |
-| `worktree prepare`, `create --prepare` | Refuse when `mise install` or a lockfile install would run, since those download; `create --prepare` reports the refusal as a failed `prepare` step (exit 1) and still runs the create hooks, and a `--background` setup stays offline. `--hooks`, `--wait` and `--clone-deps` without other installs run. |
+| `worktree prepare`, `create --prepare` | Refuse when `mise install` or a lockfile install would run, since those download; `create --prepare` reports the refusal as a failed `prepare` step (exit 6) and still runs the create hooks, and a `--background` setup stays offline. `--hooks`, `--wait` and `--clone-deps` without other installs run. |
 | `cleanup --only worktrees` | No `ls-remote` for tags and no forge evidence. |
 | `doctor` | Skips the `gh`/`glab` login checks. |
 | `task`, `sessions`, `ps`, `secrets`, `wait`, `worktree list/port/restore` | Local already. `wait` and the worktree hooks run your commands, which agt does not restrict. |
@@ -1532,8 +1594,8 @@ It can also wait for PRs and MRs to merge or close, and watch a PR or MR for the
 It also lists failed checks and failing specs, reads one job's log and retries jobs.
 
 ```sh
-agt ci wait TARGET... [--job NAME... | --merged] [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
-agt ci watch TARGET... [--on KIND,...] [--until WHEN,...] [--timeout SEC] [--interval SEC] [--max-interval SEC] [--remote NAME|HOST/REPO]
+agt ci wait TARGET... [--job NAME... | --merged] [--timeout TIME] [--interval TIME] [--max-interval TIME] [--remote NAME|HOST/REPO]
+agt ci watch TARGET... [--on KIND,...] [--until WHEN,...] [--timeout TIME] [--interval TIME] [--max-interval TIME] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
 agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
 agt ci retry <TARGET> [--failed | --all] [--remote NAME|HOST/REPO]
@@ -1581,8 +1643,7 @@ checks of each under `failed`. A result's `reason` is, for instance, `merged`,
 `required_checks_passed`, `checks_pending`, `check_failed`, `check_cancelled`,
 `manual_action_required`, `required_checks_missing`, `head_changed`, `closed` or `query_error`. Defaults: 3600 seconds, a
 15 second interval doubling up to 120 seconds. A GitHub head whose status check rollup holds no checks at all is `checks_pending` during the first 120 seconds of the wait (right after a push the checks may not exist yet) and `no_required_checks` after; a rollup that has checks but none required waits for all checks and passes or fails from their results. Exit status: 0 all targets passed or merged, 1 a
-target needs action (failed, canceled, skipped or manual, head changed, closed), 2 usage or
-query error, 3 timeout, 130 or 143 after SIGINT or SIGTERM. If a reader closes stdout (`| head -1`), the wait stops at its next event.
+target needs action (failed, canceled, skipped or manual, head changed, closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or SIGTERM. If a reader closes stdout (`| head -1`), the wait stops at its next event.
 It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
 
@@ -1665,7 +1726,7 @@ first poll too. With several targets each must meet it, and a target that did st
 `final` event's reason is `matched` once every target did.
 
 Exit status: 0 every target met `--until` (or a reader closed stdout), 1 a PR or MR closed or merged before
-it met `--until` (the `final` reason is `closed` or `merged`), 2 usage or query error (the reason is
+it met `--until` (the `final` reason is `closed` or `merged`), 6 query error (the reason is
 `query_error`; a failed read is retried like those of `wait`, 5 in a row), 3 timeout, 130 or 143 after SIGINT
 or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are those of `wait`.
 
@@ -1717,7 +1778,7 @@ It keeps tabs and newlines, and turns a lone carriage return into a line break.
 - a Forgejo/Gitea run number and 0-based job index (`RUN/JOB_INDEX` or `RUN JOB_INDEX`)
 - a job id in the current repository's tracker (as for `wait`, `--remote` picks it)
 
-An unknown job exits 2, and a run is not a job. A URL of another shape exits 2 and lists the accepted shapes.
+An unknown job exits 6, and a run is not a job. A URL of another shape exits 2 and lists the accepted shapes.
 
 `retry <TARGET>` prints JSON that names what was retried.
 The target is one of:
@@ -1734,7 +1795,7 @@ agt maps a Forgejo web run number to its API run id first.
 Forgejo cannot rerun only the failed jobs of a run, so `--failed` is refused there and the default reruns the run.
 A job rerun tries `POST .../actions/jobs/{job_id}/rerun` first (Forgejo).
 On a 404 it tries Gitea's `POST .../actions/runs/{run}/jobs/{job_id}/rerun`, where `{run}` is the run's API id.
-If every route answers 404, agt exits 2: the host has no rerun API.
+If every route answers 404, agt exits 6: the host has no rerun API.
 Forgejo and Gitea releases before the rerun API was added lack it.
 
 `--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
@@ -1913,7 +1974,7 @@ The `number` and `url` fields are `null`. `state` is `open` until the branch is 
 
   A gate that still fails after the wait exits 3. The JSON of the PR goes to stdout and each failing gate to stderr. The intent stays, so a rerun, or `auto-merge on`, waits again.
 
-  After the gates passed, a failure is final and exits 1. Examples are a rebase conflict and a refused update.
+  After the gates passed, a failure is final and exits 6. Examples are a rebase conflict and a refused update.
 
   A newer call for the same branch replaces the older one. The older one stops with an error. `auto-merge off` clears the intent and stops the waiter. A waiter whose branch a plain `merge` landed reports the merge and exits 0.
 
@@ -1921,22 +1982,26 @@ The `number` and `url` fields are `null`. `state` is `open` until the branch is 
 
   A lock per key keeps two calls from merging at once. It is the `.flock` file next to the document. The wait goes through the same clock as `agt wait`, so `AGT_NOW` makes it instant.
 
-Failures print `agt: error: ...` and exit 1.
+Failures print the error line and exit 6.
 
 ## Sessions
 
 `agt sessions` reports on Claude Code transcripts (`~/.claude*/projects`)
 and Codex rollouts (`~/.codex/sessions`, `~/.codex/archived_sessions`). Reports are text
-tables; `report --json` prints the cost section as indented JSON with `rows`, `unpriced` and `fast_calls`.
+tables at a terminal.
+Piped, or with `--json`, `report` prints JSON.
+The cost section is indented JSON with `rows`, `unpriced` and `fast_calls`.
+See [Output and errors](#output-and-errors) for several sections.
+`--format table` forces the tables.
 
 ```sh
-agt sessions report [--sections cost,time,tools,cache-gaps,errors,denials,friction,agents,hooks] [--by agent,model] [--gap MIN]
+agt sessions report [--sections cost,time,tools,cache-gaps,errors,denials,friction,agents,hooks] [--by agent,model] [--gap TIME]
                     [--json] [--tsv [--width N]] [FILE...]
 agt sessions search [QUERY | --query TEXT] [--session ID] [--limit N] [--file FILE] [--rebuild]
 ```
 
 `report` prints the first seven sections by default (`agents` and `hooks` only when selected), or the selected sections in the given order. One
-selected section prints without its heading, so `--sections cost --json` is the JSON alone. It
+selected section prints without its heading, so `--sections cost --json` is the JSON alone, indented even when piped. It
 discovers transcripts once and parses each transcript once for the selected reports.
 `cost` is USD by `--by` group (`agent`, `model`, `project`, `session`, `file`, `harness`; one
 session's cost is `--by session`, per-agent totals `--by agent`); `FILE...` prices those
@@ -1954,7 +2019,7 @@ and command (60 characters). A shell command's key skips leading `cd DIR &&`, `e
 `env`, `time`, `nohup`, `command` and `timeout N` steps that a command follows and a `for` or `while` loop's head, and
 adds the subcommand of `git`, `cargo`, `npm`, `mise`, `gh` and similar tools: `Bash:git status`.
 Subagent time also counts in the main agent's `Agent` tool time. `tools` counts tool calls and the share of
-cost their results carry. `--gap` sets the idle minutes of the cache-gaps section. `errors` lists
+cost their results carry. `--gap` sets the idle time of the cache-gaps section (a plain number is minutes). `errors` lists
 tool errors and `denials` permission denials. `friction` lists interrupts, corrections, short
 replies and repeated prompts; `--tsv` prints every user message instead, text cut to `--width`
 (300). `--json` applies to the cost section and `--tsv` to the friction section.
@@ -2063,7 +2128,7 @@ scan or byte limit fields.
 
 ## Ps
 
-`agt ps [--json] [--watch ...]` lists the agents running now, one row each, busy first and then longest in
+`agt ps [--format json|table] [--watch ...]` lists the agents running now, one row each, busy first and then longest in
 their status. A Claude Code session is a record in `~/.claude*/sessions/<pid>.json` (and
 `$CLAUDE_CONFIG_DIR/sessions`) whose pid runs with a matching `procStart`; a stale record or a reused
 pid is not listed. A row has `pid`, `name`, `kind`, `status` as Claude Code wrote it (`busy`, `idle`,
@@ -2087,7 +2152,7 @@ share the directory, or the platform cannot read the process's directory, `sessi
 rollout has no later `task_complete` or `turn_aborted`, else `idle`; `status_secs` counts from
 that event's timestamp (only the file's last 256 KiB is read).
 
-`agt ps --watch [--interval SECS]` polls every `--interval` seconds (default 5) until
+`agt ps --watch [--interval TIME]` polls every `--interval` (default 5s) until
 interrupted and prints one JSON line per event for Claude Code sessions: `blocked` (the session
 has been `waiting` for 60 seconds; once per waiting stretch, with `waiting_for`), `cleared` (a
 blocked session left `waiting`, with `reason` `answered`, or a new waiting stretch replaced the
@@ -2106,7 +2171,7 @@ agt worktree create BRANCH [--base C] [--path P] [--prepare] [--no-hooks] [--bac
 agt worktree create NAME --detach C [--path P] [--prepare] [--no-hooks] [--background]  # no branch, e.g. a review
 agt worktree prepare [PATH] [--clone-deps]  # install dependencies from the lockfiles
 agt worktree prepare --hooks [PATH]  # rerun only the create hooks, no installs (after a failed one)
-agt worktree prepare --wait [PATH] [--timeout SECS]  # wait for the background setup `create --background` started
+agt worktree prepare --wait [PATH] [--timeout TIME]  # wait for the background setup `create --background` started
 agt worktree port [PATH] [--env]            # a stable dev-server port
 agt worktree list [--all-repos]            # this repository's linked worktrees, or every repository under the roots
 agt worktree remove PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)
@@ -2126,13 +2191,13 @@ create = ["npm run build"]   # after `create` makes a new worktree (not a reused
 remove = ["docker compose down"]  # before `remove --yes` or `cleanup --yes` backs the worktree up
 ```
 
-Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 1 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `remove` plan (no `--yes`) lists the commands under `hooks`; `remove --no-hooks` skips them and `agt cleanup --only worktrees` always runs them.
+Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 6 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `remove` plan (no `--yes`) lists the commands under `hooks`; `remove --no-hooks` skips them and `agt cleanup --only worktrees` always runs them.
 
 Repository hooks are gated like `mise trust`: the global hooks always run, but `[worktree.hooks]` in a repository's `.config/agt.toml` run only while that file is trusted. `agt worktree trust [PATH]` (PATH is any checkout, default the current directory) records the main checkout's file with the SHA-256 of its exact bytes in `$XDG_STATE_HOME/agents/worktrees/trust.json` and prints `file`, `sha256`, and the `create` and `remove` commands it trusts; it fails when the file is missing or has no `[worktree.hooks]`. Trust is keyed on the canonical main checkout joined with the literal `.config/agt.toml`; when `.config` or `.config/agt.toml` is a symlink its hooks are untrusted (reported with a `reason`) and `trust` refuses. Any edit untrusts the file. `--remove` forgets it; `--list` prints every trusted file with its hash and `current` (`true`, `false` or `missing`). Trust covers only hooks; other repository keys apply untrusted. An untrusted file's hooks are skipped (the global hooks alone apply, per key) without failing, and the result reports `hooks.untrusted` with `file`, the skipped `create` and `remove` commands, and `next` (a note to ask the user to review the commands, with the quoted trust command), or `reason` when the file cannot be trusted: on `create` (also the background child's report), on `remove` (the plan's `hooks` is `{"remove": [commands], "untrusted": {...}}`, `untrusted` only when present) and on `agt cleanup --only worktrees` plan rows (`hooks.error` when the config or trust file cannot be read; the plan continues).
 
-`agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 1 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
+`agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 6 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
 
-`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout SECS]` (default 270) waits until the setup is done, prints the stored report and exits 1 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
+`create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout TIME]` (default 270) waits until the setup is done, prints the stored report and exits 6 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
 
 `list` prints per worktree its `path`, `branch` (or `detached`), `head`, `locked`, counts of `modified` tracked, `untracked` files and `ignored` paths that are not disposable (removal deletes them; no backup keeps them), `ahead` and `behind` the default branch, and `merged` (HEAD is an ancestor of it) (a worktree on a branch with no commit yet has `unborn: true` and `null` for those three), and `agents`: the live Claude Code sessions whose working directory is inside it, each with `pid`, `name`, `status` and `session` (the sessions `agt ps` lists). The default branch is the one `refs/remotes/origin/HEAD` names, else `main`, else `master`. `--all-repos` scans the roots in `$XDG_CONFIG_HOME/agt/config.toml` (a repository it cannot read becomes an entry of `warnings` and the rest are still listed, as `agt cleanup --only worktrees --all-repos` does); globs and `~` are allowed, and the default is the layout `agt cleanup` assumes:
 
@@ -2278,7 +2343,7 @@ exists and `mise` is on PATH, then one install per lockfile in the root: `packag
 `yarn install --frozen-lockfile`; `bun.lock`/`bun.lockb` `bun install --frozen-lockfile`;
 `uv.lock` `uv sync --frozen`; `poetry.lock` `poetry install`; `Cargo.lock` `cargo fetch --locked`;
 `go.sum` `go mod download`. Each step reports its command, `exit`, `duration_ms` and `log`
-(under `$XDG_CACHE_HOME/agents/output/`); the exit status is 1 when a step fails. Dependency
+(under `$XDG_CACHE_HOME/agents/output/`); the exit status is 6 when a step fails. Dependency
 directories are never symlinked. When a node install (`npm`, `pnpm`, `yarn` or `bun`) fails, its lockfile is byte-identical to the
 main checkout's and the main checkout has a `node_modules`, the step and the report carry
 `clone_available: true`; no other install offers a clone, because a clone copies only
@@ -2297,17 +2362,22 @@ entries whose path no longer exists are dropped on every write. `--env` prints `
 
 ## Secrets
 
-`agt secrets [PATH...] [--staged] [--json]` looks for leaked credentials without ever printing
+`agt secrets [PATH...] [--staged] [--format json|text]` looks for leaked credentials without ever printing
 them. It reads the files `git ls-files -co --exclude-standard` lists (tracked and unignored), or
 only the staged blobs with `--staged`, limited to `PATH`s when given, and skips binary files.
-Output is `path:line rule` per hit, or with `--json` rows of `{path, line, rule}`; the matched
-text is never printed, not even in errors. Rules (one table in `src/secrets/rules.rs`):
+At a terminal (`--format text`), output is `path:line rule` per hit.
+Piped, and with `--json`, it is rows of `{path, line, rule}`.
+The matched text is never printed, not even in errors.
+Rules (one table in `src/secrets/rules.rs`):
 `github-token`, `gitlab-token`, `slack-token`, `aws-key-id`, `private-key`, `jwt` and
 `generic-assignment` (`key`, `token`, `secret` or `password` set to a quoted value of 8 or more characters, or a bare 16+ character token ending the line as in `.env`, `export` and YAML lines; neither
-may be a placeholder, `$VAR`, `${VAR}`, an env var name or `changeme`). A line
-containing `agt-secrets: allow` is skipped. Exit status: 0 clean, 1 on any match, 2 on an error (reported as `agt: error: <message>`), including a `PATH` that does not exist (with `--staged`, one that is not on disk, in the index or in the staged diff).
+may be a placeholder, `$VAR`, `${VAR}`, an env var name or `changeme`).
+A line containing `agt-secrets: allow` is skipped.
+Exit status: 0 clean, 1 on any match, 6 on an error (reported as the error line).
+A `PATH` that does not exist is such an error.
+With `--staged`, so is one that is not on disk, in the index or in the staged diff.
 Files that disappear after listing are skipped. Other filesystem inspection or read errors
-fail the scan with exit status 2 and identify the path.
+fail the scan with exit status 6 and identify the path.
 
 ## Check
 
@@ -2335,8 +2405,8 @@ the retention of the output logs. A hit whose log file no longer exists (for exa
 
 ## Wait
 
-`agt wait [--timeout S] [--interval S] CONDITION` checks `CONDITION` every `--interval` (5)
-seconds. It stops when the condition holds or after `--timeout` (270) seconds. Agents run it in
+`agt wait [--timeout TIME] [--interval TIME] CONDITION` checks `CONDITION` every `--interval` (5s).
+It stops when the condition holds or after `--timeout` (270s). Agents run it in
 the background so they wake within the prompt cache's five minutes to look at a long job. Give exactly one
 condition; the file and process ones are checked in agt, without starting a shell:
 
@@ -2377,8 +2447,8 @@ completions. Regenerate it after upgrading agt.
 
 ## Doctor
 
-`agt doctor [--json]` reports whether this host and repository are set up for agt, one row per
-check (name, `ok`/`warn`/`fail`, detail, fix hint), as a table or, with `--json`,
+`agt doctor [--format json|table]` reports whether this host and repository are set up for agt, one row per
+check (name, `ok`/`warn`/`fail`, detail, fix hint), as a table at a terminal or, piped and with `--json`,
 `{"status", "checks": [...]}`. It is read-only: it writes nothing, reads no credentials (a forge
 login is only the exit status and account name of `gh auth status` / `glab auth status`, or the account `tea logins list` names) and
 makes no forge write. Checks: `git` (>= 2.38), `gh`, `glab`, `tea` (>= 0.13.0, the first with `tea api -d`, which agt needs for request bodies; older is a warning), `mise` and their versions; the
@@ -2397,7 +2467,7 @@ A trailing slash limits a line to directories.
 The scratch-ignore and mise-pin checks are agt conventions, not requirements of git or
 mise: a missing `/.cache/agents/scratch/` ignore is a warning, and the version is compared only
 when mise pins `github:brandonocasey/agt` (no pin is ok). All subprocesses share a
-30-second budget. Exit status: 0 all ok, 1 any fail, 2 only warnings.
+30-second budget. Exit status: 0 all ok or only warnings, 1 any fail.
 
 ## Issues
 

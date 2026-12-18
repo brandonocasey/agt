@@ -10,7 +10,7 @@ use super::trackers::{self, Tracker};
 use super::view::summary;
 use crate::core::clock;
 use crate::core::config;
-use crate::core::error::{Result, fail};
+use crate::core::error::{Result, fail, usage};
 use crate::core::random;
 use crate::core::text::{MAX_TEXT, argument_or_stdin, bounded, within};
 use crate::forge::{self, service};
@@ -116,14 +116,14 @@ fn set_state(
     reason: Option<Reason>,
 ) -> Result<()> {
     if reason.is_some() && matches!(state, State::Open) {
-        return fail("--reason needs --state closed");
+        return usage("--reason needs --state closed");
     }
     let caps = tracker
         .doc
         .forge
         .map(|forge| service::kind(forge).issue_caps);
     if reason.is_some() && caps.is_some_and(|caps| !caps.close_reasons) {
-        return fail("this service takes no close reason");
+        return usage("this service takes no close reason");
     }
     match state {
         State::Open => {
@@ -193,7 +193,7 @@ pub fn edit(store: &Store, filter: Option<&str>, args: &EditArgs) -> Result<Valu
         && args.lists.add_assignees.is_empty()
         && args.remove_assignees.is_empty()
     {
-        return fail(
+        return usage(
             "edit needs a change: --title, --body, --state, --add-label, --remove-label, --add-assignee, --remove-assignee, --parent or --remove-parent",
         );
     }
@@ -265,7 +265,7 @@ fn pr_link(tracker: &Tracker, arg: &str, source: LinkSource) -> Result<PrLink> {
         Some(forge) => forge,
         None => {
             let (Some((host, repo)), Some(forge)) = (pr.location, pr.forge) else {
-                return fail("a local tracker needs a full PR/MR URL");
+                return usage("a local tracker needs a full PR/MR URL");
             };
             let kind = service::kind(forge);
             return Ok(PrLink {
@@ -285,7 +285,7 @@ fn pr_link(tracker: &Tracker, arg: &str, source: LinkSource) -> Result<PrLink> {
     let kind = service::kind(forge);
     let repo = match &pr.location {
         Some((host, _)) if !host.eq_ignore_ascii_case(&doc.host) => {
-            return fail(format!(
+            return usage(format!(
                 "{arg} is on {host}, not on the tracker's host {}",
                 doc.host
             ));
@@ -320,7 +320,7 @@ fn add_pr(issue: &mut Issue, link: PrLink) {
 
 pub fn link(store: &Store, filter: Option<&str>, args: &LinkArgs) -> Result<Value> {
     if args.comment && args.pr.is_none() {
-        return fail("--comment needs --pr");
+        return usage("--comment needs --pr");
     }
     change(store, filter, &args.key, |tracker, issue| {
         match (&args.pr, &args.branch) {
@@ -340,7 +340,7 @@ pub fn link(store: &Store, filter: Option<&str>, args: &LinkArgs) -> Result<Valu
                     branches.push(branch.clone());
                 }
             }
-            _ => return fail("link needs one of --pr, --branch"),
+            _ => return usage("link needs one of --pr, --branch"),
         }
         Ok(())
     })
@@ -364,7 +364,7 @@ pub fn create(
     } else {
         let configured = trackers::configured(destinations, filter)?;
         let [configured] = configured.as_slice() else {
-            return fail(format!(
+            return usage(format!(
                 "several trackers are configured ({}); pass --tracker to say where to create it",
                 trackers::key_list(configured.iter().copied())
             ));

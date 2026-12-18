@@ -67,7 +67,7 @@ impl Local<'_> {
             if waited >= wait_secs || left < Duration::from_secs(POLL_SECS) {
                 return Ok(Outcome::Pending(failing));
             }
-            clock::sleep(POLL_SECS);
+            clock::sleep(Duration::from_secs(POLL_SECS));
             waited += POLL_SECS;
         }
     }

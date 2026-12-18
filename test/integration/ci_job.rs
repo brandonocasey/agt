@@ -226,21 +226,21 @@ fn log_of_an_unknown_job_exits_2_and_says_so() {
         "glab: 404 Not Found (HTTP 404)",
     );
     let output = ci(&env, &["log", GITLAB_JOB]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output
             .stderr_text()
-            .contains("job 9 was not found in gitlab.example.test/group/sub/project"),
+            .contains("job 9 not found in gitlab.example.test/group/sub/project"),
         "{}",
         output.stderr_text()
     );
     env.fail_call_with(&strs(&gh_raw(GITHUB_LOG)), "gh: Not Found (HTTP 404)");
     let output = ci(&env, &["log", GITHUB_JOB]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output
             .stderr_text()
-            .contains("job 9 was not found in github.com/owner/repo (or has no log)"),
+            .contains("job 9 not found in github.com/owner/repo (or has no log)"),
         "{}",
         output.stderr_text()
     );
@@ -501,7 +501,7 @@ fn retry_is_refused_offline_without_a_call() {
             .output()
             .unwrap();
         for output in [flag, var] {
-            assert_eq!(output.status.code(), Some(2), "{target}");
+            assert_eq!(output.status.code(), Some(6), "{target}");
             assert!(
                 output.stderr_text().contains("offline mode forbids agt ci"),
                 "{target}"
@@ -524,7 +524,7 @@ fn retry_is_refused_when_push_is_explicitly_off_and_nothing_is_sent() {
         let env = in_repo(origin);
         env.write_config("[pull_requests]\npush = \"off\"\n");
         let output = ci(&env, &["retry", target]);
-        assert_eq!(output.status.code(), Some(2), "{target}");
+        assert_eq!(output.status.code(), Some(6), "{target}");
         assert!(
             output.stderr_text().contains("refused: push is off for"),
             "{}",
@@ -554,7 +554,7 @@ fn retry_outside_a_repository_follows_the_global_push_setting() {
     assert!(retry(&env).status.success());
     env.write_config("[pull_requests]\npush = \"off\"\n");
     let output = retry(&env);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output
             .stderr_text()
@@ -571,11 +571,11 @@ fn retry_of_an_unknown_job_exits_2() {
         "gh: Not Found (HTTP 404)",
     );
     let output = ci(&env, &["retry", GITHUB_JOB]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output
             .stderr_text()
-            .contains("job 9 was not found in github.com/owner/repo"),
+            .contains("job 9 not found in github.com/owner/repo"),
         "{}",
         output.stderr_text()
     );
@@ -700,11 +700,11 @@ fn retry_of_an_unknown_forgejo_run_exits_2_and_posts_nothing() {
     forgejo::logins(&env);
     forgejo_runs(&env);
     let output = ci(&env, &["retry", "99/0"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output
             .stderr_text()
-            .contains("run 99 job 0 was not found in codeberg.org/o/r"),
+            .contains("run 99 job 0 not found in codeberg.org/o/r"),
         "{}",
         output.stderr_text()
     );
@@ -771,7 +771,7 @@ fn retry_names_a_missing_rerun_api_when_every_forgejo_route_answers_404() {
     }
     for target in ["4/1", "8071", "https://codeberg.org/o/r/actions/runs/4"] {
         let output = ci(&env, &["retry", target]);
-        assert_eq!(output.status.code(), Some(2), "{target}");
+        assert_eq!(output.status.code(), Some(6), "{target}");
         let stderr = output.stderr_text();
         assert!(
             stderr.contains("has no API to rerun")

@@ -37,7 +37,10 @@ fn deadline() -> Option<(Instant, Duration)> {
 }
 
 fn timed_out(name: &str, limit: Duration) -> TransportError {
-    TransportError::new(format!("{name} timed out after {limit:?}"))
+    TransportError {
+        timed_out: true,
+        ..TransportError::new(format!("{name} timed out after {limit:?}"))
+    }
 }
 
 /// A CLI process: `gh`, `glab` or `tea` with its environment.
@@ -148,6 +151,7 @@ impl Cli {
                     args.first().copied().unwrap_or_default(),
                     stderr.trim()
                 ),
+                timed_out: false,
             }));
         }
         captured.input.map_err(ctx(format!("write to {name}")))?;
