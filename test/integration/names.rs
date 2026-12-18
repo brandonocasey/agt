@@ -474,3 +474,115 @@ fn cleanup_kind_splits_commas_and_repeats_the_same_way() {
         assert!(!stderr.contains("reviews,bogus"), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn issue_old_label_and_assignee_names_and_comma_removals() {
+    let env = Env::new();
+    let made = json(
+        &env,
+        &[
+            "issue",
+            "create",
+            "--title",
+            "t",
+            "--label",
+            "a,b",
+            "--label",
+            "c",
+            "--assignee",
+            "x,y",
+        ],
+    );
+    assert_eq!(made["labels"], serde_json::json!(["a", "b", "c"]));
+    assert_eq!(made["assignees"], serde_json::json!(["x", "y"]));
+    let key = made["key"].as_str().unwrap();
+    let edited = json(
+        &env,
+        &[
+            "issue",
+            "edit",
+            key,
+            "--remove-label",
+            "a,b",
+            "--remove-assignee",
+            "x",
+        ],
+    );
+    assert_eq!(edited["labels"], serde_json::json!(["c"]));
+    assert_eq!(edited["assignees"], serde_json::json!(["y"]));
+}
+
+#[test]
+fn enum_list_flags_split_commas_and_repeats_the_same_way() {
+    let env = Env::new();
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        (
+            "bogus",
+            &["ci", "watch", "1", "--on", "comment,bogus"],
+            &["ci", "watch", "1", "--on", "comment", "--on", "bogus"],
+        ),
+        (
+            "bogus",
+            &["ci", "watch", "1", "--until", "merged,bogus"],
+            &["ci", "watch", "1", "--until", "merged", "--until", "bogus"],
+        ),
+        (
+            "bogus",
+            &["branch", "check", "--checks", "pushed,bogus"],
+            &["branch", "check", "--checks", "pushed", "--checks", "bogus"],
+        ),
+    ];
+    for (bad, joined, repeated) in cases {
+        for args in [joined, repeated] {
+            let output = run(&env, args);
+            let stderr = output.stderr_text();
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+            assert!(stderr.contains(bad), "{args:?}: {stderr}");
+            assert!(!stderr.contains(&format!(",{bad}")), "{args:?}: {stderr}");
+        }
+    }
+}
+
+#[test]
+fn sessions_report_sections_and_by_take_commas_and_repeats() {
+    let env = Env::new();
+    for args in [
+        ["--sections", "cost,time"].as_slice(),
+        ["--sections", "cost", "--sections", "time"].as_slice(),
+    ] {
+        let mut all = vec!["sessions", "report", "--project", "no-such-project"];
+        all.extend(args);
+        let output = run(&env, &all);
+        assert!(output.status.success(), "{all:?}: {}", output.stderr_text());
+    }
+    let bad = run(&env, &["sessions", "report", "--sections", "cost,bogus"]);
+    assert_eq!(bad.status.code(), Some(2), "{}", bad.stderr_text());
+}
+
+#[test]
+fn review_pass_start_since_is_the_old_base_and_cover_takes_commas() {
+    for flag in ["--since", "--base"] {
+        let env = Env::with_branch();
+        let base = env.git(&["rev-parse", "HEAD"]);
+        env.write("a.txt", "A\n");
+        let a = env.commit_all("A");
+        env.write("a.txt", "A\nB\n");
+        let b = env.commit_all("B");
+        let covered = format!("{a},{b}");
+        let started = env.run(&[
+            "pass",
+            "start",
+            "--kind",
+            "full",
+            flag,
+            base.trim(),
+            "--cover",
+            &covered,
+        ]);
+        let run = started["run"].as_str().unwrap().to_owned();
+        env.run(&["pass", "end", "--run", &run, "--pass", "c1p0"]);
+        env.run(&["run", "end", "--run", &run]);
+        let status = env.run(&["status"]);
+        assert_eq!(status["last_reviewed_head"], b, "{flag}: {status}");
+    }
+}
