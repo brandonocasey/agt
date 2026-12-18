@@ -18,7 +18,8 @@ use crate::git::LogEntry;
 use crate::review::cli::ReportArgs;
 use crate::store::model::{Check, Forge, Outcome, Resolution, Target, TargetKind, Thread};
 
-use super::status::{brief_status, earlier_versions, status};
+use super::run::check_review_name;
+use super::status::{brief_status, earlier_versions, review_entry, status};
 use super::{Ctx, qa};
 
 const SUMMARY_WIDTH: usize = 100;
@@ -85,13 +86,26 @@ pub(super) fn reselect(ctx: &mut Ctx, report: &ReportArgs) -> Result<()> {
     ctx.resolve_name(name)
 }
 
+/// What a status report evaluates and how much it prints.
+#[derive(Default)]
+pub(super) struct Shown<'a> {
+    pub(super) head: Option<&'a str>,
+    pub(super) full: bool,
+    /// Print only this review's entry.
+    pub(super) review: Option<&'a str>,
+}
+
 pub(super) fn run(
     ctx: &mut Ctx,
     report: &ReportArgs,
     section: Section,
-    head: Option<&str>,
-    full: bool,
+    shown: Shown,
 ) -> Result<Output> {
+    let Shown { head, full, review } = shown;
+    if let Some(name) = review {
+        check_review_name(name)?;
+        return Ok(Output::Json(review_entry(ctx, head, name)?));
+    }
     let text = !report.json && std::io::stdout().is_terminal();
     if report.all {
         let summary = summary(ctx, section)?;

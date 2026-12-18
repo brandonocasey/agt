@@ -10,7 +10,7 @@ use crate::support::forge::gitlab::{self, Gitlab};
 use crate::support::forge::{Call, Comment, FakeService, Remote};
 use crate::support::scenario::{
     PUBLISH, Review, Setup, assert_never_posted, count_calls, end_first_pass, ids, kinds, open_ids,
-    sent, thread, write_starting, write_text, writes_for,
+    sent, start_pass, thread, write_starting, write_text, writes_for,
 };
 use crate::support::{Env, OutputText, args, executable, fixture, numbered, strs};
 
@@ -986,9 +986,8 @@ fn github_unreviewed_commits_head_the_summary_when_nothing_is_open() {
     );
 }
 
-/// A commit a later pass covers with `--cover` is not named as not reviewed.
-#[test]
-fn github_covered_commit_is_not_named_as_not_reviewed() {
+/// The dry-run summary after a second run reads one more commit; `more` runs before it ends.
+fn summary_after_a_later_pass(review: &[&str], more: impl Fn(&Env, &str)) -> (String, String) {
     let svc = Github::new();
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
@@ -998,25 +997,96 @@ fn github_covered_commit_is_not_named_as_not_reviewed() {
     svc.link(&setup);
     env.write("b.txt", "b\n");
     let later = env.commit_all("later");
-    let covering = env.run(&[
+    let mut start = vec![
         "pass", "start", "--kind", "full", "--base", &later, "--cover", &later,
-    ]);
+    ];
+    start.extend(review);
+    let started = env.run(&start);
     let (run, pass) = (
-        covering["run"].as_str().unwrap(),
-        covering["pass"]["id"].as_str().unwrap(),
+        started["run"].as_str().unwrap(),
+        started["pass"]["id"].as_str().unwrap(),
     );
     env.run(&["pass", "end", "--run", run, "--pass", pass]);
+    more(env, run);
     env.run(&["run", "end", "--run", run]);
     let pushed = Setup {
-        head: later,
+        head: later.clone(),
         ..setup
     };
     svc.sync(&pushed, &Remote::new());
     let env = &pushed.env;
     env.pull(&["sync", "--pr", "42"]);
     let dry = env.run(&["publish", "--pr", "42", "--dry-run"]);
-    let summary = write_text(&dry, "body", "review-record");
+    (later, write_text(&dry, "body", "review-record").to_owned())
+}
+
+/// A commit a later pass covers with `--cover` is not named as not reviewed.
+#[test]
+fn github_covered_commit_is_not_named_as_not_reviewed() {
+    let (_, summary) = summary_after_a_later_pass(&[], |_, _| {});
     assert!(!summary.contains("Not reviewed"), "{summary}");
+}
+
+/// A pass of another review does not make a commit reviewed in the published summary.
+#[test]
+fn github_a_commit_only_a_named_pass_read_is_named_as_not_reviewed() {
+    let (later, summary) = summary_after_a_later_pass(&["--review", "writing"], |_, _| {});
+    assert!(
+        summary.contains(&format!("Not reviewed: `{}`", &later[..7])),
+        "{summary}"
+    );
+}
+
+/// The footer names the reviewers of code passes only.
+#[test]
+fn github_the_footer_leaves_out_the_reviewers_of_a_named_pass() {
+    let (_, summary) = summary_after_a_later_pass(&[], |env, run| {
+        let named = env.run_stdin(
+            &[
+                "pass",
+                "start",
+                "--run",
+                run,
+                "--kind",
+                "full",
+                "--review",
+                "writing",
+                "--reviewers",
+                "-",
+            ],
+            r#"[{"model":"m2","effort":"xhigh","harness":"claude-code"}]"#,
+        );
+        let pass = named["pass"]["id"].as_str().unwrap();
+        env.run(&["pass", "end", "--run", run, "--pass", pass]);
+    });
+    assert!(summary.contains("m1"), "{summary}");
+    assert!(!summary.contains("m2"), "{summary}");
+}
+
+/// A run holding only passes of another review is not a code review to publish.
+#[test]
+fn github_a_run_of_only_named_passes_publishes_no_review_summary() {
+    let svc = Github::new();
+    let env = Env::with_branch();
+    env.git(&["remote", "add", "origin", svc.origin()]);
+    env.write("a.txt", &numbered(10, &[(3, "three")]));
+    let head = env.commit_all("change");
+    let base = env.git(&["rev-parse", "main"]);
+    let run = start_pass(&env, PUBLISH.reviewers, &["--review", "writing"]);
+    end_first_pass(&env, &run, "[]");
+    let setup = Setup {
+        env,
+        run,
+        head,
+        base,
+    };
+    svc.link(&setup);
+    svc.sync(&setup, &Remote::new());
+    let env = &setup.env;
+    env.pull(&["sync", "--pr", "42"]);
+    let dry = env.run(&["publish", "--pr", "42", "--dry-run"]);
+    let published = dry.to_string();
+    assert!(!published.contains("review-record"), "{published}");
 }
 
 /// A response lost after a review with body comments landed leaves them unclaimed, unless each

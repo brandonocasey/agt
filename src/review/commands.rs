@@ -40,7 +40,7 @@ use self::edit::{delete, edit};
 use self::findings::{comment, finding_kill, reply, resolve};
 pub use self::gate::branch_review;
 pub use self::qa::run_qa;
-use self::report::Section;
+use self::report::{Section, Shown};
 use self::run::{PassMeta, pass_abort, pass_dry_run, pass_end, pass_start, run_end, run_start};
 use self::status::{brief_status, status};
 use self::view::{list, show};
@@ -219,12 +219,14 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     risk,
                     implementer,
                     issue,
+                    review,
                     cover,
                     dry_run,
                     ..
                 },
         } if dry_run => {
             let meta = PassMeta::new(task_type, risk, implementer)?
+                .with_review(review)?
                 .with_issue(&ctx, issue.as_deref())?
                 .with_cover(&ctx, &cover, head.as_deref())?
                 .with_reviewers(reviewers.as_deref())?;
@@ -249,11 +251,13 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                     risk,
                     implementer,
                     issue,
+                    review,
                     cover,
                     dry_run: _,
                 },
         } => {
             let meta = PassMeta::new(task_type, risk, implementer)?
+                .with_review(review)?
                 .with_issue(&ctx, issue.as_deref())?
                 .with_cover(&ctx, &cover, head.as_deref())?
                 .with_reviewers(reviewers.as_deref())?;
@@ -314,8 +318,23 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         Command::List(args) => return list(&ctx, &args),
         Command::Show { id } => show(&ctx, &id)?,
         Command::Status(StatusArgs {
-            head, full, report, ..
-        }) => return report::run(&mut ctx, &report, section, head.as_deref(), full),
+            head,
+            full,
+            review,
+            report,
+            ..
+        }) => {
+            return report::run(
+                &mut ctx,
+                &report,
+                section,
+                Shown {
+                    head: head.as_deref(),
+                    full,
+                    review: review.as_deref(),
+                },
+            );
+        }
         Command::Sync { pr, remote } => sync::sync_command(&ctx, pr.as_deref(), remote.as_deref())?,
         Command::Publish {
             dry_run,

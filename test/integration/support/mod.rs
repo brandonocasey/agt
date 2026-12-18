@@ -533,10 +533,14 @@ impl Env {
 
     /// Starts a run with one reviewer, runs one full pass and returns the run id.
     pub fn review(&self, kind: &str) -> String {
-        let started = self.run_stdin(
-            &["pass", "start", "--kind", kind, "--reviewers", "-"],
-            REVIEWERS,
-        );
+        self.review_named(kind, &[])
+    }
+
+    /// Like [`Env::review`], with `extra` flags on `pass start` such as `--review writing`.
+    pub fn review_named(&self, kind: &str, extra: &[&str]) -> String {
+        let mut args = vec!["pass", "start", "--kind", kind, "--reviewers", "-"];
+        args.extend(extra);
+        let started = self.run_stdin(&args, REVIEWERS);
         let run = started["run"].as_str().unwrap().to_owned();
         let id = started["pass"]["id"].as_str().unwrap().to_owned();
         self.run(&["pass", "end", "--run", &run, "--pass", &id]);

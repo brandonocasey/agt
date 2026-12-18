@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::core::error::Result;
 use crate::git::{CommitInfo, LogEntry, Repo};
 use crate::review::commands::walked_patch_ids;
-use crate::store::model::{CommitPatch, Pass, PassKind, Target};
+use crate::store::model::{CommitPatch, Pass, PassKind, Run, Target};
 
 /// Where a commit's mark came from: a pass of a run, or (no pass) a run's repair.
 #[derive(Clone, Copy)]
@@ -163,94 +163,106 @@ pub(super) struct Covered<'a> {
     pub(super) matched: Vec<&'static str>,
 }
 
-/// Ended passes of `targets` whose reviewed state matches `tree`, the whole-range patch-id or
-/// the head commit's patch-id.
+/// A run holding ended passes of one review, with those passes.
+pub(super) struct EndedRun<'a> {
+    pub(super) target: &'a Target,
+    pub(super) run: &'a Run,
+    pub(super) passes: Vec<&'a Pass>,
+}
+
+/// Runs of `targets` with an ended pass of `review`, where every count of it starts.
+pub(super) fn ended_runs<'a>(targets: &[&'a Target], review: &str) -> Vec<EndedRun<'a>> {
+    targets
+        .iter()
+        .flat_map(|target| target.runs.iter().map(move |run| (*target, run)))
+        .filter_map(|(target, run)| {
+            let passes: Vec<&Pass> = run
+                .passes
+                .iter()
+                .filter(|pass| pass.ended_at.is_some() && pass.is_review(review))
+                .collect();
+            (!passes.is_empty()).then_some(EndedRun {
+                target,
+                run,
+                passes,
+            })
+        })
+        .collect()
+}
+
+/// Passes of `runs` whose reviewed state matches `tree`, the range patch-id, or the head's
+/// patch-id.
 pub(super) fn coverage<'a>(
-    targets: &[&'a Target],
+    runs: &[EndedRun<'a>],
     tree: &str,
     range_patch_id: Option<&str>,
     head_patch_id: Option<&str>,
 ) -> Vec<Covered<'a>> {
     let mut covered = Vec::new();
-    for target in targets {
-        for run in &target.runs {
-            // A partial pass reviewed only its delta, so it covers commits, never the whole
-            // head.
-            for pass in run
-                .passes
-                .iter()
-                .filter(|pass| pass.ended_at.is_some() && !pass.partial)
+    for ended in runs {
+        // A partial pass reviewed only its delta, so it covers commits, never the whole head.
+        for pass in ended.passes.iter().copied().filter(|pass| !pass.partial) {
+            let mut matched = Vec::new();
+            if pass.tree == tree {
+                matched.push("tree");
+            }
+            if range_patch_id.is_some() && pass.range_patch_id.as_deref() == range_patch_id {
+                matched.push("range-patch-id");
+            }
+            // Only a one-commit head may match by its own patch-id; other heads pass no id.
+            // Such a match covers the pass's whole range only.
+            // A matching last commit says nothing about rewritten earlier ones.
+            if let Some(id) = head_patch_id
+                && pass.range_patch_id.as_deref() == Some(id)
             {
-                let mut matched = Vec::new();
-                if pass.tree == tree {
-                    matched.push("tree");
-                }
-                if range_patch_id.is_some() && pass.range_patch_id.as_deref() == range_patch_id {
-                    matched.push("range-patch-id");
-                }
-                // Only a one-commit head (the caller passes no id otherwise) may match by its
-                // own patch-id, and only the pass's whole range: a matching last commit says
-                // nothing about rewritten earlier ones.
-                if let Some(id) = head_patch_id
-                    && pass.range_patch_id.as_deref() == Some(id)
-                {
-                    matched.push("head-patch-id");
-                }
-                if !matched.is_empty() {
-                    covered.push(Covered {
-                        target: &target.key,
-                        run: &run.id,
-                        pass,
-                        matched,
-                    });
-                }
+                matched.push("head-patch-id");
+            }
+            if !matched.is_empty() {
+                covered.push(Covered {
+                    target: &ended.target.key,
+                    run: &ended.run.id,
+                    pass,
+                    matched,
+                });
             }
         }
     }
     covered
 }
 
-/// The passes whose range holds each changed merge: a merge is reviewed once an ended pass of
-/// any target of the repository started after its first parent's history and ended at a head
-/// containing it (`base..head`). Ancestors of a reviewed head, tree matches and repairs do not
-/// count. A merge no pass holds is absent.
+/// A merge is reviewed once an ended pass in `runs` covers it.
 pub(super) fn merge_origins<'a, 'h>(
     repo: &Repo,
     merges: &[&'h LogEntry],
-    targets: &[&'a Target],
+    runs: &[EndedRun<'a>],
 ) -> Result<HashMap<&'h str, Vec<Origin<'a>>>> {
     let mut found: HashMap<&'h str, Vec<Origin<'a>>> = HashMap::new();
     if merges.is_empty() {
         return Ok(found);
     }
     let mut revs: Vec<&str> = Vec::new();
-    for pass in targets
-        .iter()
-        .flat_map(|target| &target.runs)
-        .flat_map(|run| &run.passes)
-        .filter(|pass| pass.ended_at.is_some())
-    {
+    for pass in runs.iter().flat_map(|ended| &ended.passes) {
         revs.push(&pass.head);
         revs.extend(pass.base.as_deref());
     }
     let known = repo.commit_ids(&revs)?;
-    for target in targets {
-        for run in &target.runs {
-            for pass in run.passes.iter().filter(|pass| pass.ended_at.is_some()) {
-                let ends_known = iter::once(pass.head.as_str())
-                    .chain(pass.base.as_deref())
-                    .all(|rev| known.contains_key(rev));
-                if !ends_known {
-                    continue;
-                }
-                let inside = repo.merges(pass.base.as_deref(), &pass.head)?;
-                for merge in merges.iter().filter(|merge| inside.contains(&merge.sha)) {
-                    found.entry(merge.sha.as_str()).or_default().push(Origin {
-                        target: &target.key,
-                        run: &run.id,
-                        pass: Some(pass),
-                    });
-                }
+    for ended in runs {
+        for pass in ended.passes.iter().copied() {
+            let ends_known = iter::once(pass.head.as_str())
+                .chain(pass.base.as_deref())
+                .all(|rev| known.contains_key(rev));
+            if !ends_known {
+                continue;
+            }
+            // A pass covers a merge only if the merge lies in its `base..head` range.
+            // Ancestors of a reviewed head, tree matches and repairs do not count.
+            let inside = repo.merges(pass.base.as_deref(), &pass.head)?;
+            for merge in merges.iter().filter(|merge| inside.contains(&merge.sha)) {
+                found.entry(merge.sha.as_str()).or_default().push(Origin {
+                    target: &ended.target.key,
+                    run: &ended.run.id,
+                    pass: Some(pass),
+                });
             }
         }
     }

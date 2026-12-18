@@ -10,8 +10,8 @@ use crate::core::harness::Identity;
 use crate::core::local::read_source;
 use crate::git::CommitInfo;
 use crate::store::model::{
-    Author, CommitPatch, Pass, PassKind, Reveal, Reviewer, Risk, RoleUsage, Run, Target, TaskType,
-    Thread,
+    Author, CODE_REVIEW, CommitPatch, Pass, PassKind, Reveal, Reviewer, Risk, RoleUsage, Run,
+    Target, TaskType, Thread,
 };
 
 use super::findings::{FindingInput, add_findings, issue_key, link_review, parse_findings};
@@ -110,7 +110,16 @@ pub(super) fn run_end(
 /// The commits after the run's last reviewed commit, which `run end` records as repaired.
 /// After a rebase, patch-id finds that commit; with no match, nothing is recorded and a warning says why.
 fn repaired_commits(ctx: &Ctx, scope: &Scope, run: &Run) -> Result<Vec<CommitPatch>> {
-    let Some(last_pass) = run.passes.last() else {
+    // The last `code` pass decides what counts as repaired for `code`.
+    // Passes of other reviews never change it.
+    // A run with no `code` pass measures from its own last pass.
+    let last_pass = run
+        .passes
+        .iter()
+        .rev()
+        .find(|pass| pass.is_review(CODE_REVIEW))
+        .or(run.passes.last());
+    let Some(last_pass) = last_pass else {
         return Ok(Vec::new());
     };
     if ctx.repo.is_ancestor(&last_pass.head, &scope.head)? {
@@ -123,6 +132,7 @@ fn repaired_commits(ctx: &Ctx, scope: &Scope, run: &Run) -> Result<Vec<CommitPat
         .passes
         .iter()
         .rev()
+        .filter(|pass| pass.review == last_pass.review)
         .find_map(|pass| pass.commits.last())
         .and_then(|commit| commit.patch_id.as_deref());
     let current = ctx
@@ -183,10 +193,20 @@ pub(super) const FIX_REVIEWER: &str = "fix";
 
 /// Whether `id` is a reviewer id: a lowercase letter, then lowercase letters, digits or
 /// hyphens. A dot is not allowed, since it separates a finding id's parts.
-fn is_reviewer_id(id: &str) -> bool {
+pub(super) fn is_reviewer_id(id: &str) -> bool {
     let mut chars = id.chars();
     chars.next().is_some_and(|first| first.is_ascii_lowercase())
         && chars.all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '-')
+}
+
+/// Fails unless `name` is a review name: shaped like a reviewer id.
+pub(super) fn check_review_name(name: &str) -> Result<()> {
+    if is_reviewer_id(name) {
+        return Ok(());
+    }
+    fail(format!(
+        "review name must be lowercase letters, digits and hyphens, starting with a letter, such as code or writing: {name:?}"
+    ))
 }
 
 pub(super) fn reviewer_number(id: &str) -> Option<u32> {
@@ -256,6 +276,7 @@ fn assign_reviewers(passes: &[Pass], inputs: Vec<ReviewerInput>) -> Result<Vec<R
 
 /// What a pass about to start records, computed before anything is written.
 struct Plan {
+    review: String,
     scope: Scope,
     commit: Option<String>,
     tree: String,
@@ -273,6 +294,7 @@ fn plan(
     kind: PassKind,
     base: Option<&str>,
     head: Option<&str>,
+    review: &str,
 ) -> Result<Plan> {
     let scope = ctx.scope_at(head)?;
     let (commit, tree) = ctx.reviewed_state(&scope)?;
@@ -281,7 +303,7 @@ fn plan(
             .runs
             .iter()
             .find(|run| Some(run.id.as_str()) == run_id)
-            .and_then(|run| run.passes.last())
+            .and_then(|run| run.passes.iter().rev().find(|pass| pass.is_review(review)))
     });
     let previous_head = previous.map(|pass| pass.head.clone());
     let base = match (base, kind) {
@@ -308,6 +330,7 @@ fn plan(
         _ => None,
     };
     Ok(Plan {
+        review: review.to_owned(),
         scope,
         commit,
         tree,
@@ -328,6 +351,7 @@ fn overlap(ctx: &Ctx, plan: &Plan, run_id: Option<&str>, kind: PassKind) -> Resu
             scope: &plan.scope,
             run: run_id,
             kind,
+            review: &plan.review,
             range_base: plan.range_base.as_deref(),
             base: plan.base.as_deref(),
             commits: &plan.commits,
@@ -375,7 +399,7 @@ pub(super) fn pass_dry_run(
     if run_id.is_none() {
         meta.check_reviewers(&[])?;
     }
-    let plan = plan(ctx, run_id, kind, base, head)?;
+    let plan = plan(ctx, run_id, kind, base, head, &meta.review)?;
     if let Some(run_id) = run_id {
         ctx.check_first(&plan.scope, |target| check_pass_start(target, run_id, meta))?;
     }
@@ -407,6 +431,8 @@ pub(super) struct PassMeta {
     reviewers: Vec<ReviewerInput>,
     /// The commits `--cover` named, once `with_cover` resolved them.
     covered: Vec<CommitPatch>,
+    /// The review the pass belongs to, once `with_review` checked it.
+    review: String,
 }
 
 impl PassMeta {
@@ -422,7 +448,17 @@ impl PassMeta {
             issue: None,
             reviewers: Vec::new(),
             covered: Vec::new(),
+            review: CODE_REVIEW.to_owned(),
         })
+    }
+
+    /// Reads `--review`; a bad name fails before anything is written.
+    pub(super) fn with_review(mut self, name: Option<String>) -> Result<Self> {
+        if let Some(name) = name {
+            check_review_name(&name)?;
+            self.review = name;
+        }
+        Ok(self)
     }
 
     /// Reads `--reviewers`; a bad file fails before anything is written.
@@ -588,7 +624,7 @@ pub(super) fn pass_start(
     head: Option<&str>,
     meta: &PassMeta,
 ) -> Result<Value> {
-    let plan = plan(ctx, Some(run_id), kind, base, head)?;
+    let plan = plan(ctx, Some(run_id), kind, base, head, &meta.review)?;
     let already_reviewed = overlap(ctx, &plan, Some(run_id), kind)?;
     let Plan {
         scope,
@@ -606,8 +642,19 @@ pub(super) fn pass_start(
         let run = find_run_mut(target, run_id)?;
         check_startable(run, run_id)?;
         meta.apply(run, run_id)?;
-        let (cycle, number) = match (kind, run.passes.last()) {
-            (PassKind::Full, last) => (last.map_or(0, |pass| pass.cycle) + 1, 0),
+        // A full pass opens a cycle after the run's highest cycle.
+        // A fix-check or reveal joins the latest cycle of its own review.
+        // A pass of another review never moves it.
+        let last_of_review = run
+            .passes
+            .iter()
+            .rev()
+            .find(|pass| pass.is_review(&meta.review));
+        let (cycle, number) = match (kind, last_of_review) {
+            (PassKind::Full, _) => (
+                run.passes.iter().map(|pass| pass.cycle).max().unwrap_or(0) + 1,
+                0,
+            ),
             (_, Some(last)) => {
                 let number = run
                     .passes
@@ -618,7 +665,12 @@ pub(super) fn pass_start(
                     .unwrap_or(0);
                 (last.cycle, number + 1)
             }
-            (_, None) => return fail("a fix-check or reveal pass needs a full pass first"),
+            (_, None) => {
+                return fail(format!(
+                    "a fix-check or reveal pass needs a full pass of the {} review first",
+                    meta.review
+                ));
+            }
         };
         let reviewers = assign_reviewers(&run.passes, meta.reviewers.clone())?;
         let pass = Pass {
@@ -642,6 +694,7 @@ pub(super) fn pass_start(
             major_found: false,
             killed: Vec::new(),
             risk: meta.risk,
+            review: meta.review.clone(),
         };
         run.passes.push(pass.clone());
         Ok(pass)
