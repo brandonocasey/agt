@@ -110,8 +110,9 @@ pub(super) fn run_end(
 /// The commits after the run's last reviewed commit, which `run end` records as repaired.
 /// After a rebase, patch-id finds that commit; with no match, nothing is recorded and a warning says why.
 fn repaired_commits(ctx: &Ctx, scope: &Scope, run: &Run) -> Result<Vec<CommitPatch>> {
-    // The last `code` pass, so a pass of another review never changes what counts as repaired for
-    // `code`; a run with no `code` pass measures from its own last pass.
+    // The last `code` pass decides what counts as repaired for `code`.
+    // Passes of other reviews never change it.
+    // A run with no `code` pass measures from its own last pass.
     let last_pass = run
         .passes
         .iter()
@@ -641,8 +642,9 @@ pub(super) fn pass_start(
         let run = find_run_mut(target, run_id)?;
         check_startable(run, run_id)?;
         meta.apply(run, run_id)?;
-        // A full pass opens a cycle after the highest cycle of the run; a fix-check or reveal joins the latest cycle
-        // of its own review, so a pass of another review never moves it.
+        // A full pass opens a cycle after the run's highest cycle.
+        // A fix-check or reveal joins the latest cycle of its own review.
+        // A pass of another review never moves it.
         let last_of_review = run
             .passes
             .iter()

@@ -170,8 +170,7 @@ pub(super) struct EndedRun<'a> {
     pub(super) passes: Vec<&'a Pass>,
 }
 
-/// The runs of `targets` with an ended pass of the review `review`. Every count of a review
-/// starts here, so a pass of another review never reaches it.
+/// Runs of `targets` with an ended pass of `review`, where every count of it starts.
 pub(super) fn ended_runs<'a>(targets: &[&'a Target], review: &str) -> Vec<EndedRun<'a>> {
     targets
         .iter()
@@ -191,8 +190,8 @@ pub(super) fn ended_runs<'a>(targets: &[&'a Target], review: &str) -> Vec<EndedR
         .collect()
 }
 
-/// The passes of `runs` whose reviewed state matches `tree`, the whole-range patch-id or the
-/// head commit's patch-id.
+/// Passes of `runs` whose reviewed state matches `tree`, the range patch-id, or the head's
+/// patch-id.
 pub(super) fn coverage<'a>(
     runs: &[EndedRun<'a>],
     tree: &str,
@@ -210,9 +209,9 @@ pub(super) fn coverage<'a>(
             if range_patch_id.is_some() && pass.range_patch_id.as_deref() == range_patch_id {
                 matched.push("range-patch-id");
             }
-            // Only a one-commit head (the caller passes no id otherwise) may match by its
-            // own patch-id, and only the pass's whole range: a matching last commit says
-            // nothing about rewritten earlier ones.
+            // Only a one-commit head may match by its own patch-id; other heads pass no id.
+            // Such a match covers the pass's whole range only.
+            // A matching last commit says nothing about rewritten earlier ones.
             if let Some(id) = head_patch_id
                 && pass.range_patch_id.as_deref() == Some(id)
             {
@@ -231,10 +230,7 @@ pub(super) fn coverage<'a>(
     covered
 }
 
-/// The passes whose range holds each changed merge: a merge is reviewed once an ended pass in
-/// `runs` (any target of the repository) started after its first parent's history and ended at
-/// a head containing it (`base..head`). Ancestors of a reviewed head, tree matches and repairs
-/// do not count. A merge no pass holds is absent.
+/// A merge is reviewed once an ended pass in `runs` covers it.
 pub(super) fn merge_origins<'a, 'h>(
     repo: &Repo,
     merges: &[&'h LogEntry],
@@ -258,6 +254,8 @@ pub(super) fn merge_origins<'a, 'h>(
             if !ends_known {
                 continue;
             }
+            // A pass covers a merge only if the merge lies in its `base..head` range.
+            // Ancestors of a reviewed head, tree matches and repairs do not count.
             let inside = repo.merges(pass.base.as_deref(), &pass.head)?;
             for merge in merges.iter().filter(|merge| inside.contains(&merge.sha)) {
                 found.entry(merge.sha.as_str()).or_default().push(Origin {

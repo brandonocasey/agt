@@ -154,7 +154,7 @@ fn footer(target: &Target, thread: &Thread, comment: &Comment, model: &str) -> S
     }
 }
 
-/// The head a run's final record is about: the repaired head, else the last code pass's.
+/// The head a run's final record covers: the repaired head, else the last `code` pass's.
 pub(super) fn record_head(run: &Run) -> String {
     let last = run
         .passes

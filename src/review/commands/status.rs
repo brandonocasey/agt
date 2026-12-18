@@ -18,8 +18,7 @@ use self::coverage::{
 use super::view::{Locator, ThreadViews, run_views, thread_views};
 use super::{Ctx, Scope};
 
-/// The range's patch-id and, for a head that is the only commit, its own patch-id: what a pass
-/// may match a head by besides its tree.
+/// Patch-ids a pass may match by: the range's, plus a one-commit head's own.
 fn head_ids(
     repo: &Repo,
     base: Option<&str>,
@@ -97,8 +96,7 @@ pub(super) fn other_targets(ctx: &Ctx, target: Option<&Target>) -> Result<Vec<Ta
         .collect())
 }
 
-/// The target and the other targets of the repository, whose passes of the review `review`
-/// can cover a head.
+/// The target and the repository's other targets, whose `review` passes can cover a head.
 struct Targets<'a> {
     target: Option<&'a Target>,
     others: &'a [Target],
@@ -143,8 +141,7 @@ impl<'a> Targets<'a> {
         let own: Vec<&Target> = self.target.into_iter().collect();
         let others: Vec<&Target> = self.others.iter().collect();
         for (targets, own) in [(own, true), (others, false)] {
-            // A repair counts for the review only when the run has an ended pass of it, which
-            // `ended_runs` guarantees.
+            // A repair counts for a review only if its run ended a pass of it.
             for ended in ended_runs(&targets, self.review) {
                 let (target, run) = (&ended.target.key, &ended.run.id);
                 if except != Some(run.as_str()) {
@@ -390,8 +387,7 @@ pub(super) fn status(ctx: &Ctx, head_arg: Option<&str>) -> Result<Value> {
     status_of(ctx, &scope, head_arg.is_some())
 }
 
-/// What the review `name` says about the head, as one entry of `status`'s `reviews`; for `code`
-/// the top-level fields. The entry exists also when no pass has that name.
+/// One `reviews` entry for `name`, present even without a pass; `code` gives the top-level fields.
 pub(super) fn review_entry(ctx: &Ctx, head_arg: Option<&str>, name: &str) -> Result<Value> {
     let scope = scope_at_head(ctx, head_arg)?;
     let status = status_for(ctx, &scope, head_arg.is_some(), Some(name))?;
@@ -509,8 +505,8 @@ fn review_state<'a>(
         .filter(|view| view["reviewed"] == false)
         .map(|view| view["sha"].clone())
         .collect();
-    // Where the next review starts: before the oldest unreviewed commit, else after the last
-    // reviewed head.
+    // The next review starts before the oldest unreviewed commit.
+    // With none unreviewed, it starts after the last reviewed head.
     let review_from = match unreviewed.first().and_then(Value::as_str) {
         Some(oldest) => ctx.repo.parent(oldest)?,
         None => last_reviewed.clone(),
@@ -526,8 +522,7 @@ fn review_state<'a>(
     })
 }
 
-/// The `reviews` object of `status`: one entry for each review other than `code` that has a pass
-/// on the target or a pass of another target covering the head, and one for `requested`.
+/// The `reviews` object: each review other than `code` that can cover the head, plus `requested`.
 fn named_reviews<'a>(
     ctx: &Ctx,
     scope: &'a Scope,
@@ -545,9 +540,10 @@ fn named_reviews<'a>(
     };
     let own: Vec<&Target> = scope.existing.iter().collect();
     let others: Vec<&Target> = view.others.iter().collect();
+    // A review with a pass on the target always gets an entry.
     let mut names = named(&own);
     names.extend(requested.filter(|name| *name != CODE_REVIEW));
-    // Another target's review gets an entry only when one of its passes can cover this head.
+    // Another target's review gets an entry only if its pass can cover this head.
     let elsewhere: Vec<&str> = named(&others).difference(&names).copied().collect();
     if !elsewhere.is_empty() {
         let (range, head_id) = head_ids(&ctx.repo, scope.base.as_deref(), view.head, view.commits)?;
@@ -898,10 +894,8 @@ pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope, requested: Option<&s
     status
 }
 
-/// The reviewed head nearest to `head` among its ancestors: whole-branch pass heads and
-/// repaired heads of this repository's branch and range targets, for the passes of the review
-/// `review`. It scopes the next review,
-/// such as on the default branch after a merge.
+/// The nearest reviewed ancestor of `head`, from `review` passes and repairs of branch and
+/// range targets.
 pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str, review: &str) -> Result<Option<String>> {
     let targets = ctx.store.targets(&ctx.dir)?;
     let mut candidates: Vec<Candidate> = Vec::new();

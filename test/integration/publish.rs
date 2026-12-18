@@ -986,9 +986,7 @@ fn github_unreviewed_commits_head_the_summary_when_nothing_is_open() {
     );
 }
 
-/// Publishes (dry run) the summary of a reviewed PR after one more commit, which a second run
-/// reads in a full pass started with `review` flags. `more` runs on that run before it ends.
-/// Returns the commit and the summary text.
+/// The dry-run summary after a second run reads one more commit; `more` runs before it ends.
 fn summary_after_a_later_pass(review: &[&str], more: impl Fn(&Env, &str)) -> (String, String) {
     let svc = Github::new();
     let setup = Setup::reviewed(svc.origin());

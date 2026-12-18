@@ -528,13 +528,13 @@ pub struct Pass {
     /// Risk tier of the head this pass reviewed; per pass, because a new head can change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk: Option<Risk>,
-    /// The review this pass belongs to, such as `code` or `writing`. Missing in stores written
-    /// before named reviews, which reads as [`CODE_REVIEW`] and is never written.
+    /// The review this pass belongs to, such as `code` or `writing`; a missing key reads as
+    /// [`CODE_REVIEW`], which is never written.
     #[serde(default = "code_review", skip_serializing_if = "is_code_review")]
     pub review: String,
 }
 
-/// The review a pass without a name belongs to; every top-level status field counts only its passes.
+/// The review of an unnamed pass; every top-level status field counts only these passes.
 pub const CODE_REVIEW: &str = "code";
 
 fn code_review() -> String {
@@ -546,7 +546,6 @@ fn is_code_review(review: &String) -> bool {
 }
 
 impl Pass {
-    /// Whether the pass belongs to the review called `name`.
     pub fn is_review(&self, name: &str) -> bool {
         self.review == name
     }

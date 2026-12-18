@@ -699,7 +699,7 @@ fn capitalized(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Whether a code pass of an ended run read `commit`, by its id or the same patch.
+/// Whether a `code` pass of an ended run read `commit`: same id or same patch.
 fn reviewed(target: &Target, commit: &CommitInfo) -> bool {
     let same = |patch: &CommitPatch| {
         patch.sha == commit.sha || (patch.patch_id.is_some() && patch.patch_id == commit.patch_id)
