@@ -212,7 +212,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
         .args(["cleanup", "--yes", "--dirty"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let stderr = output.stderr_text();
     assert!(
         stderr.contains("--dirty needs --only worktrees"),
@@ -225,7 +225,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
         .args(["cleanup", "--count", "--worktree", "done"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
 }
 
 #[test]
@@ -1722,7 +1722,7 @@ fn a_repository_whose_git_config_does_not_parse_reports_gits_error() {
     fs::write(env.repo.join(".git/config"), "[core\n").unwrap();
     let output = cleanup_in(&env, &env.repo);
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(6), "{stderr}");
     assert!(stderr.contains("bad config line 1"), "{stderr}");
     assert!(!stderr.contains("not inside a git work tree"), "{stderr}");
 }

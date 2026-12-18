@@ -380,8 +380,8 @@ fn explicit_sync_has_no_cap_and_keeps_its_errors() {
     let fake: Fake = &Github;
     let env = changed_on_the_host(fake);
     let output = read(&env, STALE, &["sync"], &[("AGT_GH_BIN", "/nonexistent/gh")]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let stderr = output.stderr_text();
-    assert!(stderr.starts_with("agt: error: "), "{stderr}");
+    assert!(stderr.starts_with(r#"{"error":"#), "{stderr}");
     assert!(!stderr.contains("sync skipped"), "{stderr}");
 }

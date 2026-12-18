@@ -1614,7 +1614,7 @@ fn pending_changes_are_not_sent_offline_or_while_push_is_off(svc: Svc) {
         None,
         &[("AGT_OFFLINE", "1")],
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(
         error.contains("offline mode forbids review sync and publish"),

@@ -36,7 +36,7 @@ fn qa(env: &Env, args: &[&str]) -> Value {
 
 fn qa_fail(env: &Env, args: &[&str]) -> String {
     let output = exec(env, args);
-    assert_eq!(output.status.code(), Some(1), "agt qa {args:?} should fail");
+    assert_eq!(output.status.code(), Some(6), "agt qa {args:?} should fail");
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -417,9 +417,20 @@ fn pick_prints_one_field_of_the_json_result() {
     );
     let flag = picked(&["status", "--pick", "qa.approved"]);
     assert_eq!(flag, "false\n");
-    // A miss still prints the whole result, so a write's id is not lost, then exits 1.
+    // Several paths print one line each, in order; `*` maps the rest of a path over an array.
+    assert_eq!(
+        picked(&["list", "--pick", "checks,runs.0.id"]),
+        format!("[]\n{run}\n")
+    );
+    assert_eq!(
+        picked(&["list", "--pick", "runs.*.id"]),
+        format!("[\"{run}\"]\n")
+    );
+    let unmapped = exec(&env, &["list", "--pick", "runs.*.no_such_key"]);
+    assert_eq!(unmapped.status.code(), Some(6));
+    // A miss still prints the whole result, so a write's id is not lost, then exits 6.
     let started = exec(&env, &["run", "start", "--pick", "no.such.field"]);
-    assert_eq!(started.status.code(), Some(1));
+    assert_eq!(started.status.code(), Some(6));
     let error = String::from_utf8(started.stderr).unwrap();
     assert!(error.contains("no.such.field"), "{error}");
     assert!(error.contains("top-level keys: "), "{error}");
@@ -429,7 +440,7 @@ fn pick_prints_one_field_of_the_json_result() {
         "{document}"
     );
     let listed = exec(&env, &["list", "--pick", "runs.9.id"]);
-    assert_eq!(listed.status.code(), Some(1));
+    assert_eq!(listed.status.code(), Some(6));
     let document: Value = serde_json::from_slice(&listed.stdout).unwrap();
     assert!(document["runs"].is_array(), "{document}");
     let error = String::from_utf8(listed.stderr).unwrap();

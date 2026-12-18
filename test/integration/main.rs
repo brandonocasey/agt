@@ -9,6 +9,7 @@ mod ci_pr_failures;
 mod ci_wait;
 mod ci_watch;
 mod cleanup;
+mod cli_output;
 mod closed_pipe;
 mod commands;
 mod comment_edit;

@@ -45,7 +45,7 @@ fn err(env: &Env, args: &[&str]) -> String {
     let output = local(env, args);
     assert_eq!(
         output.status.code(),
-        Some(1),
+        Some(6),
         "agt pr --local {args:?} should fail: {}",
         output.stdout_text()
     );
@@ -1375,7 +1375,7 @@ fn local_is_never_chosen_for_remote_and_needs_no_tracker_network_or_push() {
         .args(["pr", "view", "feat"])
         .output()
         .unwrap();
-    assert_eq!(plain.status.code(), Some(1));
+    assert_eq!(plain.status.code(), Some(6));
 
     assert_eq!(ok(&env, &merge_args(&sha, "feat", &[]))["state"], "merged");
 }
@@ -1702,7 +1702,7 @@ fn a_rebase_that_conflicts_is_a_final_failure_that_clears_the_intent() {
         &env,
         &merge_args(&sha, "feat", &["--auto", "--method", "rebase"]),
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("conflicts in a.txt"),
         "{}",
@@ -1741,7 +1741,7 @@ fn auto_merge_off_stops_a_waiter_and_on_restores_the_method_it_recorded() {
     assert_eq!(off["changed"], true);
     assert_eq!(off["pr"]["auto_merge"], "off");
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("turned off"),
         "{}",
@@ -1800,7 +1800,7 @@ fn a_second_waiter_replaces_the_first() {
     let second = waiting(&env, &args);
     assert_eq!(second.status.code(), Some(3));
     let output = first.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("took over"),
         "{}",
@@ -1819,7 +1819,7 @@ fn a_waiter_whose_branch_moved_fails_and_clears_the_intent() {
     let moved = commit_on(&env, &sha, "c.txt", "c\n");
     point(&env, "feat", &moved);
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(
         output.stderr_text().contains("was cleared"),
         "{}",
@@ -1842,7 +1842,7 @@ fn a_waiter_whose_intent_was_cleared_by_a_moved_branch_says_it_moved() {
     point(&env, "feat", &moved);
     assert_eq!(ok(&env, &["view", "feat"])["auto_merge"], "off");
     let output = waiter.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let message = output.stderr_text();
     assert!(
         message.contains(&format!("feat moved to {moved}")),

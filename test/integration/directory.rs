@@ -70,7 +70,7 @@ fn a_missing_directory_is_an_error() {
         .args(["-C", missing.to_str().unwrap(), "worktree", "list"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(error.contains("cannot change to"), "{error}");
     assert!(error.contains("nope"), "{error}");

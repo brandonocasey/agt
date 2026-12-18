@@ -8,7 +8,7 @@ use crate::support::issue::{
     IssueFake, Spec,
 };
 use crate::support::scenario::{Setup, kinds};
-use crate::support::{Env, OutputText, strs};
+use crate::support::{Env, OutputText, error_message, strs};
 
 /// A repository whose `origin` is a GitHub project and `upstream` a GitLab one.
 fn two_remotes() -> Env {
@@ -102,7 +102,7 @@ fn a_named_tracker_that_fails_to_pull_is_reported_not_hidden_by_the_push_step() 
     env.write_config(&both_all(""));
     let output = env.issue_exec(&["--tracker", "g/p", "sync"], "", &[]);
     let stderr = output.stderr_text();
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(6), "{stderr}");
     assert!(stderr.contains("issue sync failed for 1"), "{stderr}");
     assert!(stderr.contains("gitlab.com/g/p"), "{stderr}");
     assert!(
@@ -222,7 +222,7 @@ fn sync_reports_a_forgejo_tracker_that_keeps_changes_local() {
 fn remotes_none_leaves_only_configured_trackers() {
     let env = two_remotes();
     env.write_config("[sync]\nremotes = \"none\"\n");
-    let error = env.issue_fail(&["sync"]);
+    let error = error_message(&env.issue_fail(&["sync"]));
     assert!(error.contains("no tracker serves issues"), "{error}");
     assert!(
         error.contains("`[sync] remotes = \"none\"` turns off"),
@@ -327,7 +327,7 @@ fn a_repository_tracker_for_another_repository_is_ignored_with_a_warning() {
 fn a_removed_key_is_an_error_naming_the_file_and_the_new_key() {
     let env = Env::new();
     env.write_config("[sync]\nauto_push = true\n");
-    let error = env.issue_fail(&["sync"]);
+    let error = error_message(&env.issue_fail(&["sync"]));
     assert!(error.contains("[sync] auto_push"), "{error}");
     assert!(error.contains("[sync] push = \"auto\""), "{error}");
     assert!(error.contains("config.toml"), "{error}");

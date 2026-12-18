@@ -24,7 +24,7 @@
    "body": "{\"iid\": 5, \"title\": \"Fix login\", \"sha\": \"abcdef0123456789\", \"head_pipeline\": null}"
   }
  ],
- "code": 2,
+ "code": 6,
  "stdout": "",
- "stderr": "agt: error: !5 has no pipeline\n"
+ "stderr": "{\"error\":{\"kind\":\"other\",\"message\":\"!5 has no pipeline\"}}\n"
 }

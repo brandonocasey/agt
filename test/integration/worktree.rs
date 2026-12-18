@@ -9,7 +9,9 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::support::process;
-use crate::support::{BIN, Env, OutputText, proc_start, read_backup, replace_backup_entry};
+use crate::support::{
+    BIN, Env, OutputText, error_message, proc_start, read_backup, replace_backup_entry,
+};
 
 mod aged_backups;
 mod blockers;
@@ -77,8 +79,8 @@ impl Fixture {
 
     fn refuses(&self, dir: &Path, args: &[&str], message: &str) {
         let output = self.agt(dir, args);
-        assert_eq!(output.status.code(), Some(1), "agt worktree {args:?}");
-        let error = output.stderr_text();
+        assert_eq!(output.status.code(), Some(6), "agt worktree {args:?}");
+        let error = error_message(&output.stderr_text());
         assert!(error.contains(message), "{error}");
     }
 
@@ -334,7 +336,7 @@ fn restore_file_modes_cannot_escape_through_parent_paths_or_symlinks() {
         let modes = json!([{"path": relative.as_bytes(), "mode": 0o777}]);
         let (id, _) = legacy_backup(&f, modes);
         let output = f.agt(&f.env.repo, &["restore", &id]);
-        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.status.code(), Some(6));
         assert_eq!(
             fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
             0o600
@@ -394,7 +396,7 @@ fn restore_refuses_archive_entries_that_leave_the_worktree() {
         }
         tar.into_inner().unwrap().finish().unwrap();
         let output = f.agt(&f.env.repo, &["restore", removed["id"].as_str().unwrap()]);
-        assert_eq!(output.status.code(), Some(1), "{entries:?}");
+        assert_eq!(output.status.code(), Some(6), "{entries:?}");
         assert!(!f.env.path("trees/outside").exists(), "{entries:?}");
         assert!(!root.join("outside").exists(), "{entries:?}");
         // The refused restore leaves no half-built worktree to block a retry.
@@ -969,7 +971,7 @@ fn backups_list_filter_by_id_and_rm() {
     assert!(!Path::new(dir).exists());
     assert_eq!(f.env.git(&["for-each-ref", "refs/agt"]), "");
     assert_eq!(f.json(&["backups"])["backups"], json!([]));
-    f.refuses(&f.env.repo, &["backups", id], "no worktree backup");
+    f.refuses(&f.env.repo, &["backups", id], "worktree backup");
 }
 
 #[test]
@@ -1076,7 +1078,7 @@ fn a_nested_repository_blocks_removal_in_plan_and_yes_alike() {
     let path = f.wt.to_string_lossy().into_owned();
     for args in [vec!["remove", &path], vec!["remove", &path, "--yes"]] {
         let output = f.agt(&f.env.repo, &args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert_eq!(output.status.code(), Some(6), "{args:?}");
         let error = output.stderr_text();
         for nested in ["vendor/lib", "tools/deep/clone"] {
             assert!(error.contains(nested), "{nested}: {error}");
@@ -1191,7 +1193,7 @@ fn a_repository_in_agent_scratch_goes_with_the_worktree() {
     assert_eq!(plan["plan"], true);
     nest(&f.env, &f.wt.join("vendor/lib"));
     let output = f.agt(&f.env.repo, &["remove", &path, "--yes"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("vendor/lib"), "{error}");
     assert!(!error.contains(".cache/agents/scratch"), "{error}");
@@ -1237,7 +1239,7 @@ fn a_linked_worktree_in_agent_scratch_that_git_does_not_ignore_still_blocks_a_fo
         &f.env.repo,
         &["remove", &f.wt.to_string_lossy(), "--force", "--yes"],
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains(".cache/agents/scratch/task/base"), "{error}");
     assert!(f.wt.exists());
@@ -1363,7 +1365,7 @@ fn a_failed_backup_leaves_no_ref_and_no_directory() {
     let path = f.wt.to_string_lossy().into_owned();
     let output = f.agt(&f.env.repo, &["remove", &path, "--yes"]);
     fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(f.wt.join("feature.txt").exists());
     assert_eq!(f.env.git(&["for-each-ref", "refs/agt/backups"]), "");
     let backups = f.env.path("state/agents/backups");
@@ -1395,7 +1397,7 @@ fn a_directory_git_cannot_empty_refuses_removal_and_says_how_to_fix_it() {
         let output = f.agt(&f.env.repo, &["remove", &path, "--yes"]);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
         for output in [plan, output] {
-            assert_eq!(output.status.code(), Some(1), "{mode:o}");
+            assert_eq!(output.status.code(), Some(6), "{mode:o}");
             let stderr = output.stderr_text();
             assert!(
                 stderr.contains(&format!(
@@ -1531,7 +1533,7 @@ fn a_process_with_its_directory_inside_the_worktree_blocks_removal() {
     let pid = child.0.id().to_string();
     for args in [vec!["remove", &wt], vec!["remove", &wt, "--yes"]] {
         let output = f.agt(&f.env.repo, &args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert_eq!(output.status.code(), Some(6), "{args:?}");
         let error = output.stderr_text();
         assert!(error.contains(&pid) && error.contains("sleep"), "{error}");
     }
@@ -1634,7 +1636,7 @@ fn the_calling_sessions_own_processes_do_not_block_removal_but_others_do() {
     );
     process::wait_for_cwd(stranger.0.id(), &f.wt);
     let output = remove(&[&wt, "--yes"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(error.contains(&stranger.0.id().to_string()), "{error}");
     assert!(f.wt.exists());
@@ -1924,11 +1926,11 @@ fn offline_removal_asks_no_remote_about_a_tag_and_holds_it() {
         command.env("PATH", &path).output().unwrap()
     };
     let online = remove(&[]);
-    assert_eq!(online.status.code(), Some(1));
+    assert_eq!(online.status.code(), Some(6));
     assert!(log.exists(), "the control run asks the remote");
     fs::remove_file(&log).unwrap();
     let offline = remove(&["--offline"]);
-    assert_eq!(offline.status.code(), Some(1));
+    assert_eq!(offline.status.code(), Some(6));
     let error = offline.stderr_text();
     assert!(error.contains("kept-tag"), "{error}");
     assert!(!log.exists(), "--offline asked the remote");
@@ -2630,7 +2632,7 @@ fn the_remote_check_never_prompts() {
             Some(own) => command.env("GIT_SSH_COMMAND", own),
             None => command.env_remove("GIT_SSH_COMMAND"),
         };
-        assert_eq!(command.output().unwrap().status.code(), Some(1));
+        assert_eq!(command.output().unwrap().status.code(), Some(6));
         let seen = fs::read_to_string(&record).unwrap();
         for line in [
             "GIT_TERMINAL_PROMPT=0",
@@ -2658,7 +2660,7 @@ fn a_hanging_remote_check_times_out_and_leaves_no_process_behind() {
         .args(["worktree", "remove", &f.wt.to_string_lossy()])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
     process::assert_gone_if_recorded(&child_pid);
 }
@@ -2705,7 +2707,7 @@ fn the_remote_check_picks_the_ssh_command_in_gits_order_and_quotes_git_ssh() {
             Some(program) => run.env("GIT_SSH", program),
             None => run.env_remove("GIT_SSH"),
         };
-        assert_eq!(run.output().unwrap().status.code(), Some(1));
+        assert_eq!(run.output().unwrap().status.code(), Some(6));
         let seen = fs::read_to_string(&record).unwrap();
         let line = format!("GIT_SSH_COMMAND={expect}");
         assert!(seen.lines().any(|l| l == line), "{line}\n{seen}");
@@ -2819,7 +2821,7 @@ fn a_signal_agt_was_started_to_ignore_stays_ignored_during_the_remote_check() {
     // SAFETY: plain kill(2) of the agt process this test started.
     unsafe { libc::kill(id, libc::SIGHUP) };
     // agt lives on to the timeout and refuses, killing the check then.
-    assert_eq!(agt.wait().unwrap().code(), Some(1));
+    assert_eq!(agt.wait().unwrap().code(), Some(6));
     crate::support::process::assert_gone(&child_pid);
 }
 

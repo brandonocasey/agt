@@ -121,6 +121,11 @@ fn ps(env: &Env, args: &[&str]) -> Command {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("test/fixtures/sessions/prices.json"),
         )
         .arg("ps")
+        .args(if args.contains(&"--json") {
+            &[][..]
+        } else {
+            &["--format", "table"]
+        })
         .args(args);
     command
 }

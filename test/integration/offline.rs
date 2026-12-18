@@ -80,7 +80,7 @@ impl Site {
     fn refused(&self, args: &[&str], reason: &str) {
         let output = self.agt(args);
         let error = output.stderr_text();
-        assert_eq!(output.status.code(), Some(1), "{args:?}: {error}");
+        assert_eq!(output.status.code(), Some(6), "{args:?}: {error}");
         assert!(error.contains(reason), "{args:?}: {error}");
         assert_eq!(self.network(), Vec::<String>::new(), "{args:?}");
     }
@@ -168,7 +168,7 @@ fn worktree_prepare_installs_are_refused() {
         .output()
         .unwrap();
     let report = output.stdout_text();
-    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert_eq!(output.status.code(), Some(6), "{report}");
     assert!(
         report.contains("offline mode forbids agt worktree prepare installs"),
         "{report}"

@@ -35,10 +35,19 @@ fn unknown_top_level_command_is_a_usage_error() {
 }
 
 #[test]
-fn errors_carry_the_agt_prefix() {
+fn errors_carry_the_agt_prefix_at_a_terminal_and_are_json_when_piped() {
     let env = Env::with_branch();
     let error = env.fail(&["show", "h99"], None);
-    assert!(error.starts_with("agt: error: "), "{error}");
+    assert!(
+        error.starts_with(r#"{"error":{"kind":"not_found""#),
+        "{error}"
+    );
+    let table = env.exec(&["--format", "table", "show", "h99"], None, &[]);
+    assert!(
+        table.stderr_text().starts_with("agt: error: "),
+        "{}",
+        table.stderr_text()
+    );
 }
 
 #[test]

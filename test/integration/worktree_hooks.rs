@@ -7,7 +7,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::{Env, OutputText};
+use crate::support::{Env, OutputText, error_message};
 
 fn agt(env: &Env, dir: &Path, args: &[&str]) -> Output {
     env.bin(dir)
@@ -120,7 +120,7 @@ fn a_failing_create_hook_exits_1_with_the_report_and_stops() {
         "[worktree.hooks]\ncreate = [\"echo boom; exit 4\", \"touch never\"]\n",
     );
     let output = agt(&env, &env.repo, &["create", "bad"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let value = json(&output);
     assert_eq!(value["hooks"]["ok"], false);
     let steps = value["hooks"]["create"].as_array().unwrap();
@@ -247,7 +247,7 @@ fn wait_without_a_status_file_is_an_error() {
     json(&agt(&env, &env.repo, &["create", "w"]));
     let tree = env.repo.join(".worktrees/w");
     let output = agt(&env, &tree, &["prepare", "--wait"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(output.stderr_text().contains("no background setup for"));
 }
 
@@ -288,7 +288,7 @@ fn an_invalid_config_fails_before_the_worktree_is_created() {
     let env = repo();
     env.write_repo_config("[worktree.hooks]\ncreate = 5\n");
     let output = agt(&env, &env.repo, &["create", "inv"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(!env.repo.join(".worktrees/inv").exists());
     let branches = env.git(&["-C", env.repo.to_str().unwrap(), "branch", "--list", "inv"]);
     assert!(branches.trim().is_empty(), "{branches}");
@@ -466,7 +466,7 @@ fn a_status_stuck_at_starting_does_not_block_a_new_setup() {
         .set_modified(old)
         .unwrap();
     let waited = agt(&env, &tree, &["prepare", "--wait", "--timeout", "5"]);
-    assert_eq!(waited.status.code(), Some(1));
+    assert_eq!(waited.status.code(), Some(6));
     assert!(waited.stderr_text().contains("never started"));
     let again = json(&agt(
         &env,
@@ -486,10 +486,10 @@ fn prepare_hooks_reruns_a_failed_create_hook() {
         "[worktree.hooks]\ncreate = [\"test -f fixed\", \"touch ran\"]\n",
     );
     let failed = agt(&env, &env.repo, &["create", "re"]);
-    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(failed.status.code(), Some(6));
     let tree = env.repo.join(".worktrees/re");
     let still = agt(&env, &tree, &["prepare", "--hooks"]);
-    assert_eq!(still.status.code(), Some(1));
+    assert_eq!(still.status.code(), Some(6));
     assert_eq!(json(&still)["hooks"]["ok"], false);
     fs::write(tree.join("fixed"), "").unwrap();
     let output = agt(&env, &tree, &["prepare", "--hooks"]);
@@ -733,7 +733,7 @@ fn port_in_a_repository_whose_git_config_does_not_parse_reports_gits_error() {
     fs::write(env.repo.join(".git/config"), "[core\n").unwrap();
     let output = agt(&env, &env.repo, &["port"]);
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(6), "{stderr}");
     assert!(stderr.contains("bad config line 1"), "{stderr}");
     assert!(!stderr.contains("not inside a git work tree"), "{stderr}");
 }
@@ -743,13 +743,10 @@ fn port_for_a_missing_directory_says_it_is_not_inside_a_git_work_tree() {
     let env = repo();
     let missing = env.path("no/such/dir");
     let output = agt(&env, &env.repo, &["port", missing.to_str().unwrap()]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        format!(
-            "agt: error: {} is not inside a git work tree\n",
-            missing.display()
-        )
+        error_message(&String::from_utf8(output.stderr).unwrap()),
+        format!("{} is not inside a git work tree", missing.display())
     );
 }
 
@@ -758,12 +755,9 @@ fn port_outside_a_repository_says_the_directory_is_not_inside_a_git_work_tree() 
     let env = repo();
     let outside = env.path("home");
     let output = agt(&env, &outside, &["port"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        format!(
-            "agt: error: {} is not inside a git work tree\n",
-            outside.display()
-        )
+        error_message(&String::from_utf8(output.stderr).unwrap()),
+        format!("{} is not inside a git work tree", outside.display())
     );
 }

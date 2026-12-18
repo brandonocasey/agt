@@ -8,7 +8,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use crate::support::{Env, OutputText, numbered};
+use crate::support::{Env, OutputText, error_message, numbered};
 
 fn changed_branch() -> Env {
     let env = Env::with_branch().offline();
@@ -182,7 +182,7 @@ fn invalid_review_values_are_rejected_and_start_nothing() {
     }
     for implementer in ["", "  ", "two\nlines"] {
         let output = pass_start(&env, &["--implementer", implementer]);
-        assert_eq!(output.status.code(), Some(1), "{implementer:?}");
+        assert_eq!(output.status.code(), Some(6), "{implementer:?}");
         assert!(
             output.stderr_text().contains("--implementer"),
             "{implementer:?}"
@@ -212,10 +212,10 @@ fn a_later_pass_may_not_contradict_the_run_level_fields() {
         env.exec(&args, None, &[])
     };
     let wrong_type = start(&["--task-type", "bug"]);
-    assert_eq!(wrong_type.status.code(), Some(1));
+    assert_eq!(wrong_type.status.code(), Some(6));
     assert!(wrong_type.stderr_text().contains("task type feature"));
     let wrong_model = start(&["--implementer", "model-b"]);
-    assert_eq!(wrong_model.status.code(), Some(1));
+    assert_eq!(wrong_model.status.code(), Some(6));
     assert!(wrong_model.stderr_text().contains("implementer model-a"));
     // Nothing was written by the failed starts.
     let shown = env.run(&["show", &run]);
@@ -249,7 +249,7 @@ fn a_later_pass_cannot_add_a_run_field_the_run_lacks() {
         None,
         &[],
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert!(output.stderr_text().contains("has no task type"));
 }
 
@@ -290,12 +290,12 @@ fn pass_start_dry_run_refuses_what_a_real_start_refuses() {
         let mut args = vec!["pass", "start", "--run", &run, "--kind", "fix-check"];
         args.extend(&extra);
         let real = env.exec(&args, None, &[]);
-        assert_eq!(real.status.code(), Some(1), "{extra:?} real");
+        assert_eq!(real.status.code(), Some(6), "{extra:?} real");
         args.push("--dry-run");
         let dry = env.exec(&args, None, &[]);
         assert_eq!(
             dry.status.code(),
-            Some(1),
+            Some(6),
             "{extra:?} dry: {}",
             dry.stderr_text()
         );
@@ -316,7 +316,7 @@ fn pass_start_dry_run_refuses_what_a_real_start_refuses() {
         None,
         &[],
     );
-    assert_eq!(dry.status.code(), Some(1), "{}", dry.stderr_text());
+    assert_eq!(dry.status.code(), Some(6), "{}", dry.stderr_text());
     assert!(dry.stderr_text().contains("--implementer"));
     assert_eq!(stored_files(&env), before, "a refused dry run wrote");
 }
@@ -547,7 +547,7 @@ fn invalid_qa_values_are_rejected() {
     }
     for implementer in ["", "   ", "a\nb"] {
         let output = qa_exec(&env, &["run", "start", "--implementer", implementer]);
-        assert_eq!(output.status.code(), Some(1), "{implementer:?}");
+        assert_eq!(output.status.code(), Some(6), "{implementer:?}");
         assert!(
             output.stderr_text().contains("--implementer"),
             "{implementer:?}"
@@ -754,7 +754,7 @@ fn a_qa_agent_author_error_names_model_and_harness_not_reviewer() {
         r#"[{"model":"m1","harness":"codex"}]"#,
     );
     let output = qa_exec(&env, &["run", "start", "--harness", "codex"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(
         error.contains(
@@ -787,7 +787,7 @@ fn no_author_names_the_human_and_the_agent_route() {
                       an agent author needs --model (or AGT_MODEL); QA takes --model and --harness";
     for args in [vec!["run", "start"], vec!["comment", "--body", "x"]] {
         let output = qa_exec(&env, &args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert_eq!(output.status.code(), Some(6), "{args:?}");
         assert!(
             output.stderr_text().contains(qa_message),
             "{args:?}: {}",
@@ -817,7 +817,7 @@ fn an_open_pass_without_reviewers_leaves_no_dangling_list() {
     let error = env.fail(&["comment", "--body", "x", "--model", "m1"], None);
     assert!(error.contains("an agent author needs --harness"), "{error}");
     assert!(
-        error.trim_end().ends_with("or a stored --reviewer"),
+        error_message(&error).ends_with("or a stored --reviewer"),
         "{error}"
     );
 }
@@ -855,7 +855,7 @@ fn a_bare_reviewer_id_expands_to_the_only_open_pass_that_has_it() {
     let env = changed_branch();
     let error = env.fail(&["comment", "--body", "x", "--reviewer", "fix"], None);
     assert!(
-        error.trim_end().ends_with(
+        error_message(&error).ends_with(
             "--reviewer fix: no open pass has that reviewer; name one as <run>.<pass>.<reviewer>"
         ),
         "{error}"
@@ -1323,7 +1323,7 @@ fn claude_code_gives_harness_version_session_and_effort_only_to_its_own_harness(
     assert_eq!(who["effort"], "high");
     // The model comes from a flag or AGT_MODEL, never from Claude Code's session.
     let output = qa_with(&env, &["run", "start", "--effort", "max"], &CLAUDE_ENV);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(
         error.contains("an agent author needs --model (or AGT_MODEL)"),

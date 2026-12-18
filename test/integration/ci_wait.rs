@@ -453,7 +453,7 @@ fn a_check_rollup_that_repeats_its_cursor_is_an_error() {
         .flat_map(|_| [step("PullChecks", &stuck), step("cursor=c1", &stuck)])
         .collect();
     let outcome = run_with(&steps, GITHUB_TARGET, &QUICK_RETRIES_30S, &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert!(
         outcome.events[0]["detail"]
@@ -513,7 +513,7 @@ fn a_reply_field_of_the_wrong_type_fails_the_read_naming_what_was_read() {
         // No HTTP status here, so the wait retries until the fifth failure in a row.
         let steps: Vec<Step> = (0..5).map(|_| step(query, &reply)).collect();
         let outcome = run_with(&steps, target, &SLOW, &[]);
-        assert_eq!(outcome.status, 2, "{target}: {}", outcome.stderr);
+        assert_eq!(outcome.status, 6, "{target}: {}", outcome.stderr);
         assert_eq!(outcome.events[0]["reason"], "query_error", "{target}");
         let detail = outcome.events[0]["detail"].as_str().unwrap();
         assert!(detail.contains(message), "{target}: {detail}");
@@ -662,7 +662,7 @@ fn merged_ends_only_when_the_pull_request_merges_closes_or_cannot_be_read() {
                 "authentication required: run gh auth login",
                 1,
             )],
-            2,
+            6,
             vec!["authentication_error", "action_required"],
         ),
         (
@@ -911,7 +911,7 @@ fn query_failures_name_their_cause_and_exit_2() {
     ];
     for (stderr, reason) in cases {
         let outcome = run(&[failing("PullChecks", stderr, 1)]);
-        assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+        assert_eq!(outcome.status, 6, "{}", outcome.stderr);
         assert_eq!(outcome.events[0]["reason"], reason);
         assert!(
             outcome.events[0]["detail"]
@@ -933,7 +933,7 @@ fn a_missing_tool_is_a_query_error() {
         &[],
         &[("AGT_GH_BIN", "/nonexistent/agt-test-gh")],
     );
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
 }
 
@@ -943,7 +943,7 @@ fn a_missing_pull_request_is_a_query_error() {
         "PullChecks",
         r#"{"data":{"repository":{"pullRequest":null}}}"#,
     )]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
 }
 
@@ -1579,7 +1579,7 @@ fn gitlab_permission_and_authentication_errors_are_named() {
     ];
     for (stderr, reason) in cases {
         let outcome = gitlab(&[failing(&mr_path("merge_requests/7"), stderr, 1)]);
-        assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+        assert_eq!(outcome.status, 6, "{}", outcome.stderr);
         assert_eq!(outcome.events[0]["reason"], reason);
     }
 }
@@ -1633,7 +1633,7 @@ fn the_count_resets_after_a_successful_poll() {
 fn five_transient_failures_in_a_row_are_a_query_error() {
     let steps: Vec<Step> = (0..5).map(|_| bad_gateway()).collect();
     let outcome = run_with(&steps, GITHUB_TARGET, &QUICK_RETRIES_30S, &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert_eq!(names(&outcome), ["initial", "final"]);
 }
@@ -1679,7 +1679,7 @@ fn gitlab_jobs_404_is_permanent() {
         step(&mr_path("merge_requests/7"), &merge_request(json!({}))),
         step(&jobs_path(), &jobs("success")),
     ]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(names(&outcome), ["initial", "final"]);
     assert!(
         outcome.events[0]["detail"]
@@ -2410,7 +2410,7 @@ fn forgejo_query_failures_name_their_cause_and_exit_2() {
     for (stderr, reason) in cases {
         let steps = [tea_login(), failing("repos/o/r/pulls/5", stderr, 1)];
         let outcome = run_with(&steps, FORGEJO_TARGET, &[], &TEA);
-        assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+        assert_eq!(outcome.status, 6, "{}", outcome.stderr);
         assert_eq!(outcome.events[0]["reason"], reason, "{stderr}");
         assert_eq!(last(&outcome)["reason"], "action_required");
     }
@@ -2420,7 +2420,7 @@ fn forgejo_query_failures_name_their_cause_and_exit_2() {
 fn forgejo_without_a_tea_login_is_a_query_error_that_names_the_login_command() {
     let steps = [step("logins list", "[]")];
     let outcome = run_with(&steps, FORGEJO_TARGET, &[], &TEA);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     let detail = outcome.events[0]["detail"].as_str().unwrap();
     assert!(
         detail.contains("tea has no login for codeberg.org"),
@@ -2436,7 +2436,7 @@ fn a_missing_tea_is_a_query_error() {
         &[],
         &[("AGT_TEA_BIN", "/nonexistent/agt-test-tea")],
     );
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
 }
 
@@ -2643,13 +2643,13 @@ fn an_unknown_github_commit_is_a_query_error() {
     let missing = r#"{"data": {"repository": {"object": null}}}"#;
     let steps: Vec<Step> = (0..5).map(|_| step("CommitChecks", missing)).collect();
     let outcome = commit_wait(&steps, &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert!(
         outcome.events[0]["detail"]
             .as_str()
             .unwrap()
-            .contains("owner/repo@abc123 was not found")
+            .contains("owner/repo@abc123 not found")
     );
 }
 
@@ -3137,7 +3137,7 @@ fn a_github_run_url_takes_no_sha_and_an_unknown_run_is_an_error() {
     );
     let steps = [failing("actions/runs/55", "gh: Not Found (HTTP 404)", 1)];
     let outcome = run_with(&steps, RUN_URL, &[], &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
 }
 

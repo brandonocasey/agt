@@ -729,7 +729,7 @@ fn a_failed_read_is_a_query_error() {
         &[],
         &[],
     );
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.last()["reason"], "query_error");
     assert!(outcome.last()["results"][0]["detail"].is_string());
 }
@@ -739,7 +739,7 @@ fn a_failed_conversation_read_is_a_query_error_after_the_retries() {
     let mut steps = vec![step("PullChecks", &github_pull(&json!({}), &pending()))];
     steps.push(failing("reviewThreads(first:50", "HTTP 502: Bad Gateway"));
     let outcome = watch(&steps, GITHUB_TARGET, &[], &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.last()["reason"], "query_error");
 }
 
@@ -750,7 +750,7 @@ fn a_refused_conversation_read_is_not_retried() {
         failing("reviewThreads(first:50", "HTTP 403: Forbidden"),
     ];
     let outcome = watch(&steps, GITHUB_TARGET, &[], &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     let detail = outcome.last()["results"][0]["detail"]
         .as_str()
         .unwrap_or_default();
@@ -1142,7 +1142,7 @@ fn gitlab_without_a_readable_approvals_route_has_no_reviews() {
     ];
     let outcome = watch(&steps, GITLAB_TARGET, &[], &[]);
     // The first poll read everything; the next poll finds no step left, which ends the watch.
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
+    assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["event"], "initial", "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reviews"], 0);
 }

@@ -71,8 +71,8 @@ fn ok(env: &Env, args: &[&str]) -> Value {
 
 fn err(env: &Env, args: &[&str]) -> String {
     let output = pr(env, args);
-    assert_eq!(output.status.code(), Some(1), "agt pr {args:?} should fail");
-    output.stderr_text()
+    assert_eq!(output.status.code(), Some(6), "agt pr {args:?} should fail");
+    crate::support::error_message(&output.stderr_text())
 }
 
 fn node(number: u64, extra: &Value) -> String {
@@ -315,7 +315,7 @@ fn create_refuses_when_the_branch_has_a_pr() {
         ),
     );
     let output = pr(&env, &["create", "--title", "t"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["number"], 7);
     assert!(output.stderr_text().contains("already has 7"));
@@ -709,7 +709,7 @@ fn auto_merge_of_a_pr_whose_merge_state_stays_unknown_enables_auto_merge_and_say
     env.respond(&auto, "{}");
     env.fail_call_with(&auto, "Auto merge is not allowed for this repository");
     let output = merge_auto_now(&env);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let stderr = output.stderr_text();
     assert!(stderr.contains("Auto merge is not allowed"), "{stderr}");
     assert!(
@@ -1479,7 +1479,7 @@ fn forgejo_create_refuses_when_the_branch_has_a_pr() {
         &json!([fj_pr(7, &json!({}))]),
     );
     let output = pr(&env, &["create", "--title", "t"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["number"], 7);
     assert!(output.stderr_text().contains("already has 7"));
@@ -1802,7 +1802,7 @@ fn offline_refuses_every_forgejo_pr_command_without_running_tea() {
         .args(["pr", "list"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let stderr = output.stderr_text();
     assert!(stderr.contains("offline mode forbids agt pr"), "{stderr}");
     assert!(env.forge_calls().is_empty());
@@ -1819,7 +1819,7 @@ fn offline_refuses_every_pr_command() {
             command.env("AGT_OFFLINE", "1");
         }
         let output = command.args(["pr", "list"]).output().unwrap();
-        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.status.code(), Some(6));
         assert!(
             output.stderr_text().contains("offline mode forbids agt pr"),
             "{}",
@@ -1904,7 +1904,9 @@ fn several_trackers_without_origin_ask_for_remote() {
     env.git(&["remote", "add", "one", "https://github.com/o/r.git"]);
     env.git(&["remote", "add", "two", "https://gitlab.com/g/p.git"]);
     env.write_config("[sync]\nremotes = \"all\"\n");
-    let message = err(&env, &["view", "7"]);
+    let output = pr(&env, &["view", "7"]);
+    assert_eq!(output.status.code(), Some(2), "{}", output.stderr_text());
+    let message = crate::support::error_message(&output.stderr_text());
     assert!(message.contains("pass --remote"), "{message}");
     assert!(message.contains("`one` (github.com/o/r)"), "{message}");
     assert!(message.contains("`two` (gitlab.com/g/p)"), "{message}");
@@ -2123,7 +2125,7 @@ fn upload_prints_the_finished_images_when_a_later_one_fails() {
         r#"{"url": "/uploads/x/a.png", "full_path": "/-/project/1/uploads/x/a.png", "markdown": "![a](/uploads/x/a.png)"}"#,
     );
     let output = pr(&env, &["upload", "a.png", "b.png"]);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(printed.as_array().unwrap().len(), 1);
     assert_eq!(printed[0]["markdown"], "![a](/uploads/x/a.png)");

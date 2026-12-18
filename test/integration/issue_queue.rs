@@ -235,7 +235,7 @@ fn queue_commands_reject_bad_input(fake: Fake) {
     );
     assert!(
         env.issue_fail(&["comment", "9", "x"])
-            .contains("no issue 9")
+            .contains("issue 9 not found")
     );
     assert!(
         env.issue_fail(&["edit", "1", "--title", ""])

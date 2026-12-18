@@ -32,7 +32,7 @@ fn daemon(f: &Fixture, name: &str) -> Reaped {
 
 fn refusal(f: &Fixture, args: &[&str]) -> String {
     let output = f.agt(&f.env.repo, args);
-    assert_eq!(output.status.code(), Some(1), "{args:?}");
+    assert_eq!(output.status.code(), Some(6), "{args:?}");
     output.stderr_text()
 }
 

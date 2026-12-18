@@ -28,6 +28,12 @@ pub trait OutputText {
     fn stderr_text(&self) -> String;
 }
 
+/// The message of the JSON error line a piped command leaves on stderr.
+pub fn error_message(stderr: &str) -> String {
+    let line: Value = serde_json::from_str(stderr.trim_end()).expect(stderr);
+    line["error"]["message"].as_str().expect(stderr).to_owned()
+}
+
 impl OutputText for Output {
     fn stdout_text(&self) -> String {
         String::from_utf8_lossy(&self.stdout).into_owned()
@@ -519,12 +525,12 @@ impl Env {
         String::from_utf8(output.stdout).unwrap()
     }
 
-    /// Runs a command that must fail and returns its stderr.
+    /// Runs a command that must fail with exit 6 and returns its stderr.
     pub fn fail(&self, args: &[&str], stdin: Option<&str>) -> String {
         let output = self.exec(args, stdin, &[]);
         assert_eq!(
             output.status.code(),
-            Some(1),
+            Some(6),
             "agt review {args:?} should fail"
         );
         assert!(output.stdout.is_empty());

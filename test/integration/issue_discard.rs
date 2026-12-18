@@ -4,8 +4,8 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::support::Env;
 use crate::support::issue::{IssueFake, Spec, matrix};
+use crate::support::{Env, error_message};
 
 type Fake<'a> = &'a dyn IssueFake;
 
@@ -64,7 +64,7 @@ fn discarding_a_local_create_removes_it_and_push_sends_nothing(fake: Fake) {
     }
     assert!(env.forge_writes(fake).is_empty());
     assert!(
-        env.issue_fail(&["show", &key]).contains("no issue"),
+        env.issue_fail(&["show", &key]).contains("not found"),
         "the record is gone"
     );
 }
@@ -97,16 +97,16 @@ fn unknown_key_and_nothing_queued_fail(fake: Fake) {
     let env = pushable(fake, &[Spec::new(1, "Login fails")]);
     let error = env.issue_fail(&["discard", "9"]);
     assert!(
-        error.contains("agt: error:") && error.contains("no issue 9"),
+        error_message(&error).starts_with("issue 9 not found"),
         "{error}"
     );
     let error = env.issue_fail(&["discard", "1"]);
     assert!(
-        error.contains("agt: error:") && error.contains("nothing is queued"),
+        error_message(&error).contains("nothing is queued"),
         "{error}"
     );
     let error = env.issue_fail(&["discard", "local-nope"]);
-    assert!(error.contains("no issue"), "{error}");
+    assert!(error.contains("not found"), "{error}");
 }
 
 fn another_issues_pending_changes_are_untouched(fake: Fake) {
@@ -181,7 +181,7 @@ fn a_stale_posting_create_can_be_discarded_and_is_reported(fake: Fake) {
         json!(["create"]),
         "{out}"
     );
-    assert!(env.issue_fail(&["show", &key]).contains("no issue"));
+    assert!(env.issue_fail(&["show", &key]).contains("not found"));
 }
 
 fn a_stale_posting_comment_can_be_discarded_and_is_reported(fake: Fake) {

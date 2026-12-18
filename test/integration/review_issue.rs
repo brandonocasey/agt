@@ -101,7 +101,7 @@ fn resolve_issue_refuses_an_issue_that_is_not_on_the_host() {
     let error = output.stderr_text();
     assert!(error.contains("cannot be used with"), "{error}");
     let error = env.fail(&["resolve", &f1, "--issue", "o/r#99"], None);
-    assert!(error.contains("no issue o/r#99"), "{error}");
+    assert!(error.contains("issue o/r#99 not found"), "{error}");
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn a_finding_issue_that_cannot_be_posted_is_refused() {
         )
     };
     let error = end(r#"[{"type":"nit","scenario":"x","issue":"o/r#99"}]"#);
-    assert!(error.contains("no issue o/r#99"), "{error}");
+    assert!(error.contains("issue o/r#99 not found"), "{error}");
     let error =
         end(r#"[{"type":"nit","scenario":"x","issue":"o/r#1","killed":true,"reason":"not real"}]"#);
     assert!(error.contains("takes no issue"), "{error}");
@@ -525,7 +525,7 @@ fn a_bad_run_or_check_issue_is_refused_before_anything_is_written() {
     for dry_run in [false, true] {
         let args = [&pass[..], if dry_run { &["--dry-run"] } else { &[] }].concat();
         let error = env.fail(&args, Some(ONE_REVIEWER));
-        assert!(error.contains("no issue o/r#99"), "{error}");
+        assert!(error.contains("issue o/r#99 not found"), "{error}");
     }
     for args in [
         vec!["run", "start", "--issue", "o/r#99"],
@@ -542,7 +542,7 @@ fn a_bad_run_or_check_issue_is_refused_before_anything_is_written() {
         ],
     ] {
         let error = qa_fails(env, &args);
-        assert!(error.contains("no issue o/r#99"), "{error}");
+        assert!(error.contains("issue o/r#99 not found"), "{error}");
     }
     let after = (
         env.run(&["list"]),
@@ -562,7 +562,7 @@ fn stored(env: &Env) -> Vec<(std::path::PathBuf, Vec<u8>, std::time::SystemTime)
 /// Runs `agt qa <args>` expecting exit 1, returning stderr.
 fn qa_fails(env: &Env, args: &[&str]) -> String {
     let output = env.bin(&env.repo).arg("qa").args(args).output().unwrap();
-    assert_eq!(output.status.code(), Some(1), "{args:?}");
+    assert_eq!(output.status.code(), Some(6), "{args:?}");
     output.stderr_text()
 }
 

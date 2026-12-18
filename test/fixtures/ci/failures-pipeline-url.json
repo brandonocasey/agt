@@ -17,5 +17,5 @@
  ],
  "code": 2,
  "stdout": "",
- "stderr": "agt: error: failures takes an MR, not a pipeline\n"
+ "stderr": "{\"error\":{\"kind\":\"usage\",\"message\":\"failures takes an MR, not a pipeline\"}}\n"
 }

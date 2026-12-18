@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::support::issue::{FIRST_SINCE, Forgejo, Github, Gitlab, IssueFake, Spec, matrix};
-use crate::support::{Env, OutputText, strs};
+use crate::support::{Env, OutputText, error_message, strs};
 
 type Fake<'a> = &'a dyn IssueFake;
 
@@ -237,7 +237,10 @@ fn show_has_the_documented_shape(fake: Fake) {
         assert_eq!(shown["conflicts"], json!([]));
     }
     let error = env.issue_fail(&["show", "99"]);
-    assert!(error.starts_with("agt: error: no issue 99"), "{error}");
+    assert!(
+        error_message(&error).starts_with("issue 99 not found"),
+        "{error}"
+    );
     assert!(
         env.issue_fail(&["show", "nope"])
             .contains("not an issue key")

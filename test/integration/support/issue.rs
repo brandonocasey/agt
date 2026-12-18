@@ -64,12 +64,12 @@ impl Env {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
-    /// Runs a command that must fail with exit 1 and returns its stderr.
+    /// Runs a command that must fail with exit 6 and returns its stderr.
     pub fn issue_fail(&self, args: &[&str]) -> String {
         let output = self.issue_exec(args, "", &[]);
         assert_eq!(
             output.status.code(),
-            Some(1),
+            Some(6),
             "agt issue {args:?} should fail"
         );
         String::from_utf8(output.stderr).unwrap()

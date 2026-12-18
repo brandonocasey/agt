@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 
 use crate::support::scenario::end_first_pass;
-use crate::support::{Env, OutputText, numbered, snapshot, unix_now};
+use crate::support::{Env, OutputText, error_message, numbered, snapshot, unix_now};
 
 const FINDINGS: &str = include_str!("../fixtures/findings.json");
 const REVIEWER: &str = r#"[{"model":"gpt-6","effort":"high","harness":"codex","harness_version":"0.162.1","starting_context":"fresh"}]"#;
@@ -244,8 +244,8 @@ fn pass_end_findings_record_verified_and_killed() {
             ],
             Some(input),
         );
-        assert!(error.starts_with("agt: "), "{error}");
-        assert!(error.contains(message), "{input}: {error}");
+        assert!(error.starts_with(r#"{"error":"#), "{error}");
+        assert!(error_message(&error).contains(message), "{input}: {error}");
     }
     let unknown = env.fail(
         &[
@@ -475,8 +475,12 @@ fn errors_outside_a_repository() {
         )
     };
 
-    let output = env.agt(&home).arg("status").output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    let output = env
+        .agt(&home)
+        .args(["--format", "table", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(String::from_utf8(output.stderr).unwrap(), expected(&home));
 
     // With -C, the error names the directory searched, not the one agt started in.
@@ -484,10 +488,10 @@ fn errors_outside_a_repository() {
         .agt(&home)
         .arg("-C")
         .arg(&plain)
-        .arg("status")
+        .args(["--format", "table", "status"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(6));
     assert_eq!(String::from_utf8(output.stderr).unwrap(), expected(&plain));
 }
 
@@ -1298,7 +1302,10 @@ fn run_id_finds_its_range_target() {
     let ended = env.run(&["run", "end", "--run", &run]);
     assert_eq!(ended["target"], key, "{ended}");
     let error = env.fail(&["pass", "end", "--run", "rv-zzzz", "--pass", "c1p0"], None);
-    assert!(error.starts_with("agt: error: "), "{error}");
+    assert!(
+        error.starts_with(r#"{"error":{"kind":"not_found""#),
+        "{error}"
+    );
 }
 
 #[test]

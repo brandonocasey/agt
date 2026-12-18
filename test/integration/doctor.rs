@@ -53,11 +53,11 @@ fn row<'a>(report: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
-fn a_logged_in_repo_with_only_warnings_exits_2() {
+fn a_logged_in_repo_with_only_warnings_exits_0() {
     let env = setup("99.0.0");
     env.respond(&AUTH, "Logged in to github.com account octo (keyring)");
     let (code, report) = doctor(&env);
-    assert_eq!(code, Some(2), "{report}");
+    assert_eq!(code, Some(0), "{report}");
     assert_eq!(report["status"], "warn");
     let auth = row(&report, "auth github.com");
     assert_eq!(auth["status"], "ok");
@@ -265,7 +265,7 @@ fn the_table_lists_a_fix_under_each_failed_row() {
     let output = env
         .bin(&env.repo)
         .env("AGT_MISE_BIN", env.path("mise"))
-        .arg("doctor")
+        .args(["doctor", "--format", "table"])
         .output()
         .unwrap();
     let text = output.stdout_text();

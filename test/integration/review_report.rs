@@ -31,7 +31,7 @@ fn success(output: &Output) -> Value {
 
 /// The error text of a command that must fail.
 fn failure(output: &Output) -> String {
-    assert_eq!(output.status.code(), Some(1), "should fail");
+    assert_eq!(output.status.code(), Some(6), "should fail");
     output.stderr_text()
 }
 
@@ -778,7 +778,7 @@ fn a_name_and_target_conflict_is_refused_before_the_sync() {
     let after = success(&agt(env, &["status"], &["--target", &key], &[]));
     assert_eq!(after["target"], key.as_str());
     let missing = failure(&agt(env, &["status"], &["--target", "gh-42"], &[]));
-    assert!(missing.contains("does not exist"), "{missing}");
+    assert!(missing.contains("not found"), "{missing}");
 }
 
 #[test]
