@@ -178,6 +178,19 @@ fn view_reads_the_pr_of_the_current_branch() {
 }
 
 #[test]
+fn status_shows_the_pr_of_the_branch() {
+    let env = github();
+    gh_list(&env, "feat", &[node(7, &json!({}))]);
+    gh_view(&env, 7, &json!({}));
+    let output = env.bin(&env.repo).arg("status").output().unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(shown["pr"]["number"], 7);
+    assert_eq!(shown["pr"]["head_sha"], SHA);
+    assert!(shown["ci"].is_null() || shown["ci"]["status"].is_string());
+}
+
+#[test]
 fn an_origin_only_the_login_identifies_wins_over_a_known_host_remote() {
     let env = setup("https://ghe.example.org/o/r.git");
     env.git(&[

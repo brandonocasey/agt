@@ -46,6 +46,8 @@ pub struct Shape {
     pub fields: &'static [Field],
     /// A list command prints `{count, <plural>}`; these are the fields of each row.
     pub rows: Option<(&'static str, &'static [Field])>,
+    /// Fields added to `fields`, for a command whose output extends another's.
+    pub also: &'static [Field],
 }
 
 const ISSUE_ROW: &[Field] = &[
@@ -297,7 +299,16 @@ pub const SHAPES: &[Shape] = &[
             ("threads", "array"),
         ],
     ),
-    json(&["review status", "status"], STATUS),
+    json(&["review status"], STATUS),
+    Shape {
+        also: &[
+            ("pr", "object|null"),
+            ("ci", "object|null"),
+            ("pushed", "object|null"),
+            ("landable", "object|null"),
+        ],
+        ..json(&["status"], STATUS)
+    },
     json(
         &["qa status"],
         &[
@@ -607,6 +618,7 @@ const fn json(commands: &'static [&'static str], fields: &'static [Field]) -> Sh
         kind: Kind::Json,
         fields,
         rows: None,
+        also: &[],
     }
 }
 
@@ -616,6 +628,7 @@ const fn lines(commands: &'static [&'static str], fields: &'static [Field]) -> S
         kind: Kind::Lines,
         fields,
         rows: None,
+        also: &[],
     }
 }
 
@@ -625,6 +638,7 @@ const fn text(commands: &'static [&'static str]) -> Shape {
         kind: Kind::Text,
         fields: &[],
         rows: None,
+        also: &[],
     }
 }
 
@@ -638,6 +652,7 @@ const fn list(
         kind: Kind::Json,
         fields: &[],
         rows: Some((plural, rows)),
+        also: &[],
     }
 }
 
@@ -647,6 +662,7 @@ impl Shape {
         let mut paths: Vec<(String, &'static str)> = self
             .fields
             .iter()
+            .chain(self.also)
             .map(|(path, kind)| ((*path).to_owned(), *kind))
             .collect();
         if let Some((plural, rows)) = self.rows {

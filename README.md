@@ -98,6 +98,7 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 - `agt ci` waits for checks, or for a PR or MR to merge or close. `agt ci watch` prints an event for each change of a PR or MR (comments, reviews, checks, pushes, rebases, close or merge). Its failure report lists the failed checks of a GitHub or Forgejo PR (with failing steps on Forgejo). For a GitLab MR it also compares failures against default-branch history. `ci log` prints one job's log (GitLab, GitHub or Forgejo). `ci retry` reruns a job, or the failed jobs of a GitLab pipeline or GitHub run. It also reruns a whole Forgejo/Gitea run.
 - `agt secrets` scans repository files for credential patterns without printing matched values.
 - `agt config show` prints each setting and the file it came from; `agt config check` validates both config files.
+- `agt status` shows review and QA state, and for the branch its PR/MR, checks, pushed and landable state.
 - `agt schema <command>` prints the JSON fields and types a command prints.
 - `agt doctor` checks host tools and repository setup, with hints for problems it finds.
 - `agt check run` skips a test or lint command that already passed on the same git tree, recording a pass only if the code did not change during the run.

@@ -23,6 +23,8 @@ use crate::task;
 use crate::wait;
 use crate::worktree;
 
+mod status;
+
 /// Tools for coding agents.
 #[derive(Parser)]
 #[command(name = "agt", version, about)]
@@ -55,7 +57,7 @@ enum Command {
     Review(Box<review::cli::Cli>),
     /// What was tested, where, and what came up: QA checks and threads beside the review.
     Qa(Box<review::cli::QaCli>),
-    /// Review and QA state of a PR/MR, worktree or branch, or of every open PR/MR (`--all`).
+    /// Review and QA state, and the PR/MR, checks, pushed and landable state, of a PR/MR, worktree or branch; every open PR/MR with `--all`.
     Status(Box<review::cli::StatusCli>),
     /// Durable task records.
     Task(task::cli::Cli),
@@ -173,7 +175,15 @@ fn dispatch(command: Command) -> Result<Output> {
     match command {
         Command::Review(args) => review::commands::run(*args),
         Command::Qa(args) => review::commands::run_qa(*args),
-        Command::Status(args) => review::commands::run_status(*args),
+        Command::Status(args) => {
+            let current = args.status.report.name.is_none()
+                && args.selection.target.is_none()
+                && args.selection.range.is_none();
+            Ok(status::with_forge(
+                review::commands::run_status(*args)?,
+                current,
+            ))
+        }
         Command::Task(args) => task::cli::run(args),
         Command::Branch(args) => branch::run(args),
         Command::Check(args) => check::run(args),

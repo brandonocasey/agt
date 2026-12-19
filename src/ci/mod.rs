@@ -471,6 +471,15 @@ fn watch_targets(
     reject_duplicates(resolved)
 }
 
+/// The checks of PR/MR `number` of the current repository's tracker, read once: its `status`
+/// and `reason` as `ci wait` would report them at this moment.
+pub fn state_of(number: u64) -> Result<serde_json::Value> {
+    Offline::current().forbid("agt ci")?;
+    let resolved = target::resolve(target::parse(&format!("#{number}"))?, None)?;
+    let state = poll::snapshot(&resolved, None, false, 0, None).state;
+    Ok(serde_json::json!({"status": state["status"], "reason": state["reason"]}))
+}
+
 fn reject_duplicates(resolved: Vec<target::Resolved>) -> Result<Vec<target::Resolved>> {
     let mut seen = HashSet::new();
     if let Some(duplicate) = resolved.iter().find(|target| !seen.insert(&target.key)) {

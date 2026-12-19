@@ -716,6 +716,14 @@ ran on (a rebase with the same tree counts as tested), and what was fixed with e
 fix commit. New JSON keys: `opened_at`, `untested_commits`, `tested_head` and
 `fixed` (`threads`, `checks`).
 
+`agt status` also shows what the host says about the branch.
+Its JSON adds `pr` (the fields of `agt pr show`), `ci` (`status` and `reason` of the PR/MR's checks, as `ci wait` reads them), `pushed` and `landable` (each a check of `agt branch check`, with `status` and `report` or `error`).
+A field is `null` when it cannot be read: offline, without a tracker, or with no PR/MR for the branch.
+Offline, only `landable` is read.
+A terminal report ends with `pr:`, `ci:`, `pushed:` and `landable:` lines, only for the current branch.
+`--all` adds none of this.
+The calls are those of `pr show`, `ci wait` and `branch check`, so a slow host slows `agt status`.
+
 `--all` prints `MR | BRANCH | OPENED | UNREVIEWED | UNTESTED | OPEN | FIXED | QA`:
 open PRs/MRs of the pull request tracker chosen as `agt pr` does, oldest first, then
 local targets that have records but no PR/MR. Offline, or without a tracker, it lists
