@@ -156,7 +156,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     ("worktree prepare", "agt worktree prepare feat/login --wait"),
     ("worktree port", "agt worktree port feat/login --env"),
-    ("worktree list", "agt worktree list --limit 10"),
+    ("worktree list", "agt worktree list --merged --limit 10"),
     ("worktree delete", "agt worktree delete feat/login --yes"),
     ("worktree restore", "agt worktree restore a1b2c3d4"),
     ("worktree trust", "agt worktree trust"),

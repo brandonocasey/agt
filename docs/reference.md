@@ -2368,7 +2368,7 @@ agt worktree prepare [BRANCH|PATH] [--clone-deps]  # install dependencies from t
 agt worktree prepare --hooks [BRANCH|PATH]  # rerun only the create hooks, no installs (after a failed one)
 agt worktree prepare --wait [BRANCH|PATH] [--timeout TIME] [--interval TIME]  # wait for the background setup `create --background` started
 agt worktree port [BRANCH|PATH] [--env]    # a stable dev-server port
-agt worktree list [--all-repos] [--limit N]  # this repository's linked worktrees, or every repository under the roots
+agt worktree list [--all-repos] [--merged] [--dirty] [--limit N]  # this repository's linked worktrees, or every repository under the roots; --merged keeps those whose HEAD is in the default branch, --dirty those with modified or untracked files
 agt worktree delete BRANCH|PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)
 agt cleanup --kind worktrees [--all-repos] [--yes] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]...  # remove landed worktrees, delete landed branches
 agt worktree trust [BRANCH|PATH]        # trust the repository's [worktree.hooks]

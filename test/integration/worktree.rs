@@ -916,6 +916,20 @@ fn list_reports_counts_ahead_and_merged_for_this_repo_and_all_roots() {
     assert_eq!(done["merged"], true);
     assert_eq!(done["ahead"], 0);
 
+    let only = |flags: &[&str]| -> Vec<String> {
+        let mut args = vec!["list"];
+        args.extend(flags);
+        f.json(&args)["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["branch"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(only(&["--merged"]), ["merged"]);
+    assert_eq!(only(&["--dirty"]), ["feat"]);
+    assert!(only(&["--merged", "--dirty"]).is_empty());
+
     // `--all-repos` scans the configured roots, not the current repository.
     let other = f.env.path("home/code/proj");
     fs::create_dir_all(&other).unwrap();
