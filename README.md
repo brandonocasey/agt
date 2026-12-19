@@ -94,7 +94,7 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 
 ### Routine checks and GitHub/GitLab/Forgejo workflows
 
-- `agt pr` shows, creates, edits, and merges pull requests and merge requests, and uploads images for their descriptions. With `--local`, `show`, `list`, `merge` and `merge --auto` work on local branches with no forge. `merge` fast-forwards, or rebases first with `--method rebase`. `merge --auto` waits up to 270 seconds, then exits 3 if a gate still fails.
+- `agt pr` shows, lists, creates, edits, closes, reopens, comments on, readies and merges pull requests and merge requests, and uploads images for their descriptions. With `--local`, `show`, `list`, `merge` and `merge --auto` work on local branches with no forge. `merge` fast-forwards, or rebases first with `--method rebase`. `merge --auto` waits up to 270 seconds, then exits 3 if a gate still fails.
 - `agt ci` waits for checks, or for a PR or MR to merge or close. `agt ci watch` prints an event for each change of a PR or MR (comments, reviews, checks, pushes, rebases, close or merge). Its failure report lists the failed checks of a GitHub or Forgejo PR (with failing steps on Forgejo). For a GitLab MR it also compares failures against default-branch history. `ci log` prints one job's log (GitLab, GitHub or Forgejo). `ci retry` reruns a job, or the failed jobs of a GitLab pipeline or GitHub run. It also reruns a whole Forgejo/Gitea run.
 - `agt secrets` scans repository files for credential patterns without printing matched values.
 - `agt config show` prints each setting and the file it came from; `agt config check` validates both config files.

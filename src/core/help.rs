@@ -117,6 +117,13 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("pr list", "agt pr list --state closed --limit 20"),
     ("pr create", "agt pr create --title 'Fix login' --draft"),
     ("pr edit", "agt pr edit 123 --add-label bug,ui"),
+    ("pr close", "agt pr close 123 --dry-run"),
+    ("pr reopen", "agt pr reopen 123"),
+    (
+        "pr comment",
+        "agt pr comment 123 --body 'Rebased onto main'",
+    ),
+    ("pr ready", "agt pr ready 123"),
     ("pr upload", "agt pr upload screenshot.png"),
     ("pr merge", "agt pr merge 123 --sha 3aa6857 --method squash"),
     ("pr auto-merge", "agt pr auto-merge off 123"),

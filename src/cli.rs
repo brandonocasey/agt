@@ -72,7 +72,7 @@ enum Command {
     /// Delete stale reviews, issues, tasks, locks and backups across every repository.
     Cleanup(cleanup::Cli),
     /// GitHub, GitLab or Forgejo PRs/MRs, or local branches with `--local`. Commands: show,
-    /// list, create, edit, merge (behind a head-sha guard), pause auto-merge, upload images.
+    /// list, create, edit, close, reopen, comment, ready, merge (behind a head-sha guard), pause auto-merge, upload images.
     Pr(pr::Cli),
     /// Cost, context, tool, cache, error and friction reports from agent transcripts, and search of what you typed.
     Sessions(sessions::Cli),

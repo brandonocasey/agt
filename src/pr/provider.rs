@@ -133,6 +133,16 @@ pub trait Provider {
         fail("this provider cannot update a PR")
     }
 
+    /// Closes `pr` without merging it, or opens it again.
+    fn set_open(&self, _pr: &Pr, _open: bool) -> Result<()> {
+        fail("this provider cannot close or reopen a PR")
+    }
+
+    /// Posts `body` as a comment on `pr`.
+    fn comment(&self, _pr: &Pr, _body: &str) -> Result<()> {
+        fail("this provider cannot comment on a PR")
+    }
+
     /// Refuses before any file is read when the host cannot take uploads.
     fn upload_check(&self) -> Result<()> {
         Ok(())

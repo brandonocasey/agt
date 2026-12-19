@@ -10,6 +10,7 @@ mod gates;
 mod github;
 mod gitlab;
 mod intent;
+mod lifecycle;
 mod local;
 mod memo;
 mod provider;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
+use self::lifecycle::Step;
 use self::local::Local;
 use self::provider::{At, Filter, NewPr, Outcome, Provider};
 use self::remote::Remote;
@@ -139,10 +141,18 @@ enum Command {
         branch: Option<String>,
     },
     /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most 100).
+    ///
+    /// `--author` and `--label` keep rows of the PRs/MRs read, which are the newest 100.
     List {
         /// Only those you authored.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "author")]
         mine: bool,
+        /// Only those this user opened, by login (case does not matter).
+        #[arg(long, value_name = "USER", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        author: Option<String>,
+        /// Only those with this label; comma separated or repeated, and each must be on it.
+        #[arg(long, value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
+        label: Vec<String>,
         /// Only this head branch.
         #[arg(long)]
         branch: Option<String>,
@@ -180,6 +190,47 @@ enum Command {
         /// Convert to a draft; `--draft=false` marks it ready for review.
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", value_name = "BOOL")]
         draft: Option<bool>,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Close a PR/MR without merging it; prints it afterwards.
+    ///
+    /// One that is closed already is left as it is. A merged one is refused.
+    Close {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Open a closed PR/MR again; prints it afterwards.
+    ///
+    /// One that is open already is left as it is. A merged one is refused.
+    Reopen {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Post a comment on a PR/MR; prints `{number, url, commented}`.
+    Comment {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        /// The comment; `-` reads stdin.
+        #[arg(long)]
+        body: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Mark a draft PR/MR as ready for review; prints it afterwards.
+    ///
+    /// One that is not a draft is left as it is. Same as `edit --draft=false`.
+    Ready {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
         #[command(flatten)]
         preview: DryRun,
     },
@@ -272,7 +323,11 @@ impl Command {
             | Self::Edit { preview, .. }
             | Self::Upload { preview, .. }
             | Self::Merge { preview, .. }
-            | Self::AutoMerge { preview, .. } => preview.dry_run,
+            | Self::AutoMerge { preview, .. }
+            | Self::Close { preview, .. }
+            | Self::Reopen { preview, .. }
+            | Self::Comment { preview, .. }
+            | Self::Ready { preview, .. } => preview.dry_run,
             Self::Show { .. } | Self::List { .. } => false,
         }
     }
@@ -361,6 +416,16 @@ pub struct Pr {
 
 impl Pr {
     /// The number a forge request names; a forge PR/MR always has one.
+    /// Whether `author` is none or the login that opened this PR/MR.
+    fn is_by(&self, author: Option<&str>) -> bool {
+        author.is_none_or(|login| self.author.eq_ignore_ascii_case(login))
+    }
+
+    /// Whether every one of `labels` is on this PR/MR.
+    fn has_labels(&self, labels: &[String]) -> bool {
+        labels.iter().all(|label| self.labels.contains(label))
+    }
+
     fn forge_number(&self) -> u64 {
         self.number.unwrap_or_default()
     }
@@ -411,7 +476,11 @@ fn provider<'a>(repo: &'a Repo, cli: &Cli, gates: &'a dyn Gates) -> Result<Box<d
     let given = match &cli.command {
         Command::Edit { number, .. }
         | Command::Merge { number, .. }
-        | Command::AutoMerge { number, .. } => Some(number.as_str()),
+        | Command::AutoMerge { number, .. }
+        | Command::Close { number, .. }
+        | Command::Reopen { number, .. }
+        | Command::Comment { number, .. }
+        | Command::Ready { number, .. } => Some(number.as_str()),
         Command::Show { number, .. } => number.as_deref(),
         Command::List { .. } | Command::Create(_) | Command::Upload { .. } => None,
     };
@@ -506,6 +575,8 @@ fn execute(
         }
         Command::List {
             mine,
+            author,
+            label,
             branch,
             state,
             limit,
@@ -515,7 +586,12 @@ fn execute(
                 state,
                 mine,
             })?;
-            let rows = found.iter().take(limit as usize).map(Pr::json).collect();
+            let rows = found
+                .iter()
+                .filter(|pr| pr.is_by(author.as_deref()) && pr.has_labels(&label))
+                .take(limit as usize)
+                .map(Pr::json)
+                .collect();
             Ok(Output::Json(shape::list("prs", rows)))
         }
         Command::Create(args) => create(provider, repo, args),
@@ -572,6 +648,10 @@ fn execute(
             }
             settle(outcome, after.json())
         }
+        Command::Close { number, .. } => lifecycle::set_state(provider, &number, Step::Close),
+        Command::Reopen { number, .. } => lifecycle::set_state(provider, &number, Step::Reopen),
+        Command::Comment { number, body, .. } => lifecycle::comment(provider, &number, &body),
+        Command::Ready { number, .. } => lifecycle::ready(provider, &number),
         Command::AutoMerge {
             switch,
             number: given,

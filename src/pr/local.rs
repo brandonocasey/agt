@@ -261,7 +261,7 @@ impl Provider for Local<'_> {
         Capabilities {
             resumes_auto_merge: true,
             no_text: Some(
-                "a local PR is the branch itself, and nothing stores a title, body, label or image for it",
+                "a local PR is the branch itself, and nothing stores a state, title, body, label, comment or image for it",
             ),
         }
     }

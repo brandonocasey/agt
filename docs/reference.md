@@ -2031,14 +2031,18 @@ and the Forgejo API description. No test ran a real `tea` or Forgejo host; the t
 `agt pr` is one GitHub/GitLab/Forgejo-neutral command for the PR/MR of the current repository; the forge
 comes from the tracker of the `origin` remote (or the tracker `--remote <name|host/repo>`, or a PR/MR URL, names; see
 [Issues](#issues)), and `gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in. A forge call that fails with HTTP 401 or a missing login ends with the exact login command: `gh auth login --hostname HOST`, `glab auth login --hostname HOST` or `tea login add --url https://HOST`. A call whose tool is missing says where to install it. `agt issue`, `agt review` and `agt ci` do the same. `create`, `update`,
-`merge`, `auto-merge` and `upload` are refused when `push` was set to `off` for the tracker. `--local` works on local branches with no forge. It is global, never
+`close`, `reopen`, `comment`, `ready`, `merge`, `auto-merge` and `upload` are refused when `push` was set to `off` for the tracker. `--local` works on local branches with no forge. It is global, never
 automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Output is JSON.
 
 ```sh
 agt pr [--remote R | --local] view [<n>|<url>] [--branch B]
-agt pr list [--mine] [--branch B] [--state open|merged|closed|all] [--limit N]
+agt pr list [--mine | --author USER] [--label L] [--branch B] [--state open|merged|closed|all] [--limit N]
 agt pr create --title T [--body B|-] [--base BRANCH] [--draft] [--dry-run]
 agt pr edit <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]] [--dry-run]
+agt pr close <n> [--dry-run]
+agt pr reopen <n> [--dry-run]
+agt pr comment <n> --body TEXT|- [--dry-run]
+agt pr ready <n> [--dry-run]
 agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto] [--dry-run]
 agt pr auto-merge off|on <n> [--sha HEAD] [--dry-run]
 agt pr upload <file>... [--dry-run]
@@ -2046,6 +2050,17 @@ agt pr upload <file>... [--dry-run]
 
 `--body -` on `create` and `edit` reads the body from stdin.
 `list` prints `{count, prs}`. `--state closed` lists PRs/MRs closed without a merge.
+`--author USER` keeps the PRs/MRs that login opened, and `--mine` is the signed-in user.
+`--label L` keeps those that carry every label named, comma separated or repeated.
+Both filter the newest 100 PRs/MRs that `list` reads, and `--limit` then counts the rows kept.
+
+`close` closes a PR/MR without merging it, and `reopen` opens it again.
+Each prints the PR/MR afterwards, leaves one already in that state as it is, and refuses a merged one (exit 6).
+`comment` posts `--body` (`-` reads stdin) and prints `{number, url, commented}`; a blank body exits 2.
+`ready` marks a draft as ready for review, as `edit --draft=false` does, and leaves a PR/MR that is no draft as it is.
+All four take `--dry-run` and are refused when `push` is `off`, like `edit`.
+They go through GitHub's pulls and issues routes, GitLab's `state_event` and notes, and Forgejo's pulls and issues routes.
+With `--local` they are refused: a local PR is the branch, and nothing stores a state or comment for it.
 
 `show` without a number reads the PR/MR of `--branch` or the current branch (an open one first,
 else the newest) and prints `number`, `url`, `title`, `state` (`open`, `merged`, `closed`),

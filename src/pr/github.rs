@@ -378,6 +378,16 @@ impl Provider for Github {
         update(t, repo, current, changes)
     }
 
+    fn set_open(&self, pr: &Pr, open: bool) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::set_open(t, repo, pr.forge_number(), open)
+    }
+
+    fn comment(&self, pr: &Pr, body: &str) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::comment(t, repo, pr.forge_number(), body)
+    }
+
     fn upload_check(&self) -> Result<()> {
         if self.0.origin.host != UPLOAD_HOST {
             return fail(format!(

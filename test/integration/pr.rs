@@ -2469,3 +2469,172 @@ fn a_dry_run_is_refused_with_local() {
         &["--local", "merge", "feat", "--sha", SHA, "--dry-run"],
     );
 }
+
+fn gh_rest(env: &Env, method: &str, route: &str) {
+    env.respond(&["api", "--method", method, route, "--input", "-"], "{}");
+}
+
+#[test]
+fn github_close_and_reopen_patch_the_pull_state() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    gh_rest(&env, "PATCH", "repos/o/r/pulls/7");
+    ok(&env, &["close", "7"]);
+    gh_view(&env, 7, &json!({"state": "CLOSED"}));
+    ok(&env, &["reopen", "7"]);
+    let sent = inputs(&env);
+    assert_eq!(sent[0].1, json!({"state": "closed"}));
+    assert_eq!(sent[1].1, json!({"state": "open"}));
+}
+
+#[test]
+fn closing_a_closed_pr_writes_nothing_and_a_merged_one_is_refused() {
+    let env = github();
+    gh_view(&env, 7, &json!({"state": "CLOSED"}));
+    assert_eq!(ok(&env, &["close", "7"])["state"], "closed");
+    gh_view(&env, 7, &json!({}));
+    assert_eq!(ok(&env, &["reopen", "7"])["state"], "open");
+    assert!(env.forge_inputs().is_empty());
+    gh_view(&env, 7, &json!({"state": "MERGED"}));
+    assert!(err(&env, &["close", "7"]).contains("is merged"));
+    assert!(err(&env, &["reopen", "7"]).contains("is merged"));
+    assert!(env.forge_inputs().is_empty());
+}
+
+#[test]
+fn github_comment_posts_to_the_issue_route() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    gh_rest(&env, "POST", "repos/o/r/issues/7/comments");
+    let shown = ok(&env, &["comment", "7", "--body", "Looks good"]);
+    assert_eq!(shown["commented"], true);
+    assert_eq!(shown["number"], 7);
+    assert_eq!(inputs(&env)[0].1, json!({"body": "Looks good"}));
+    assert!(usage_err(&env, &["comment", "7", "--body", "  "]).contains("empty"));
+}
+
+#[test]
+fn github_ready_marks_only_a_draft() {
+    let env = github();
+    gh_view(&env, 7, &json!({"isDraft": true}));
+    env.respond(
+        &["api", "graphql", "-f", "query=PrDraft", "-f", "id=PR_node"],
+        "{}",
+    );
+    ok(&env, &["ready", "7"]);
+    gh_view(&env, 7, &json!({}));
+    ok(&env, &["ready", "7"]);
+    let calls = env.forge_calls().join("\n");
+    assert_eq!(calls.matches("query=PrDraft").count(), 1);
+}
+
+#[test]
+fn gitlab_close_reopen_and_comment() {
+    let env = gitlab();
+    let path = format!("{GL_MRS}/3");
+    let opened = json!({"state": "opened", "merge_when_pipeline_succeeds": false});
+    gl_get(&env, &path, &gl_mr(&opened));
+    gl_put(&env, &path);
+    ok(&env, &["close", "3"]);
+    gl_get(
+        &env,
+        &path,
+        &gl_mr(&json!({"state": "closed", "merge_when_pipeline_succeeds": false})),
+    );
+    ok(&env, &["reopen", "3"]);
+    let mut post = vec!["api", "-X", "POST", "projects/g%2Fp/merge_requests/3/notes"];
+    post.extend(GL_WRITE);
+    env.respond(&post, "{}");
+    ok(&env, &["comment", "3", "--body", "Hello"]);
+    let sent = inputs(&env);
+    assert_eq!(sent[0].1, json!({"state_event": "close"}));
+    assert_eq!(sent[1].1, json!({"state_event": "reopen"}));
+    assert_eq!(sent[2].1, json!({"body": "Hello"}));
+}
+
+#[test]
+fn forgejo_close_comment_and_ready() {
+    let env = forgejo();
+    fj_view(&env, 7, &json!({}));
+    fj_write(&env, "PATCH", &format!("{FJ_PULLS}/7"), &json!({}));
+    ok(&env, &["close", "7"]);
+    fj_write(&env, "POST", "repos/o/r/issues/7/comments", &json!({}));
+    ok(&env, &["comment", "7", "--body", "Hello"]);
+    fj_view(&env, 7, &json!({"title": "WIP: Add a"}));
+    ok(&env, &["ready", "7"]);
+    let sent = inputs(&env);
+    assert_eq!(sent[0].1, json!({"state": "closed"}));
+    assert_eq!(sent[1].1, json!({"body": "Hello"}));
+    assert_eq!(sent[2].1, json!({"title": "Add a"}));
+}
+
+#[test]
+fn close_reopen_comment_and_ready_take_a_dry_run() {
+    let env = github();
+    gh_view(&env, 7, &json!({"isDraft": true}));
+    for args in [
+        &["close", "7", "--dry-run"][..],
+        &["comment", "7", "--body", "x", "--dry-run"],
+        &["ready", "7", "--dry-run"],
+    ] {
+        let out = ok(&env, args);
+        assert_eq!(out["dry_run"], true, "{args:?}: {out}");
+        assert_eq!(
+            out["writes"].as_array().unwrap().len(),
+            1,
+            "{args:?}: {out}"
+        );
+    }
+    gh_view(&env, 7, &json!({"state": "CLOSED"}));
+    let out = ok(&env, &["reopen", "7", "--dry-run"]);
+    assert_eq!(out["writes"].as_array().unwrap().len(), 1, "{out}");
+    assert!(!wrote(&env));
+}
+
+#[test]
+fn a_local_pr_refuses_close_reopen_comment_and_ready() {
+    let env = github();
+    for args in [
+        &["close", "feat"][..],
+        &["reopen", "feat"],
+        &["comment", "feat", "--body", "x"],
+        &["ready", "feat"],
+    ] {
+        let mut all = vec!["--local"];
+        all.extend(args);
+        let message = err(&env, &all);
+        assert!(message.contains("is not available"), "{args:?}: {message}");
+    }
+}
+
+#[test]
+fn list_keeps_the_rows_of_an_author_and_every_label() {
+    let env = github();
+    gh_list(
+        &env,
+        "feat",
+        &[
+            node(1, &json!({})),
+            node(2, &json!({"author": {"login": "other"}})),
+            node(
+                3,
+                &json!({"labels": {"nodes": [{"name": "bug"}, {"name": "ui"}]}}),
+            ),
+            node(4, &json!({"labels": {"nodes": [{"name": "ui"}]}})),
+        ],
+    );
+    let numbers = |args: &[&str]| {
+        let mut all = vec!["list", "--branch", "feat"];
+        all.extend(args);
+        ok(&env, &all)["prs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(&["--author", "OTHER"]), [2]);
+    assert_eq!(numbers(&["--label", "bug,ui"]), [3]);
+    assert_eq!(numbers(&["--label", "ui", "--author", "me"]), [3, 4]);
+    assert_eq!(numbers(&["--label", "bug", "--limit", "1"]), [1]);
+}

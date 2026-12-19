@@ -311,6 +311,27 @@ impl Provider for Gitlab {
         update(t, repo, current, changes)
     }
 
+    fn set_open(&self, pr: &Pr, open: bool) -> Result<()> {
+        let (t, repo) = self.0.api();
+        let event = if open { "reopen" } else { "close" };
+        t.send(&Request::rest(
+            Method::Put,
+            format!("{}/{}", base(repo), pr.forge_number()),
+            Some(json!({ "state_event": event })),
+        ))?;
+        Ok(())
+    }
+
+    fn comment(&self, pr: &Pr, body: &str) -> Result<()> {
+        let (t, repo) = self.0.api();
+        t.send(&Request::rest(
+            Method::Post,
+            format!("{}/{}/notes", base(repo), pr.forge_number()),
+            Some(json!({ "body": body })),
+        ))?;
+        Ok(())
+    }
+
     fn uploader(&self) -> Result<Uploader<'_>> {
         let (t, repo) = self.0.api();
         let host = self.0.origin.host.as_str();

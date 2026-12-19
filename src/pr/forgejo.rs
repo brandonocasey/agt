@@ -268,6 +268,16 @@ impl Provider for Forgejo {
         update(t, repo, current, changes)
     }
 
+    fn set_open(&self, pr: &Pr, open: bool) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::set_open(t, repo, pr.forge_number(), open)
+    }
+
+    fn comment(&self, pr: &Pr, body: &str) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::comment(t, repo, pr.forge_number(), body)
+    }
+
     fn uploader(&self) -> Result<Uploader<'_>> {
         fail(
             "Forgejo can attach an image only to an existing issue or comment, \

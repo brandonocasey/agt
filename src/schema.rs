@@ -438,8 +438,19 @@ pub const SHAPES: &[Shape] = &[
             "pr edit",
             "pr merge",
             "pr auto-merge",
+            "pr close",
+            "pr reopen",
+            "pr ready",
         ],
         PR,
+    ),
+    json(
+        &["pr comment"],
+        &[
+            ("number", "number|null"),
+            ("url", "string|null"),
+            ("commented", "boolean"),
+        ],
     ),
     list(&["pr list"], "prs", PR),
     json(
