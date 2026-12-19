@@ -109,7 +109,7 @@ fn the_bash_script_completes_live_values_where_the_hooks_say() {
         .unwrap();
     let script = r#"
 agt() { "$AGT_TEST_BIN" "$@"; }
-source <(agt completions bash) 2>/dev/null
+eval "$(agt completions bash)"
 complete_words() {
     COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); COMPREPLY=()
     _agt_live agt
