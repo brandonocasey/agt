@@ -262,6 +262,11 @@ fn the_bash_script_loads_under_the_system_bash() {
 #[test]
 fn the_zsh_script_finds_live_values() {
     if Command::new("zsh").arg("--version").output().is_err() {
+        // CI installs zsh, so a missing shell there must fail rather than hide the test.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "zsh is not installed, and CI must run this test"
+        );
         eprintln!("skipped: zsh is not installed");
         return;
     }
