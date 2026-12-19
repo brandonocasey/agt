@@ -327,6 +327,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 &publish::Options {
                     dry_run,
                     not_own,
+                    keep_not_own_local: false,
                     only,
                     approval: approval_id,
                     run: None,

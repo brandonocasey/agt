@@ -122,8 +122,15 @@ fn review_sync_dry_run_pulls_nothing_and_prints_the_publish() {
     assert!(writes.is_empty(), "a dry run sends nothing: {writes:?}");
 }
 
+/// The exit code and stderr of a command that must fail.
+fn failure(env: &crate::support::Env, args: &[&str]) -> (Option<i32>, String) {
+    let output = env.exec(args, None, &[]);
+    assert!(!output.status.success(), "{args:?} should fail");
+    (output.status.code(), output.stderr_text())
+}
+
 #[test]
-fn review_sync_dry_run_of_an_unstored_pr_previews_nothing() {
+fn review_sync_dry_run_of_an_unstored_pr_does_not_preview_the_stored_review() {
     let svc = Github::new();
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
@@ -131,10 +138,56 @@ fn review_sync_dry_run_of_an_unstored_pr_previews_nothing() {
     svc.link(&setup);
     env.write_config("[sync]\npush = \"manual\"\n");
     github::sync_fixtures(&setup);
-    let report = env.run(&["sync", "--dry-run", "--pr", "43"]);
-    assert_eq!(
-        report["push"]["published"],
-        serde_json::json!([]),
-        "{report}"
-    );
+    let real = failure(env, &["sync", "--pr", "43"]);
+    let dry = failure(env, &["sync", "--dry-run", "--pr", "43"]);
+    assert_eq!(dry, real);
+}
+
+#[test]
+fn review_sync_dry_run_of_a_branch_review_previews_the_publish_of_its_pr() {
+    let setup = Setup::synced_branch(github::ORIGIN);
+    github::sync_fixtures(&setup);
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"manual\"\n");
+    let branch_target = env.run(&["status", "--full"])["target"].clone();
+    let report = env.run(&["sync", "--dry-run", "--pr", "42"]);
+    let published = &report["push"]["published"];
+    assert_eq!(published.as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(published[0]["dry_run"], true, "{report}");
+    assert_eq!(report["synced"].as_array().unwrap().len(), 0, "{report}");
+    assert_eq!(env.run(&["status", "--full"])["target"], branch_target);
+    let writes: Vec<String> = env
+        .forge_calls()
+        .into_iter()
+        .filter(|call| call.contains("--method") && !call.contains("--method GET"))
+        .collect();
+    assert!(writes.is_empty(), "a dry run sends nothing: {writes:?}");
+    // The real run publishes the same pull request under the key the dry run found.
+    let real = env.pull(&["sync", "--pr", "42"]);
+    assert_eq!(real["target"], "gh-42", "{real}");
+    assert_eq!(real["renamed_from"], branch_target, "{real}");
+    assert_eq!(published[0]["target"], real["target"], "{report}");
+}
+
+#[test]
+fn review_sync_dry_run_of_a_missing_pr_fails_like_the_real_run() {
+    let setup = Setup::synced_branch(github::ORIGIN);
+    github::sync_fixtures(&setup);
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"manual\"\n");
+    let real = failure(env, &["sync", "--pr", "99999"]);
+    let dry = failure(env, &["sync", "--dry-run", "--pr", "99999"]);
+    assert_eq!(dry, real);
+}
+
+#[test]
+fn review_sync_dry_run_of_an_unknown_target_fails_like_the_real_run() {
+    let setup = Setup::synced_branch(github::ORIGIN);
+    github::sync_fixtures(&setup);
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"manual\"\n");
+    let real = failure(env, &["--target", "X", "sync"]);
+    let dry = failure(env, &["--target", "X", "sync", "--dry-run"]);
+    assert!(dry.1.contains("target X not found"), "{dry:?}");
+    assert_eq!(dry, real);
 }

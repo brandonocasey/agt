@@ -177,6 +177,7 @@ pub(super) fn publish_ended(ctx: &mut Ctx, run: &str, offline: Offline) {
             &super::publish::Options {
                 dry_run: false,
                 not_own: false,
+                keep_not_own_local: false,
                 only: Vec::new(),
                 approval: None,
                 run: Some(run.to_owned()),

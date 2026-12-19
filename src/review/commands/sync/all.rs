@@ -7,9 +7,9 @@
 
 use serde_json::{Value, json};
 
-use super::{connect, connection_of, sync, sync_with};
+use super::{connection_of, sync, sync_with};
 use crate::core::config::{Config, Kind};
-use crate::core::error::{Result, fail};
+use crate::core::error::{Error, Result, fail};
 use crate::forge::select::select_tracker;
 use crate::review::cli::SyncArgs;
 use crate::review::commands::publish::{self, Options};
@@ -39,21 +39,32 @@ fn stored_reviews(ctx: &Ctx, remote: Option<&str>) -> Result<Vec<(String, Review
     Ok(reviews)
 }
 
-/// The target keys a dry run publishes: the one `--pr` or `--target` names, else every stored
-/// review's. A key with no stored target is left out, since a dry run imports nothing.
-fn dry_run_keys(ctx: &Ctx, args: &SyncArgs) -> Result<Vec<String>> {
-    let named = if let Some(pr) = args.pr.as_deref() {
-        let config = Config::load_for_repo(&ctx.repo)?;
-        Some(connect(ctx, &config, Some(pr), args.remote.as_deref())?.key)
-    } else {
-        ctx.selection.target.clone()
-    };
-    let Some(key) = named else {
-        let reviews = stored_reviews(ctx, args.remote.as_deref())?;
-        return Ok(reviews.into_iter().map(|(key, _)| key).collect());
-    };
-    let stored = ctx.store.load(&ctx.dir, &key)?.is_some();
-    Ok(if stored { vec![key] } else { Vec::new() })
+/// Whether a dry run names its one review with `--pr` or `--target`.
+fn names_one(ctx: &Ctx, args: &SyncArgs) -> bool {
+    args.pr.is_some() || ctx.selection.target.is_some()
+}
+
+/// The publish a dry run previews for the one review `--pr` or `--target` names. It runs the
+/// steps the real sync runs to find that review, reading the forge and writing nothing, so a
+/// PR/MR that is missing or a target that is not stored fails the same way.
+fn dry_run_named(ctx: &Ctx, args: &SyncArgs) -> Result<Value> {
+    if args.pr.is_none()
+        && let Some(key) = &ctx.selection.target
+        && ctx.store.load(&ctx.dir, key)?.is_none()
+    {
+        return Err(Error::not_found(format!("target {key}")));
+    }
+    let mut sub = sub_ctx(
+        ctx,
+        ctx.selection.target.as_deref(),
+        SubCtx::Push { dry_run: true },
+    )?;
+    publish::publish(
+        &mut sub,
+        args.pr.as_deref(),
+        args.remote.as_deref(),
+        &push_options(true),
+    )
 }
 
 pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Value> {
@@ -62,7 +73,12 @@ pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Val
     let mut pulled = Vec::new();
     let mut keys = Vec::new();
     if dry_run {
-        keys = dry_run_keys(ctx, args)?;
+        if !names_one(ctx, args) {
+            keys = stored_reviews(ctx, remote)?
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+        }
     } else if pr.is_some() || ctx.selection.target.is_some() {
         let value = sync(ctx, pr, remote)?;
         if let Some(key) = value["target"].as_str() {
@@ -85,15 +101,12 @@ pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Val
         }
     }
     let mut pushed = Vec::new();
-    let mut kept = 0;
+    if dry_run && names_one(ctx, args) {
+        pushed.push(dry_run_named(ctx, args)?);
+    }
     for key in &keys {
         match push(ctx, key, dry_run) {
-            Ok(value) => {
-                if value.get("kept_local").is_some() {
-                    kept += 1;
-                }
-                pushed.push(value);
-            }
+            Ok(value) => pushed.push(value),
             Err(error) => {
                 eprintln!("agt: review publish {key}: {error}");
                 failed.push(format!("{key}: {error}"));
@@ -107,6 +120,10 @@ pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Val
             failed.join("; ")
         ));
     }
+    let kept = pushed
+        .iter()
+        .filter(|value| value.get("kept_local").is_some())
+        .count();
     let mut report = match pulled.as_slice() {
         [only] => only.clone(),
         _ => json!({}),
@@ -122,14 +139,14 @@ pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Val
 
 /// Pulls the stored review of target `key`.
 fn refresh(ctx: &Ctx, key: &str, review: &crate::store::model::Review) -> Result<Value> {
-    let sub = sub_ctx(ctx, key, SubCtx::Pull)?;
+    let sub = sub_ctx(ctx, Some(key), SubCtx::Pull)?;
     sync_with(&sub, &connection_of(review)?)
 }
 
 /// Publishes target `key` when its tracker sends; a review of someone else's PR/MR stays local.
 /// With `dry_run` it prints the payloads and writes nothing.
 fn push(ctx: &Ctx, key: &str, dry_run: bool) -> Result<Value> {
-    let mut sub = sub_ctx(ctx, key, SubCtx::Push { dry_run })?;
+    let mut sub = sub_ctx(ctx, Some(key), SubCtx::Push { dry_run })?;
     let review = sub
         .store
         .load(&sub.dir, key)?
@@ -142,19 +159,20 @@ fn push(ctx: &Ctx, key: &str, dry_run: bool) -> Result<Value> {
             "skipped": "not your PR/MR",
         }));
     }
-    publish::publish(
-        &mut sub,
-        None,
-        None,
-        &Options {
-            dry_run,
-            not_own: false,
-            only: Vec::new(),
-            approval: None,
-            run: None,
-            what: "push",
-        },
-    )
+    publish::publish(&mut sub, None, None, &push_options(dry_run))
+}
+
+/// The `publish` flags of the push half of a sync.
+fn push_options(dry_run: bool) -> Options {
+    Options {
+        dry_run,
+        not_own: false,
+        keep_not_own_local: true,
+        only: Vec::new(),
+        approval: None,
+        run: None,
+        what: "push",
+    }
 }
 
 /// What a repository opened for one review's pull or push does.
@@ -167,14 +185,14 @@ enum SubCtx {
     },
 }
 
-fn sub_ctx(ctx: &Ctx, key: &str, opening: SubCtx) -> Result<Ctx> {
+fn sub_ctx(ctx: &Ctx, key: Option<&str>, opening: SubCtx) -> Result<Ctx> {
     let (read_only, scratch_git) = match opening {
         SubCtx::Pull => (false, false),
         SubCtx::Push { dry_run } => (dry_run, true),
     };
     Ctx::new(
         Selection {
-            target: Some(key.to_owned()),
+            target: key.map(str::to_owned),
             range: None,
             default_branch: ctx.selection.default_branch.clone(),
         },

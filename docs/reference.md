@@ -153,6 +153,9 @@ Each tracker holds `tracker` and `writes`, and each write has `issue`, `kind`, `
 
 `review sync --dry-run` and `qa sync --dry-run` print `{"dry_run": true, "synced": [], "push": {"published": [...], "kept_local": false}}`.
 Each `published` entry is the `review publish --dry-run` output for one target.
+With `--pr` or `--target`, a dry run finds the review as the real sync does.
+It reads the PR or MR from the forge and writes nothing.
+A missing PR or an unknown target fails as it does without the flag.
 
 ### Exit status
 

@@ -133,6 +133,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
             &publish::Options {
                 dry_run,
                 not_own,
+                keep_not_own_local: false,
                 only,
                 approval: None,
                 run: None,
