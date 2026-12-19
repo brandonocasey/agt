@@ -709,3 +709,25 @@ fn old_verb_names_are_gone_from_restore_help_and_pr_edit_errors() {
         "{restore}"
     );
 }
+
+#[test]
+fn an_empty_item_in_a_comma_list_is_a_usage_error() {
+    let env = Env::new();
+    let cases: [&[&str]; 6] = [
+        &["issue", "list", "--label", "bug,,ui"],
+        &["issue", "list", "--assignee", "x,"],
+        &["issue", "list", "--label", ""],
+        &["sessions", "report", "--by", "agent,,model"],
+        &["branch", "check", "--checks", "pushed,"],
+        &["ci", "watch", "1", "--on", "comment,,merged"],
+    ];
+    for args in cases {
+        let output = run(&env, args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            output.stderr_text()
+        );
+    }
+}

@@ -2015,6 +2015,15 @@ fn a_missing_gitlab_job_is_pending_while_the_pipeline_runs_and_not_found_after()
 }
 
 #[test]
+fn a_job_name_with_a_comma_reaches_the_filter_whole() {
+    let name = "musl (ubuntu-latest, x86_64-unknown-linux-musl)";
+    let outcome = gitlab_job_wait("running", &[(name, "success"), ("e2e", "running")], &[name]);
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.events[0]["reason"], "required_checks_passed");
+    assert_eq!(outcome.events[0]["checks"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn a_blank_job_name_is_a_usage_error() {
     let outcome = run_jobs(&[], &[" "], &[]);
     assert_eq!(outcome.status, 2);
@@ -2524,7 +2533,7 @@ fn a_bare_number_on_a_gitlab_origin_is_its_merge_request() {
 
 #[test]
 fn a_job_filter_with_no_name_is_a_usage_error() {
-    for value in [",", " , ", ""] {
+    for value in ["", " "] {
         let outcome = run_with(&[], GITHUB_TARGET, &["--job", value], &[]);
         assert_eq!(outcome.status, 2, "{value:?}: {}", outcome.stderr);
         assert!(

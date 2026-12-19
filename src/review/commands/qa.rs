@@ -330,8 +330,7 @@ fn add_qa_meta(view: &mut Value, run: &QaRun) {
 
 /// `key=value` facts, each with a key.
 fn facts(env: Vec<String>) -> Result<Vec<String>> {
-    crate::core::shape::split_facts(&env)
-        .into_iter()
+    env.into_iter()
         .map(|fact| match fact.split_once('=') {
             Some((key, _)) if !key.trim().is_empty() => limited(fact, "--env"),
             _ => crate::core::error::usage(format!("--env must be key=value: {fact}")),

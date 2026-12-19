@@ -23,7 +23,6 @@ use clap::{Args, Subcommand};
 use crate::core::duration;
 use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
-use crate::core::shape;
 use crate::forge::auto::Offline;
 use crate::store::model::Forge;
 
@@ -144,8 +143,8 @@ enum Command {
         /// remote name or `host/repo`; default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
-        /// Wait only for the job or check with this exact name; comma separated or repeated.
-        /// A comma inside parentheses belongs to the name.
+        /// Wait only for the job or check with this exact name; repeat for several.
+        /// A comma stays in the name.
         #[arg(long = "job", value_name = "NAME")]
         jobs: Vec<String>,
         /// Wait until every PR or MR merged, or one closed, whatever the checks do.
@@ -319,7 +318,7 @@ pub fn run(cli: Cli) -> Result<Output> {
                 return usage("--interval cannot exceed --max-interval");
             }
             wait::run(&wait::Options {
-                targets: wait_targets(&targets, &job_names(&jobs)?, merged, remote.as_deref())?,
+                targets: wait_targets(&targets, &jobs, merged, remote.as_deref())?,
                 timeout,
                 interval,
                 max_interval,
@@ -405,15 +404,6 @@ fn failures_of(parsed: &target::Target, limit: usize, remote: Option<&str>) -> R
     failures::run(&gitlab, parsed.number, limit, &out)
 }
 
-/// The job names of `--job`, comma separated or repeated; a value with no name in it is an error.
-fn job_names(values: &[String]) -> Result<Vec<String>> {
-    let names = shape::split_list(values);
-    if !values.is_empty() && names.is_empty() {
-        return usage("--job needs a job name");
-    }
-    Ok(names)
-}
-
 /// Resolves the targets of `agt ci wait`; with `merged`, only PRs and MRs without `@SHA`.
 fn wait_targets(
     targets: &[String],
@@ -421,6 +411,9 @@ fn wait_targets(
     merged: bool,
     remote: Option<&str>,
 ) -> Result<Vec<target::Resolved>> {
+    if jobs.iter().any(|job| job.trim().is_empty()) {
+        return usage("--job needs a job name");
+    }
     let resolved = targets
         .iter()
         .map(|arg| {

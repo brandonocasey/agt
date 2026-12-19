@@ -44,50 +44,12 @@ pub fn times(value: Value) -> Value {
     }
 }
 
-/// The items of a list flag given comma separated, repeated or both. A comma inside `()` or
-/// `[]` stays in the item, so a job named `test (a, b)` survives; empty items are dropped.
-pub fn split_list(values: &[String]) -> Vec<String> {
-    let mut items = Vec::new();
-    for value in values {
-        let mut depth = 0_u32;
-        let mut current = String::new();
-        for ch in value.chars() {
-            match ch {
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth = depth.saturating_sub(1),
-                ',' if depth == 0 => {
-                    items.push(std::mem::take(&mut current));
-                    continue;
-                }
-                _ => {}
-            }
-            current.push(ch);
-        }
-        items.push(current);
+/// Value parser of a comma-split list flag: an empty item (`a,,b`, `a,` or `''`) is a usage error.
+pub fn item(raw: &str) -> Result<String, String> {
+    if raw.trim().is_empty() {
+        return Err("empty item; give a value between commas".to_owned());
     }
-    items
-        .into_iter()
-        .map(|item| item.trim().to_owned())
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
-/// The `KEY=VALUE` items of a flag given comma separated, repeated or both. A piece with no `=`
-/// continues the value before it, so `browsers=a,b` stays one item.
-pub fn split_facts(values: &[String]) -> Vec<String> {
-    let mut items: Vec<String> = Vec::new();
-    for value in values {
-        for (index, piece) in value.split(',').enumerate() {
-            match items.last_mut() {
-                Some(last) if index > 0 && !piece.contains('=') => {
-                    last.push(',');
-                    last.push_str(piece);
-                }
-                _ => items.push(piece.to_owned()),
-            }
-        }
-    }
-    items
+    Ok(raw.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -101,15 +63,10 @@ mod tests {
     }
 
     #[test]
-    fn list_flags_split_on_commas_outside_brackets() {
-        let given = vec!["a, b".to_owned(), "test (x, y),c".to_owned()];
-        assert_eq!(split_list(&given), ["a", "b", "test (x, y)", "c"]);
-    }
-
-    #[test]
-    fn facts_split_on_commas_before_a_new_key() {
-        let given = vec!["os=mac,browsers=a,b".to_owned(), "x=1".to_owned()];
-        assert_eq!(split_facts(&given), ["os=mac", "browsers=a,b", "x=1"]);
+    fn an_empty_item_is_refused() {
+        assert_eq!(item(" a ").as_deref(), Ok("a"));
+        assert!(item("").is_err());
+        assert!(item("  ").is_err());
     }
 
     #[test]

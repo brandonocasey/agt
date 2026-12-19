@@ -63,10 +63,14 @@ Each list command takes `--limit N`, a whole number of at least 1.
 `sessions search` takes 1 to 1000.
 On `ci failures`, `--limit` is the number of pipelines to compare.
 
-A flag with several values accepts commas and repeats.
+A flag with several values repeats, and some also take commas.
+Comma splitting works only where a value cannot hold a comma.
+These flags take commas or repeats: `--kind`, `--checks`, `--sections`, `--by`, `--on` and `--until`.
+So do `--only` of `review publish`, `--cover`, and the label and assignee flags.
+Free-text flags take repeats only: `--job`, `--env`, `--evidence` and `--root`.
+So `--job 'test (a, b)'` is one job and `--env browsers=a,b` keeps `a,b`.
+An empty item, as in `a,,b`, `a,` or `''`, is a usage error that names the flag.
 `--kind reviews,issues` and `--kind reviews --kind issues` are the same.
-A comma inside parentheses stays in the value.
-So `--job 'test (a, b)'` is one job.
 
 A PR or MR has the key `number` everywhere.
 A command argument that names one is `<PR>`: `12`, `#12`, `!12` or its URL.
@@ -1719,7 +1723,7 @@ target needs action (failed, canceled, skipped or manual, head changed, closed),
 It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
 
-`--job NAME` (repeatable, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
+`--job NAME` (repeatable, never split on commas, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
 
 `--merged` waits for each PR or MR to merge or close, whatever its checks do.
 A merged target is complete. A closed one needs action and stops the wait (exit 1).
@@ -2717,7 +2721,7 @@ Queued writes (`<text>` is read from stdin when it is `-`):
 | Command | Queues |
 | --- | --- |
 | `comment <key> <text> [--private]` | A comment; `--body <text>` is the same as the positional text. With `--private` it is kept as a note on the issue instead, never queued and never sent. |
-| `create --title T [--body B] [--parent KEY] [--add-label L]... [--add-assignee A]...` | A local issue under a `local-` key. `--tracker` selects a remote destination. `--label` and `--assignee` are accepted for `--add-label` and `--add-assignee`. Label and assignee flags take commas and repeats. |
+| `create --title T [--body B] [--parent KEY] [--add-label L]... [--add-assignee A]...` | A local issue under a `local-` key. `--tracker` selects a remote destination. `--label` and `--assignee` are accepted for `--add-label` and `--add-assignee`. Label and assignee flags take commas and repeats; see the list rule above. |
 | `edit <key> [--parent KEY\|--remove-parent] [--title T] [--body B] [--state open\|closed [--reason completed\|not-planned]] [--add-label L]... [--remove-label L]... [--add-assignee A]... [--remove-assignee A]...` | Any of these in one change; at least one is required. A reason is GitHub only. GitLab takes one assignee here; removals apply first, so one call can swap it. |
 
 ### Sub-issues

@@ -91,9 +91,9 @@ struct Common {
     /// Include scratch and probe projects.
     #[arg(long)]
     scratch: bool,
-    /// Transcript root; comma separated or repeated. Default: every Claude Code profile's
+    /// Transcript root; repeat for several. Default: every Claude Code profile's
     /// `projects` and Codex's session directories.
-    #[arg(long, value_name = "DIR", value_delimiter = ',')]
+    #[arg(long, value_name = "DIR")]
     root: Vec<String>,
     /// Rows per table.
     #[arg(long, default_value_t = 25)]
@@ -138,7 +138,7 @@ struct ReportArgs {
     sections: Vec<Section>,
     /// Cost and time grouping: agent, model, project, session, file, harness; comma separated
     /// or repeated.
-    #[arg(long, value_delimiter = ',', default_value = "agent,model")]
+    #[arg(long, value_delimiter = ',', value_parser = crate::core::shape::item, default_value = "agent,model")]
     by: Vec<String>,
     /// Idle time that counts as a cache gap [default: 5m].
     /// Takes `90s`, `5m` or `1h`; a plain number is minutes.
