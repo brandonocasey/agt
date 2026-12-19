@@ -83,7 +83,7 @@ pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
     } = *query;
     let listed = match state {
         State::Open => "open",
-        State::Merged => "closed",
+        State::Merged | State::Closed => "closed",
         State::All => "all",
     };
     let mut found: Vec<Pr> = forgejo::pulls(t, repo, listed)?
@@ -91,7 +91,11 @@ pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
         .map(pr)
         .filter(|found| branch.is_none_or(|branch| found.head_branch == branch))
         .filter(|found| author.is_none_or(|author| found.author == author))
-        .filter(|found| !matches!(state, State::Merged) || found.state == ReviewState::Merged)
+        .filter(|found| match state {
+            State::Merged => found.state == ReviewState::Merged,
+            State::Closed => found.state != ReviewState::Merged,
+            State::Open | State::All => true,
+        })
         .collect();
     found.truncate(LIST_LIMIT);
     Ok(found)

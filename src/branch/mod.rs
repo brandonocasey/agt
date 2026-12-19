@@ -35,6 +35,7 @@ enum Command {
     Check {
         /// Branch to check; default: the current branch.
         branch: Option<String>,
+        /// Which checks to run: pushed, landable; comma separated or repeated.
         #[arg(
             long,
             value_enum,

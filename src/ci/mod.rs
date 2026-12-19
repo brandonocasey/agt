@@ -62,7 +62,7 @@ struct Polling {
 enum Command {
     /// Failed jobs and specs of a PR or MR (an MR versus the default branch).
     ///
-    /// <MR> is 123, !123, group/project!123 or an MR URL. Without a group/project!N or a URL,
+    /// <PR> is 123, !123, group/project!123 or an MR URL. Without a group/project!N or a URL,
     /// the project is the current directory's repository. It lists the failed and retried jobs
     /// of the MR's head pipeline. It also lists the failing specs in their logs (Playwright,
     /// WebdriverIO, Karma, Jest). Each spec gets a verdict. It counts how often the spec failed
@@ -84,12 +84,13 @@ enum Command {
     ///   unclear       its job's retry was canceled or skipped
     #[command(verbatim_doc_comment)]
     Failures {
-        #[arg(value_name = "MR")]
+        /// The PR or MR to read: a number, `!id`, `#id`, `group/project!id` or a URL.
+        #[arg(value_name = "PR")]
         target: String,
         /// Default-branch pipelines to compare.
-        #[arg(long, default_value_t = 10)]
-        limit: i64,
-        /// Tracker for an MR given as a bare id or !id: a git remote name or `host/repo`;
+        #[arg(long, default_value_t = 10, value_parser = at_least_one)]
+        limit: usize,
+        /// Tracker for a PR or MR given as a bare number or !id: a git remote name or `host/repo`;
         /// default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
@@ -97,7 +98,9 @@ enum Command {
     /// Poll PRs, MRs and pipelines until their checks finish, fail or change, or PRs merge.
     ///
     /// Each TARGET is GitHub OWNER/REPO#PR[@SHA], GitLab GROUP/PROJECT!IID[@SHA], a PR or MR URL,
-    /// #PR or !IID in the current repository, or a GitLab pipeline id or URL. Without @SHA, the
+    /// a bare number, #PR or !IID in the current repository, or `pipeline:ID`, or a GitLab pipeline URL.
+    /// `pipeline:ID` is GitLab only; on GitHub and Forgejo it is a usage error.
+    /// A bare number is a PR or MR, never a pipeline. Without @SHA, the
     /// head read at the start is pinned. Right after a push, pass `<target>@HEAD` to
     /// wait for that commit on a PR or MR. `@HEAD` is the commit checked out in the current
     /// repository. On a pipeline it only pins the commit.
@@ -130,15 +133,18 @@ enum Command {
     /// It takes only PRs and MRs, with no @SHA, and no --job.
     #[command(verbatim_doc_comment)]
     Wait {
+        /// What to wait for: a PR or MR (number, `#id`, `!id` or URL), `pipeline:ID`, a commit
+        /// (`@SHA`) or a URL. `pipeline:ID` is GitLab only.
         #[arg(value_name = "TARGET", required = true)]
         targets: Vec<String>,
         #[command(flatten)]
         polling: Polling,
-        /// Tracker for a target that names no repository (#PR, !IID, a pipeline id): a git
+        /// Tracker for a target that names no repository (a bare number, #PR, !IID, `pipeline:ID` on GitLab): a git
         /// remote name or `host/repo`; default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
         /// Wait only for the job or check with this exact name; repeat for several.
+        /// A comma stays in the name.
         #[arg(long = "job", value_name = "NAME")]
         jobs: Vec<String>,
         /// Wait until every PR or MR merged, or one closed, whatever the checks do.
@@ -147,8 +153,8 @@ enum Command {
     },
     /// Print an event for each change of a PR or MR, until it merges or another condition holds.
     ///
-    /// Each TARGET is GitHub OWNER/REPO#PR, GitLab GROUP/PROJECT!IID, a PR or MR URL, or #PR or
-    /// !IID in the current repository. It takes no @SHA, commit, pipeline or Actions run.
+    /// Each PR is GitHub OWNER/REPO#PR, GitLab GROUP/PROJECT!IID, a PR or MR URL, or a bare number,
+    /// #PR or !IID in the current repository. It takes no @SHA, commit, pipeline or Actions run.
     ///
     /// Each poll reads the PR or MR and its checks. It reads comments and reviews only when a
     /// kind that prints or ends the watch needs them. It compares what it read with the poll
@@ -181,7 +187,8 @@ enum Command {
     /// after SIGINT or SIGTERM.
     #[command(verbatim_doc_comment)]
     Watch {
-        #[arg(value_name = "TARGET", required = true)]
+        /// The PRs or MRs to watch: a number, `#id`, `!id` or a URL.
+        #[arg(value_name = "PR", required = true)]
         targets: Vec<String>,
         /// Print only events of these kinds, comma separated or repeated.
         #[arg(long, value_name = "KIND", value_delimiter = ',', value_parser = watch::parse_kind)]
@@ -207,10 +214,13 @@ enum Command {
     ///   a Forgejo/Gitea run number and 0-based job index (RUN/JOB_INDEX or RUN JOB_INDEX)
     ///   a job id in the current repository's tracker (GitLab, GitHub or Forgejo; see --remote)
     ///
+    /// Unlike other commands, a bare number here is a job, not a PR or MR: this command only
+    /// reads jobs. `job:N` is the same job.
     /// On GitHub the id is that of an Actions check run in `agt ci failures`.
     /// An unknown job exits 6.
     #[command(verbatim_doc_comment)]
     Log {
+        /// The job: an id or a job URL.
         #[arg(value_name = "JOB")]
         job: String,
         /// Optional 0-based job index when <JOB> is a Forgejo/Gitea run number.
@@ -229,20 +239,22 @@ enum Command {
     /// <TARGET> is one of:
     ///   a GitLab job URL or a job id (GitLab retries it)
     ///   a GitHub Actions job URL or a job id (GitHub reruns it)
-    ///   a GitHub Actions run URL (GitHub reruns its failed jobs; --all reruns every job)
-    ///   a GitLab pipeline URL (GitLab retries its failed or canceled jobs; --all is refused)
+    ///   a GitHub Actions run URL (GitHub reruns its failed jobs; --all-jobs reruns every job)
+    ///   a GitLab pipeline URL or `pipeline:ID` (GitLab retries its failed or canceled jobs; --all-jobs is refused)
     ///   a Forgejo/Gitea job URL, relative link or RUN/JOB_INDEX (reruns that job and its dependents)
     ///   a Forgejo/Gitea run URL (reruns the whole run; --failed is refused)
     ///
-    /// A bare id is a job in the current repository's tracker (see --remote). Prints JSON that
+    /// Unlike other commands, a bare number here is a job, not a PR or MR; `job:N` is the same
+    /// job. `pipeline:N` retries a GitLab pipeline in the current tracker (see --remote). Prints JSON that
     /// names what was retried. It writes to the host. It is refused offline, and when the
     /// tracker's `push` is explicitly "off". `agt pr` writes follow the same rule.
     #[command(verbatim_doc_comment)]
     Retry {
+        /// What to retry: a job id or URL, or a run or pipeline URL (see above).
         #[arg(value_name = "TARGET")]
         target: String,
         /// Rerun every job of a GitHub run, not only the failed ones.
-        #[arg(long, conflicts_with = "failed")]
+        #[arg(long = "all-jobs", alias = "all", conflicts_with = "failed")]
         all: bool,
         /// Rerun only the failed jobs of a run or pipeline (the default). Refused for Forgejo/Gitea.
         #[arg(long)]
@@ -261,9 +273,9 @@ fn at_least_one(text: &str) -> std::result::Result<usize, String> {
     }
 }
 
-/// An MR or PR in any form `agt ci wait` takes. A bare id is an MR.
+/// An MR or PR in any form `agt ci wait` takes. A bare number is a PR or MR.
 fn parse_target(value: &str) -> Result<target::Target> {
-    let parsed = target::parse_as(value, false)
+    let parsed = target::parse(value)
         .map_err(|_| {
             Error::usage(format!(
                 "expected an MR or PR (an id, !id, GROUP/PROJECT!IID, OWNER/REPO#PR, #PR or a PR or MR URL), got '{value}'"
@@ -287,9 +299,6 @@ pub fn run(cli: Cli) -> Result<Output> {
             limit,
             remote,
         } => {
-            if limit < 1 {
-                return usage("--limit must be at least 1");
-            }
             failures_of(&parse_target(&target)?, limit, remote.as_deref())?;
             0
         }
@@ -368,31 +377,31 @@ pub fn run(cli: Cli) -> Result<Output> {
 }
 
 /// Prints the failures of a GitLab MR, or of a GitHub or Forgejo PR.
-fn failures_of(parsed: &target::Target, limit: i64, remote: Option<&str>) -> Result<()> {
+fn failures_of(parsed: &target::Target, limit: usize, remote: Option<&str>) -> Result<()> {
     let out = Out::default();
-    if parsed.platform != Forge::Gitlab {
-        if parsed.pipeline {
-            return usage("failures takes a PR, not an Actions run");
-        }
-        let resolved = target::resolve(parsed.clone(), remote)?;
-        return pull_failures::run(&resolved, &out);
+    if parsed.pipeline {
+        return if parsed.platform == Forge::Gitlab {
+            usage("failures takes an MR, not a pipeline")
+        } else {
+            usage("failures takes a PR, not an Actions run")
+        };
     }
     let mut parsed = parsed.clone();
-    if remote.is_some() && parsed.repo.is_none() {
+    if parsed.bare || parsed.platform != Forge::Gitlab {
+        let resolved = target::resolve(parsed.clone(), remote)?;
+        if resolved.target.platform != Forge::Gitlab {
+            return pull_failures::run(&resolved, &out);
+        }
+        parsed = resolved.target;
+        parsed.host = Some(resolved.host);
+        parsed.repo = Some(resolved.repo);
+    } else if remote.is_some() && parsed.repo.is_none() {
         let located = target::resolve(parsed.clone(), remote)?;
         parsed.host = Some(located.host);
         parsed.repo = Some(located.repo);
     }
     let gitlab = connect(&parsed)?;
-    if parsed.pipeline {
-        return usage("failures takes an MR, not a pipeline");
-    }
-    failures::run(
-        &gitlab,
-        parsed.number,
-        usize::try_from(limit).unwrap_or(1),
-        &out,
-    )
+    failures::run(&gitlab, parsed.number, limit, &out)
 }
 
 /// Resolves the targets of `agt ci wait`; with `merged`, only PRs and MRs without `@SHA`.

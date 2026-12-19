@@ -43,7 +43,7 @@ fn a_planted_secret_is_reported_without_its_value() {
     let rows: Value = serde_json::from_slice(&scan(&env, &["--json"]).stdout).unwrap();
     assert_eq!(
         rows,
-        json!([{"path": "a.txt", "line": 2, "rule": "github-token"}])
+        json!({"count": 1, "findings": [{"path": "a.txt", "line": 2, "rule": "github-token"}]})
     );
     assert_eq!(scan(&env, &[]).stdout_text(), "a.txt:2 github-token\n");
 }
@@ -122,7 +122,7 @@ fn staged_submodules_and_colon_names_are_read_by_object_id() {
     let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         rows,
-        json!([{"path": "0:x.txt", "line": 1, "rule": "github-token"}])
+        json!({"count": 1, "findings": [{"path": "0:x.txt", "line": 1, "rule": "github-token"}]})
     );
 }
 

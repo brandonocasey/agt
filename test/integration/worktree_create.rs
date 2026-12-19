@@ -1588,7 +1588,7 @@ fn a_branch_origin_does_not_have_still_starts_new_and_an_unreachable_origin_is_a
     assert_eq!(output.status.code(), Some(6));
     let error = output.stderr_text();
     assert!(
-        error.contains("unknowable") && error.contains("--base"),
+        error.contains("unknowable") && error.contains("--from"),
         "{error}"
     );
     assert!(!env.repo.join(".worktrees/unknowable").exists());

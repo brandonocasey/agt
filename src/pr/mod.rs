@@ -1,5 +1,5 @@
 //! `agt pr`: one GitHub/GitLab/Forgejo-neutral command for the PR/MR of the current repository:
-//! view, list, create, update, merge behind a head-sha guard, pause or restore auto-merge, and
+//! show, list, create, edit, merge behind a head-sha guard, pause or restore auto-merge, and
 //! upload images for a body. The forge comes from the tracker of the origin remote, or the one
 //! `--remote` or a PR/MR URL names; writes are refused where `push` is `off`. With `--local`,
 //! the PR is a local branch. Its merge moves the local default branch (`local.rs`). Output is
@@ -27,6 +27,7 @@ use self::remote::Remote;
 use crate::core::config::Config;
 use crate::core::error::{Error, ErrorKind, Result, fail, usage};
 use crate::core::output::{self, Output, TIMED_OUT};
+use crate::core::shape;
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
 use crate::forge::parse_pr;
@@ -35,12 +36,12 @@ use crate::store::model::{Forge, ReviewState};
 
 pub use self::gates::{Gates, Review};
 
-/// View, list, create, update and merge the PRs/MRs of this repository, on GitHub, GitLab or
+/// Show, list, create, edit and merge the PRs/MRs of this repository, on GitHub, GitLab or
 /// Forgejo. With `--local`, merge local branches into the local default branch.
 #[derive(Args)]
 #[command(after_help = "\
 Examples:
-  agt pr view                         # the PR/MR of the current branch, as JSON
+  agt pr show                         # the PR/MR of the current branch, as JSON
   agt pr list --mine --state all      # your PRs/MRs, newest first
   agt pr create --title \"Fix login\" --draft
   agt pr merge 123 --sha 3aa6857 --method squash   # refused when the head is another commit")]
@@ -50,9 +51,9 @@ pub struct Cli {
     #[arg(long, global = true)]
     remote: Option<String>,
     /// A local branch is the PR, addressed by its name. It merges into the local default
-    /// branch. No tracker, network or push is involved. Never chosen automatically. `view` and
+    /// branch. No tracker, network or push is involved. Never chosen automatically. `show` and
     /// `list` read local refs. `merge` takes `--method rebase` or none (fast-forward only). It
-    /// never deletes a branch or work tree. `create`, `update` and `upload` have nothing to
+    /// never deletes a branch or work tree. `create`, `edit` and `upload` have nothing to
     /// store.
     #[arg(long, global = true, conflicts_with = "remote")]
     local: bool,
@@ -77,6 +78,8 @@ impl How {
 pub enum State {
     Open,
     Merged,
+    /// Closed without merging.
+    Closed,
     All,
 }
 
@@ -88,6 +91,7 @@ enum Switch {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(alias = "view")]
     /// One PR/MR as JSON: number, url, title, state (open, merged, closed), draft, head and base
     /// branch, head sha, author, labels, auto_merge (on, off, or unknown where the forge does not say) with its method, merge
     /// queue or train state, mergeable and conflicts.
@@ -97,13 +101,15 @@ enum Command {
     ///
     /// <NUMBER> is 12, #12, !12 or a PR/MR URL; without it, the PR/MR of --branch or of the
     /// current branch (an open one first, else the newest).
-    View {
+    Show {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL [default: the current branch's].
+        #[arg(value_name = "PR")]
         number: Option<String>,
         /// Head branch to look up instead of the current branch.
         #[arg(long, conflicts_with = "number")]
         branch: Option<String>,
     },
-    /// PRs/MRs as a JSON array of the `view` fields, newest first (at most 100).
+    /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most 100).
     List {
         /// Only those you authored.
         #[arg(long)]
@@ -111,12 +117,17 @@ enum Command {
         /// Only this head branch.
         #[arg(long)]
         branch: Option<String>,
+        /// Which PRs/MRs: open, merged, closed (without merging) or all.
         #[arg(long, value_enum, default_value = "open")]
         state: State,
+        /// Return at most this many (1 to 100).
+        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: u32,
     },
     /// Open a PR/MR for the current branch, which must be pushed. Fails, printing it, when one
     /// is open already.
     Create {
+        /// The PR/MR title.
         #[arg(long)]
         title: String,
         /// The body; `-` reads stdin.
@@ -125,12 +136,17 @@ enum Command {
         /// Target branch; default: the repository's default branch.
         #[arg(long)]
         base: Option<String>,
+        /// Open it as a draft.
         #[arg(long)]
         draft: bool,
     },
+    #[command(alias = "update")]
     /// Change a PR/MR's title, body, labels, draft state or base branch; prints it afterwards.
-    Update {
+    Edit {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
         number: String,
+        /// The new title.
         #[arg(long)]
         title: Option<String>,
         /// The body; `-` reads stdin.
@@ -139,21 +155,24 @@ enum Command {
         /// Target branch to merge into instead of the current one.
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         base: Option<String>,
-        #[arg(long = "add-label", value_name = "LABEL")]
+        /// A label to add; comma separated or repeated.
+        #[arg(long = "add-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         add_label: Vec<String>,
-        #[arg(long = "remove-label", value_name = "LABEL")]
+        /// A label to remove; comma separated or repeated.
+        #[arg(long = "remove-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         remove_label: Vec<String>,
         /// Convert to a draft; `--draft=false` marks it ready for review.
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", value_name = "BOOL")]
         draft: Option<bool>,
     },
     /// Host images on the forge and print JSON with each one's `file`, `url` and `markdown`;
-    /// paste the Markdown into the body of `create` or `update`.
+    /// paste the Markdown into the body of `create` or `edit`.
     ///
     /// Takes png, jpg, jpeg, gif, webp and svg files. GitHub (github.com only) needs a user
     /// token, not an app or installation token. The images belong to the repository, not to a
     /// PR/MR. Forgejo is refused: it attaches an image only to an existing issue or comment.
     Upload {
+        /// An image file to host.
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
     },
@@ -176,12 +195,16 @@ enum Command {
     /// closing keyword (`Fixes local-ab12cd`; one keyword per key) is closed and listed as
     /// `closed_issues`. Auto-merge that merges later closes nothing.
     Merge {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL (with --local, the branch name).
+        #[arg(value_name = "PR")]
         number: String,
         /// The head commit reviewed; the merge is refused when the PR/MR head differs.
         #[arg(long)]
         sha: String,
+        /// How to merge: merge, squash or rebase.
         #[arg(long, value_enum)]
         method: Option<How>,
+        /// Merge when checks pass instead of now.
         #[arg(long)]
         auto: bool,
     },
@@ -192,8 +215,11 @@ enum Command {
     /// `agents/pr/local-auto-merge.json`). `on` waits on the gates as `merge --auto` does. It
     /// exits 3 when one still fails.
     AutoMerge {
+        /// `on` re-enables auto-merge, `off` pauses it.
         #[arg(value_enum)]
         switch: Switch,
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL (with --local, the branch name).
+        #[arg(value_name = "PR")]
         number: String,
         /// For `on`: the head to merge; default: the current head.
         #[arg(long)]
@@ -328,10 +354,10 @@ fn provider<'a>(repo: &'a Repo, cli: &Cli, gates: &'a dyn Gates) -> Result<Box<d
     }
     let config = Config::load_for_repo(repo)?;
     let given = match &cli.command {
-        Command::Update { number, .. }
+        Command::Edit { number, .. }
         | Command::Merge { number, .. }
         | Command::AutoMerge { number, .. } => Some(number.as_str()),
-        Command::View { number, .. } => number.as_deref(),
+        Command::Show { number, .. } => number.as_deref(),
         Command::List { .. } | Command::Create { .. } | Command::Upload { .. } => None,
     };
     let pr_ref = given.map(parse_pr).transpose()?;
@@ -398,7 +424,7 @@ fn execute(
 ) -> Result<Output> {
     let shown = |pr: Pr| Ok(Output::Json(pr.json()));
     match command {
-        Command::View {
+        Command::Show {
             number: given,
             branch,
         } => {
@@ -418,17 +444,16 @@ fn execute(
             mine,
             branch,
             state,
-        } => Ok(Output::Json(Value::Array(
-            provider
-                .list(&Filter {
-                    branch: branch.as_deref(),
-                    state,
-                    mine,
-                })?
-                .iter()
-                .map(Pr::json)
-                .collect(),
-        ))),
+            limit,
+        } => {
+            let found = provider.list(&Filter {
+                branch: branch.as_deref(),
+                state,
+                mine,
+            })?;
+            let rows = found.iter().take(limit as usize).map(Pr::json).collect();
+            Ok(Output::Json(shape::list("prs", rows)))
+        }
         Command::Create {
             title,
             body,
@@ -477,7 +502,7 @@ fn execute(
             no_text(provider, "upload")?;
             upload::run(provider, &files)
         }
-        Command::Update {
+        Command::Edit {
             number: given,
             title,
             body,
@@ -561,8 +586,8 @@ fn execute(
 
 /// Applies `changes` to the PR/MR `given` names and returns it as it reads afterwards.
 fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<Pr> {
-    provider.allow_write("agt pr update")?;
-    no_text(provider, "update")?;
+    provider.allow_write("agt pr edit")?;
+    no_text(provider, "edit")?;
     if changes.is_empty() {
         return usage(
             "nothing to update: pass --title, --body, --base, --add-label, --remove-label or --draft",

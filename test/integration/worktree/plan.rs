@@ -199,7 +199,7 @@ fn a_plan_that_cannot_be_used_deletes_nothing() {
             "is not a cleanup plan id",
         ),
         (&["--plan", &id], "--yes"),
-        (&["--yes", "--plan", &id, "--only", "reviews"], "--only"),
+        (&["--yes", "--plan", &id, "--only", "reviews"], "--kind"),
         (&["--yes", "--plan", &id, "--dirty"], "--dirty"),
         (&["--yes", "--plan", &id, "--count"], "--count"),
     ];

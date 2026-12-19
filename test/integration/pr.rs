@@ -265,7 +265,7 @@ fn list_mine_searches_by_author_on_the_server() {
             node(3, &json!({"headRefName": "feat-2"}))
         ),
     );
-    let rows = ok(&env, &["list", "--mine", "--branch", "feat"]);
+    let rows = ok(&env, &["list", "--mine", "--branch", "feat"])["prs"].clone();
     assert_eq!(rows.as_array().unwrap().len(), 1);
     assert_eq!(rows[0]["number"], 2);
 }
@@ -1048,7 +1048,7 @@ fn gitlab_list_mine_asks_for_created_by_me() {
         &format!("{GL_MRS}{GL_LIST}&scope=created_by_me"),
         &format!("[{mr}]"),
     );
-    let rows = ok(&env, &["list", "--mine"]);
+    let rows = ok(&env, &["list", "--mine"])["prs"].clone();
     assert_eq!(rows[0]["number"], 3);
     assert_eq!(rows[0]["state"], "open");
 }
@@ -1071,7 +1071,7 @@ fn a_self_hosted_origin_is_found_through_the_hosts_file() {
     let probed = env.forge_calls().len();
     let mr = gl_mr(&json!({"merge_when_pipeline_succeeds": false}));
     gl_get(&env, &format!("{GL_MRS}{GL_LIST}"), &format!("[{mr}]"));
-    let rows = ok(&env, &["list"]);
+    let rows = ok(&env, &["list"])["prs"].clone();
     assert_eq!(rows[0]["number"], 3);
     assert!(
         env.forge_calls()[probed..]
@@ -1416,10 +1416,10 @@ fn forgejo_list_filters_the_branch_and_the_author_it_asks_the_host_for() {
         ]),
     );
     fj_get(&env, "user", &json!({"login": "me"}));
-    let rows = ok(&env, &["list", "--mine", "--branch", "feat"]);
+    let rows = ok(&env, &["list", "--mine", "--branch", "feat"])["prs"].clone();
     assert_eq!(rows.as_array().unwrap().len(), 1);
     assert_eq!(rows[0]["number"], 1);
-    let everyone = ok(&env, &["list"]);
+    let everyone = ok(&env, &["list"])["prs"].clone();
     assert_eq!(everyone.as_array().unwrap().len(), 3);
 }
 
@@ -1438,7 +1438,7 @@ fn forgejo_list_reads_every_page_of_the_host() {
             .map(|number| fj_pr(number, if number == count { &last } else { &other }))
             .collect();
         forgejo::respond_list(&env, &path, &items);
-        let rows = ok(&env, &["list", "--branch", "last"]);
+        let rows = ok(&env, &["list", "--branch", "last"])["prs"].clone();
         assert_eq!(rows.as_array().unwrap().len(), 1, "{count}");
         assert_eq!(rows[0]["number"], count);
         let reads: Vec<String> = env
@@ -1465,7 +1465,7 @@ fn forgejo_list_merged_keeps_only_merged_pull_requests() {
             fj_pr(2, &json!({"state": "closed"})),
         ]),
     );
-    let rows = ok(&env, &["list", "--state", "merged"]);
+    let rows = ok(&env, &["list", "--state", "merged"])["prs"].clone();
     assert_eq!(rows.as_array().unwrap().len(), 1);
     assert_eq!(rows[0]["number"], 1);
     assert_eq!(rows[0]["state"], "merged");
@@ -1758,7 +1758,7 @@ fn a_self_hosted_forgejo_origin_is_found_through_the_hosts_file_or_the_tea_login
     let probed = setup("git@git.example.invalid:o/r.git");
     forgejo::logins_of(&probed, &[login]);
     fj_login_list(&probed, &json!([fj_pr(7, &json!({}))]));
-    assert_eq!(ok(&probed, &["list"])[0]["number"], 7);
+    assert_eq!(ok(&probed, &["list"])["prs"][0]["number"], 7);
 
     // The hosts file says the host is Forgejo or Gitea; the login is still tea's.
     for service in ["forgejo", "gitea"] {
@@ -1772,7 +1772,7 @@ fn a_self_hosted_forgejo_origin_is_found_through_the_hosts_file_or_the_tea_login
         )
         .unwrap();
         fj_login_list(&env, &json!([fj_pr(8, &json!({}))]));
-        assert_eq!(ok(&env, &["list"])[0]["number"], 8, "{service}");
+        assert_eq!(ok(&env, &["list"])["prs"][0]["number"], 8, "{service}");
     }
 }
 

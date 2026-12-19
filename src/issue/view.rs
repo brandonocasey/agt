@@ -8,6 +8,7 @@ use super::merge::{has_pending, pending_changes, unsent_comments};
 use super::refs;
 use super::trackers::{self, Tracker};
 use crate::core::error::Result;
+use crate::core::shape;
 use crate::forge;
 use crate::store::Store;
 use crate::store::issues::{Category, Issue, TRACKER_FILE};
@@ -184,14 +185,11 @@ pub fn list(store: &Store, filter: Option<&str>, args: &ListArgs) -> Result<Valu
                 StateFilter::All => true,
                 StateFilter::Open => fields.state == Category::Open,
                 StateFilter::Closed => fields.state == Category::Closed,
-            } && args
-                .label
-                .as_ref()
-                .is_none_or(|label| fields.labels.contains(label))
+            } && args.label.iter().all(|label| fields.labels.contains(label))
                 && args
                     .assignee
-                    .as_ref()
-                    .is_none_or(|login| fields.assignees.contains(login))
+                    .iter()
+                    .all(|login| fields.assignees.contains(login))
                 && args
                     .author
                     .as_ref()
@@ -218,7 +216,8 @@ pub fn list(store: &Store, filter: Option<&str>, args: &ListArgs) -> Result<Valu
             issues.push(view);
         }
     }
-    Ok(json!({ "count": issues.len(), "issues": issues }))
+    issues.truncate(shape::row_limit(args.limit));
+    Ok(shape::list("issues", issues))
 }
 
 pub fn show(store: &Store, filter: Option<&str>, key: &str) -> Result<Value> {
@@ -272,7 +271,18 @@ pub fn show(store: &Store, filter: Option<&str>, key: &str) -> Result<Value> {
             .map(|conflict| json!({"field": conflict.field, "seen_at": conflict.seen_at}))
             .collect::<Vec<_>>()
     );
-    view["errors"] = json!(issue.errors);
+    view["errors"] = json!(
+        issue
+            .errors
+            .iter()
+            .map(|error| json!({
+                "what": error.what,
+                "message": error.message,
+                "refused": error.refused,
+                "failed_at": error.at,
+            }))
+            .collect::<Vec<_>>()
+    );
     Ok(view)
 }
 

@@ -361,11 +361,11 @@ pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value
                     let rest = ctx.repo.commits(Some(&sha), &scope.head)?.len();
                     if unreviewed_merge.is_empty() && rest == unreviewed.len() {
                         json!(format!(
-                            "{done} of {total} already reviewed; --base {sha} reviews only the other {rest} (partial)"
+                            "{done} of {total} already reviewed; --since {sha} reviews only the other {rest} (partial)"
                         ))
                     } else {
                         json!(format!(
-                            "{done} of {total} already reviewed; --base {sha} starts at the oldest unreviewed commit or merge and reviews {rest} (partial)"
+                            "{done} of {total} already reviewed; --since {sha} starts at the oldest unreviewed commit or merge and reviews {rest} (partial)"
                         ))
                     }
                 }

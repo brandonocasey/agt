@@ -44,6 +44,23 @@ pub fn tracker_key(forge: Forge, host: &str, repo: &str) -> String {
         .replace('/', "-")
 }
 
+/// `given` as a tracker key, when it is the name of the git remote one tracker is; else as written.
+pub fn named_by_remote(repo: &crate::git::Repo, given: &str) -> String {
+    let Ok(config) = config::Config::load_for_repo(repo) else {
+        return given.to_owned();
+    };
+    let Ok(all) = config.trackers_for(repo, config::Kind::Issues) else {
+        return given.to_owned();
+    };
+    let mut named = all
+        .iter()
+        .filter(|tracker| tracker.remote.as_deref() == Some(given));
+    match (named.next(), named.next()) {
+        (Some(tracker), None) => tracker_key(tracker.forge, &tracker.host, &tracker.repo),
+        _ => given.to_owned(),
+    }
+}
+
 /// The trackers `filter` names (by tracker key or `owner/repo`), or all of them.
 pub fn configured<'a>(
     trackers: &'a [config::Tracker],

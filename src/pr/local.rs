@@ -294,17 +294,21 @@ impl Provider for Local<'_> {
         } else {
             None
         };
+        if matches!(filter.state, State::Closed) {
+            // A local branch is open or merged; none is closed unmerged.
+            return Ok(Vec::new());
+        }
         let rows = match filter.state {
             State::Open => self.rows(&["--no-merged", &target_tip])?,
             State::Merged => self.rows(&["--merged", &target_tip])?,
-            State::All => self.rows(&[])?,
+            State::All | State::Closed => self.rows(&[])?,
         };
         let merged = match filter.state {
             State::All => self.names(&["--merged", &target_tip])?,
-            State::Open | State::Merged => HashSet::new(),
+            State::Open | State::Merged | State::Closed => HashSet::new(),
         };
         let descending = match filter.state {
-            State::Merged => HashSet::new(),
+            State::Merged | State::Closed => HashSet::new(),
             State::Open | State::All => self.names(&["--contains", &target_tip])?,
         };
         let mut found = Vec::new();

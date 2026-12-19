@@ -294,6 +294,18 @@ fn resolve_default_replies_name_the_outcome() {
 }
 
 #[test]
+fn an_env_value_keeps_its_commas() {
+    let env = changed_branch();
+    let run = start(&env, &[]);
+    check(&env, &run, "login", "pass", &["--env", "browsers=a,b"]);
+    let status = qa(&env, &["status"]);
+    assert_eq!(
+        status["qa"]["checks"][0]["env"],
+        serde_json::json!(["browsers=a,b"])
+    );
+}
+
+#[test]
 fn show_finds_qa_runs_and_checks_and_ended_runs_take_no_checks() {
     let env = changed_branch();
     let run = start(&env, &["--env", "device=pixel"]);

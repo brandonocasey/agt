@@ -17,7 +17,7 @@ static GITHUB_REF: LazyLock<Regex> =
 static GITLAB_REF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([^\s#!@]+/[^\s#!@]+)!(\d+)$").expect("valid pattern"));
 static LOCAL_REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([#!]?)(\d+)$").expect("valid pattern"));
+    LazyLock::new(|| Regex::new(r"^(#|!|pipeline:)?(\d+)$").expect("valid pattern"));
 static REPO_PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[^\s#!@/:]+(/[^\s#!@/:]+)+$").expect("valid pattern"));
 // Anything else after the run id names more than one run or job.
@@ -53,6 +53,8 @@ pub struct Target {
     pub awaiting: bool,
     /// The target is the commit `sha` itself, not a PR, MR or pipeline.
     pub commit: bool,
+    /// Written as a bare number (or `pipeline:N`): the forge is the tracker's, not the sigil's.
+    pub bare: bool,
 }
 
 /// A GitHub or Forgejo Actions URL: a run, or one job of it.
@@ -137,17 +139,13 @@ fn number(text: &str) -> Result<u64> {
     }
 }
 
+/// A target as written. A bare number is a PR or MR; `pipeline:N` or a URL names a pipeline.
 pub fn parse(arg: &str) -> Result<Target> {
-    parse_as(arg, true)
-}
-
-/// Like [`parse`]; `bare_pipeline` is whether a bare id is a GitLab pipeline, not an MR.
-pub fn parse_as(arg: &str, bare_pipeline: bool) -> Result<Target> {
     let (value, sha) = match arg.rsplit_once('@') {
         Some((value, sha)) if SHA.is_match(sha) => (value, Some(sha)),
         _ => (arg, None),
     };
-    if let Some((found, count)) = numbered_target(value, bare_pipeline) {
+    if let Some((found, count)) = numbered_target(value) {
         if sha.is_some() && found.platform == Forge::Github && found.pipeline {
             return usage("an Actions run takes no @SHA");
         }
@@ -159,7 +157,7 @@ pub fn parse_as(arg: &str, bare_pipeline: bool) -> Result<Target> {
         return Ok(commit_target(value, sha));
     }
     usage(format!(
-        "invalid target: {arg} (expected OWNER/REPO#PR, GROUP/PROJECT!IID, OWNER/REPO@SHA, @SHA, @HEAD, #PR, !IID, a pipeline id or a URL)"
+        "invalid target: {arg} (expected a PR or MR number, OWNER/REPO#PR, GROUP/PROJECT!IID, OWNER/REPO@SHA, @SHA, @HEAD, #PR, !IID, pipeline:ID or a URL)"
     ))
 }
 
@@ -175,6 +173,7 @@ impl Target {
             sha: None,
             awaiting: false,
             commit: false,
+            bare: false,
         }
     }
 
@@ -188,11 +187,11 @@ impl Target {
 }
 
 /// The PR, MR, pipeline or run `value` names, with its number as written.
-fn numbered_target(value: &str, bare_pipeline: bool) -> Option<(Target, String)> {
+fn numbered_target(value: &str) -> Option<(Target, String)> {
     actions_run(value)
         .or_else(|| url_target(value))
         .or_else(|| repo_ref(value))
-        .or_else(|| local_ref(value, bare_pipeline))
+        .or_else(|| local_ref(value))
 }
 
 fn actions_run(value: &str) -> Option<(Target, String)> {
@@ -226,13 +225,16 @@ fn repo_ref(value: &str) -> Option<(Target, String)> {
     Some((target, found[2].to_owned()))
 }
 
-/// `#PR`, `!IID` or a bare id, in the current repository.
-fn local_ref(value: &str, bare_pipeline: bool) -> Option<(Target, String)> {
+/// `#PR`, `!IID`, `pipeline:ID` or a bare PR or MR number, in the current repository.
+fn local_ref(value: &str) -> Option<(Target, String)> {
     let found = LOCAL_REF.captures(value)?;
-    let target = match &found[1] {
+    let mut target = match found.get(1).map_or("", |sigil| sigil.as_str()) {
         "#" => Target::at(Forge::Github, None, None, false),
-        sigil => Target::at(Forge::Gitlab, None, None, bare_pipeline && sigil.is_empty()),
+        "!" => Target::at(Forge::Gitlab, None, None, false),
+        "pipeline:" => Target::at(Forge::Gitlab, None, None, true),
+        _ => Target::at(Forge::Gitlab, None, None, false),
     };
+    target.bare = !matches!(found.get(1).map(|sigil| sigil.as_str()), Some("#" | "!"));
     Some((target, found[2].to_owned()))
 }
 
@@ -253,6 +255,7 @@ fn commit_target(repo: &str, sha: &str) -> Target {
         sha: Some(sha.to_owned()),
         awaiting: false,
         commit: true,
+        bare: false,
     }
 }
 
@@ -342,8 +345,11 @@ pub fn resolve(mut target: Target, remote: Option<&str>) -> Result<Resolved> {
             (host, repo)
         }
         (_, None) => {
-            let platform = (!target.commit).then_some(target.platform);
+            let platform = (!target.commit && !target.bare).then_some(target.platform);
             let (host, repo, platform) = tracker(platform, remote)?;
+            if target.bare && target.pipeline && platform != Forge::Gitlab {
+                return usage("pipeline:ID is only used on GitLab");
+            }
             target.platform = platform;
             (host, repo)
         }
@@ -443,8 +449,12 @@ mod tests {
         assert_eq!((local.platform, local.repo), (Forge::Github, None));
         let local = parse("!8").unwrap();
         assert_eq!((local.platform, local.pipeline), (Forge::Gitlab, false));
+        // D3: a bare number is a PR or MR of the tracker's forge; a pipeline needs `pipeline:`.
         let local = parse("8").unwrap();
-        assert_eq!((local.platform, local.pipeline), (Forge::Gitlab, true));
+        assert_eq!((local.pipeline, local.bare, local.number), (false, true, 8));
+        let local = parse("pipeline:8").unwrap();
+        assert_eq!((local.pipeline, local.bare, local.number), (true, true, 8));
+        assert!(!parse("#8").unwrap().bare && !parse("!8").unwrap().bare);
     }
 
     #[test]

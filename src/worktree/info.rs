@@ -219,7 +219,7 @@ pub fn dirty(root: &Path) -> Result<(usize, usize)> {
 }
 
 /// Untracked, non-ignored paths, except files the operating system recreates: work that no
-/// backup keeps, so a plain `worktree remove` refuses it.
+/// backup keeps, so a plain `worktree delete` refuses it.
 pub fn untracked(root: &Path) -> Result<Vec<String>> {
     Ok(status(root)?
         .into_iter()
@@ -323,10 +323,27 @@ pub fn agents_in(live: &[Live], path: &Path) -> Value {
     json!(found)
 }
 
-/// The `path` argument of a worktree command, else the current directory.
+/// The worktree a command argument names: the worktree (linked or main checkout) that has the branch `name` checked
+/// out, else the path as written. A branch wins over a same-named directory.
+pub fn locate(name: &Path) -> PathBuf {
+    let Some(branch) = name.to_str() else {
+        return name.to_owned();
+    };
+    let found = Repo::discover()
+        .and_then(|repo| repo.worktrees())
+        .ok()
+        .and_then(|entries| {
+            entries
+                .into_iter()
+                .find(|entry| entry.branch.as_deref() == Some(branch))
+        });
+    found.map_or_else(|| name.to_owned(), |entry| entry.path)
+}
+
+/// The branch or path argument of a worktree command (see [`locate`]), else the current directory.
 pub fn dir_or_cwd(path: Option<PathBuf>) -> Result<PathBuf> {
     match path {
-        Some(path) => Ok(path),
+        Some(path) => Ok(locate(&path)),
         None => std::env::current_dir().map_err(ctx("read the current directory")),
     }
 }

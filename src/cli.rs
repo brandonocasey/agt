@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::Shell;
 
 use crate::branch;
@@ -8,7 +8,9 @@ use crate::check;
 use crate::ci;
 use crate::cleanup;
 use crate::core::error::{Result, ctx};
+use crate::core::help;
 use crate::core::output::{self, Format, Output, pick};
+use crate::core::shape;
 use crate::doctor;
 use crate::issue;
 use crate::pr;
@@ -65,8 +67,8 @@ enum Command {
     Issue(issue::Cli),
     /// Delete stale reviews, issues, tasks, locks and backups across every repository.
     Cleanup(cleanup::Cli),
-    /// GitHub, GitLab or Forgejo PRs/MRs, or local branches with `--local`. Commands: view,
-    /// list, create, update, merge (behind a head-sha guard), pause auto-merge, upload images.
+    /// GitHub, GitLab or Forgejo PRs/MRs, or local branches with `--local`. Commands: show,
+    /// list, create, edit, merge (behind a head-sha guard), pause auto-merge, upload images.
     Pr(pr::Cli),
     /// Cost, context, tool, cache, error and friction reports from agent transcripts, and search of what you typed.
     Sessions(sessions::Cli),
@@ -77,7 +79,7 @@ enum Command {
     /// Scan for leaked credentials without printing them.
     ///
     /// Reads tracked and unignored text files (binary files are skipped). Prints `path:line rule`
-    /// per hit (`--json`: rows of path, line, rule), never the matched text. Exit 0 when clean,
+    /// per hit (`--json`: `{count, findings}` with path, line, rule), never the matched text. Exit 0 when clean,
     /// 1 on any match, 6 on an error. A line containing `agt-secrets: allow` is skipped.
     Secrets(secrets::Cli),
     /// Check that this host and repository are set up for agt. Read-only; exit 0 ok or warnings only, 1 a check failed.
@@ -121,17 +123,41 @@ pub fn run(cli: Cli) -> Result<Output> {
         std::env::set_current_dir(directory)
             .map_err(ctx(format!("cannot change to {}", directory.display())))?;
     }
-    let output = dispatch(cli.command)?;
+    let output = shaped(dispatch(cli.command)?);
     Ok(match &cli.pick {
         Some(path) => pick(output, path),
         None => output,
     })
 }
 
+/// The command tree with the examples, exit codes and hidden flags of [`help::finish`].
+pub fn command() -> clap::Command {
+    help::finish(Cli::command())
+}
+
+/// Parses `args` against [`command`].
+pub fn try_parse<I, T>(args: I) -> std::result::Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let mut matches = command().try_get_matches_from(args)?;
+    Cli::from_arg_matches_mut(&mut matches)
+}
+
+/// `output` with every time key in the one form (see [`shape::times`]).
+fn shaped(output: Output) -> Output {
+    match output {
+        Output::Json(value) => Output::Json(shape::times(value)),
+        Output::Report(inner, code) => Output::Report(Box::new(shaped(*inner)), code),
+        other => other,
+    }
+}
+
 /// The completion script of every command `agt` has, for `shell`.
 fn completions(shell: Shell) -> Result<Output> {
     let mut script = Vec::new();
-    clap_complete::generate(shell, &mut Cli::command(), "agt", &mut script);
+    clap_complete::generate(shell, &mut command(), "agt", &mut script);
     Ok(Output::Text(
         String::from_utf8(script).map_err(ctx("read the completion script"))?,
     ))
@@ -162,5 +188,87 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Doctor(args) => doctor::run(args),
         Command::Wait(args) => wait::run(args),
         Command::Completions { shell } => completions(shell),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::try_parse;
+
+    /// Parses `line` and reports its error text.
+    fn parses(line: &str) -> Result<(), String> {
+        let args = std::iter::once("agt").chain(line.split_whitespace());
+        try_parse(args)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// D1: each old verb, flag and argument form still parses, hidden from the help.
+    #[test]
+    fn every_old_name_still_parses() {
+        let old = [
+            "pr view 12",
+            "pr update 12 --title t",
+            "task update fix --revision 1",
+            "issue discard local-ab12cd",
+            "worktree remove feat/x",
+            "worktree backups rm abc123",
+            "worktree backups abc123",
+            "worktree backups",
+            "worktree trust --list",
+            "worktree trust --remove",
+            "worktree create feat/x --base main",
+            "cleanup --count",
+            "cleanup --only reviews",
+            "cleanup --only reviews --only issues",
+            "ci retry 5 --all",
+            "review pass start --kind full --base HEAD",
+            "sessions search --query hello",
+            "sessions search --session abc",
+            "issue --remote origin list",
+            "issue comment local-ab12cd hello",
+            "ci wait 123",
+            "ci wait pipeline:123",
+            "ci failures 123",
+            "pr merge 12 --sha 3aa6857",
+        ];
+        for line in old {
+            assert_eq!(parses(line), Ok(()), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_new_names_parse() {
+        let new = [
+            "pr show 12",
+            "pr edit 12 --title t",
+            "pr list --state closed --limit 5",
+            "task edit fix --revision 1",
+            "issue delete local-ab12cd",
+            "issue comment local-ab12cd --body hello",
+            "worktree delete feat/x",
+            "worktree backups delete abc123",
+            "worktree backups show abc123",
+            "worktree backups list --limit 3",
+            "worktree trust list",
+            "worktree trust remove feat/x",
+            "worktree create feat/x --from main",
+            "cleanup count",
+            "cleanup --kind reviews,issues",
+            "ci retry 5 --all-jobs",
+            "review pass start --kind full --since HEAD",
+            "sessions show abc",
+            "sessions coverage",
+            "issue --tracker origin list",
+        ];
+        for line in new {
+            assert_eq!(parses(line), Ok(()), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_negative_ci_limit_is_a_usage_error() {
+        assert!(parses("ci failures 5 --limit -1").is_err());
+        assert!(parses("ci failures 5 --limit 0").is_err());
     }
 }

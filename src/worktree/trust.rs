@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::core::hash::sha256_hex;
-use clap::Args;
+use clap::{Args, Subcommand};
 use serde_json::json;
 
 use super::info::{dir_or_cwd, main_checkout, toplevel};
@@ -19,27 +19,50 @@ use crate::core::output::Output;
 use crate::git::Repo;
 
 #[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct Cli {
-    /// Any checkout of the repository; default: the current directory.
+    /// Any checkout of the repository, or a worktree's branch; default: the current directory.
+    #[arg(value_name = "BRANCH|PATH")]
     path: Option<PathBuf>,
-    /// Forget the trust of the repository's config file.
-    #[arg(long, conflicts_with = "list")]
+    /// Same as `trust remove`.
+    #[arg(long, hide = true, conflicts_with = "list")]
     remove: bool,
-    /// List every trusted file and whether it still matches.
-    #[arg(long, conflicts_with = "path")]
+    /// Same as `trust list`.
+    #[arg(long, hide = true, conflicts_with = "path")]
     list: bool,
+    #[command(subcommand)]
+    command: Option<Sub>,
+}
+
+#[derive(Subcommand)]
+enum Sub {
+    /// List every trusted file and whether it still matches.
+    List {
+        /// Show at most this many files.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+    },
+    /// Forget the trust of the repository's config file.
+    Remove {
+        /// Any checkout of the repository, or a worktree's branch; default: the current directory.
+        #[arg(value_name = "BRANCH|PATH")]
+        path: Option<PathBuf>,
+    },
 }
 
 type Trusted = BTreeMap<String, String>;
 
 pub fn run(cli: Cli) -> Result<Output> {
-    if cli.list {
-        return list();
-    }
-    let dir = dir_or_cwd(cli.path)?;
+    let (path, remove) = match cli.command {
+        Some(Sub::List { limit }) => return list(limit),
+        Some(Sub::Remove { path }) => (path, true),
+        None if cli.list => return list(None),
+        None => (cli.path, cli.remove),
+    };
+    let dir = dir_or_cwd(path)?;
     let main = main_checkout(&Repo::at(&toplevel(&dir)?))?.path;
     let file = repo_file(&main);
-    if cli.remove {
+    if remove {
         let key = key(&main);
         let removed = update(|trusted| trusted.remove(&key).is_some())?;
         return Ok(Output::Json(json!({"file": key, "removed": removed})));
@@ -71,7 +94,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     })))
 }
 
-fn list() -> Result<Output> {
+fn list(limit: Option<u32>) -> Result<Output> {
     let files: Vec<_> = load(&store()?)?
         .into_iter()
         .map(|(file, sha256)| {
@@ -86,8 +109,9 @@ fn list() -> Result<Output> {
             };
             json!({"file": file, "sha256": sha256, "current": current})
         })
+        .take(crate::core::shape::row_limit(limit))
         .collect();
-    Ok(Output::Json(json!({"trusted": files})))
+    Ok(Output::Json(crate::core::shape::list("trusted", files)))
 }
 
 /// The trust key of a repository: its canonical main checkout joined with the literal

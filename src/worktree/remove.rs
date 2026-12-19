@@ -13,7 +13,8 @@ use crate::git::{Repo, Worktree};
 
 #[derive(Args)]
 pub struct Cli {
-    /// The linked worktree to remove.
+    /// The linked worktree to remove: its branch or its path.
+    #[arg(value_name = "BRANCH|PATH")]
     path: std::path::PathBuf,
     /// Back the worktree up and remove it. Without it nothing changes and the plan is printed.
     #[arg(long)]
@@ -32,7 +33,7 @@ pub struct Cli {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    let path = match info::real(&cli.path) {
+    let path = match info::real(&info::locate(&cli.path)) {
         Ok(path) => path,
         Err(_) => return Err(Error::not_found(format!("worktree {}", cli.path.display()))),
     };

@@ -216,7 +216,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 PassAction::Start {
                     run,
                     kind,
-                    base,
+                    since,
                     head,
                     reviewers,
                     task_type,
@@ -238,7 +238,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 &ctx,
                 run.as_deref(),
                 kind,
-                base.as_deref(),
+                since.as_deref(),
                 head.as_deref(),
                 &meta,
             )?
@@ -248,7 +248,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 PassAction::Start {
                     run,
                     kind,
-                    base,
+                    since,
                     reviewers,
                     head,
                     task_type,
@@ -266,14 +266,16 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 .with_cover(&ctx, &cover, head.as_deref())?
                 .with_reviewers(reviewers.as_deref())?;
             match run {
-                Some(run) => pass_start(&ctx, &run, kind, base.as_deref(), head.as_deref(), &meta)?,
+                Some(run) => {
+                    pass_start(&ctx, &run, kind, since.as_deref(), head.as_deref(), &meta)?
+                }
                 None if kind == PassKind::Full => {
                     // Checked before the run exists, so a refusal leaves nothing behind.
                     meta.check_reviewers(&[])?;
                     let started = run_start(&ctx)?;
                     let run = started["run"].as_str().unwrap_or_default().to_owned();
                     let pass =
-                        pass_start(&ctx, &run, kind, base.as_deref(), head.as_deref(), &meta);
+                        pass_start(&ctx, &run, kind, since.as_deref(), head.as_deref(), &meta);
                     // A first pass that fails leaves no empty run behind.
                     if pass.is_err() {
                         let scope = ctx.scope()?;

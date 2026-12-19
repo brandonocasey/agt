@@ -115,6 +115,7 @@ pub fn list(
     let states = match state {
         State::Open => "OPEN",
         State::Merged => "MERGED",
+        State::Closed => "CLOSED",
         State::All => "OPEN,CLOSED,MERGED",
     };
     let query = format!(
@@ -155,6 +156,7 @@ fn search_mine(
     match state {
         State::Open => terms.push_str(" is:open"),
         State::Merged => terms.push_str(" is:merged"),
+        State::Closed => terms.push_str(" is:closed is:unmerged"),
         State::All => {}
     }
     if let Some(branch) = branch {

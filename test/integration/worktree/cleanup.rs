@@ -215,7 +215,7 @@ fn the_default_cleanup_pass_never_removes_a_landed_worktree() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = output.stderr_text();
     assert!(
-        stderr.contains("--dirty needs --only worktrees"),
+        stderr.contains("--dirty needs --kind worktrees"),
         "{stderr}"
     );
     assert!(wt.exists());
@@ -260,7 +260,7 @@ fn the_manual_list_names_the_command_that_deletes_a_worktree_backup() {
     assert_eq!(backups(29), json!([leftover]));
     assert_eq!(
         backups(30),
-        json!([format!("agt worktree backups rm {id} --yes"), leftover])
+        json!([format!("agt worktree backups delete {id} --yes"), leftover])
     );
 }
 
@@ -1164,7 +1164,7 @@ fn stop_daemons_needs_the_worktrees_kind() {
     assert!(
         output
             .stderr_text()
-            .contains("--stop-daemons needs --only worktrees")
+            .contains("--stop-daemons needs --kind worktrees")
     );
 }
 

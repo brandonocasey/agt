@@ -91,7 +91,7 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 
 ### Routine checks and GitHub/GitLab/Forgejo workflows
 
-- `agt pr` views, creates, updates, and merges pull requests and merge requests, and uploads images for their descriptions. With `--local`, `view`, `list`, `merge` and `merge --auto` work on local branches with no forge. `merge` fast-forwards, or rebases first with `--method rebase`. `merge --auto` waits up to 270 seconds, then exits 3 if a gate still fails.
+- `agt pr` shows, creates, edits, and merges pull requests and merge requests, and uploads images for their descriptions. With `--local`, `show`, `list`, `merge` and `merge --auto` work on local branches with no forge. `merge` fast-forwards, or rebases first with `--method rebase`. `merge --auto` waits up to 270 seconds, then exits 3 if a gate still fails.
 - `agt ci` waits for checks, or for a PR or MR to merge or close. `agt ci watch` prints an event for each change of a PR or MR (comments, reviews, checks, pushes, rebases, close or merge). Its failure report lists the failed checks of a GitHub or Forgejo PR (with failing steps on Forgejo). For a GitLab MR it also compares failures against default-branch history. `ci log` prints one job's log (GitLab, GitHub or Forgejo). `ci retry` reruns a job, or the failed jobs of a GitLab pipeline or GitHub run. It also reruns a whole Forgejo/Gitea run.
 - `agt secrets` scans repository files for credential patterns without printing matched values.
 - `agt doctor` checks host tools and repository setup, with hints for problems it finds.
@@ -109,6 +109,12 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 `agt` is one Rust binary that uses Git and the GitHub, GitLab and Forgejo/Gitea command-line tools.
 Most commands return JSON for agents and scripts.
 Activity and diagnostic commands also provide readable tables or text.
+Every list prints `{count, <plural>: [...]}` and takes `--limit`.
+A PR or MR argument takes a bare number.
+`ci log` and `ci retry` read a bare number as a job.
+Issue arguments read it as an issue number.
+Old verbs such as `view` and `remove` still work.
+[Lists, names and arguments](docs/reference.md#lists-names-and-arguments) lists the rules.
 
 Issues and reviews stay local by default.
 `agt issue sync` and `agt review sync` always pull (review sync only refreshes reviews already stored; `--pr` starts one), then push local changes only where `[sync] push` is `"manual"` or `"auto"`; the default `off` only pulls. `issue push` and `review publish` only push.
@@ -117,7 +123,7 @@ One `[[tracker]]` list, filled from all your git remotes (`[sync] remotes = "all
 The global `-C, --directory <DIR>` flag runs a command as if agt started in `DIR`, like `git -C`.
 It goes before or after the subcommand.
 Relative path arguments are taken from `DIR`.
-`agt worktree remove` and `agt cleanup --only worktrees` protect the worktree agt started in.
+`agt worktree delete` and `agt cleanup --kind worktrees` protect the worktree agt started in.
 
 `--offline` (also `AGT_OFFLINE=1`) is a global flag that blocks network access.
 The reference lists each command's behavior.

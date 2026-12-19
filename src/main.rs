@@ -21,7 +21,6 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
-use clap::Parser;
 use clap::error::ErrorKind;
 
 use crate::core::output::Output;
@@ -47,7 +46,7 @@ fn main() -> ExitCode {
 /// Parses argv. zsh passes an unquoted `$VAR` as one element, so an unknown argument
 /// triggers a split of the [`is_joined`] elements and a second parse.
 fn parse_args(args: &[OsString]) -> cli::Cli {
-    let error = match cli::Cli::try_parse_from(args) {
+    let error = match cli::try_parse(args) {
         Ok(parsed) => return parsed,
         Err(error) => error,
     };
@@ -60,7 +59,7 @@ fn parse_args(args: &[OsString]) -> cli::Cli {
         exit_with_parse_error(&error, None);
     }
     let split = split_elements(args);
-    match cli::Cli::try_parse_from(&split) {
+    match cli::try_parse(&split) {
         Ok(parsed) => {
             note_split(&joined);
             parsed

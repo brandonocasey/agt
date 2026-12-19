@@ -154,16 +154,36 @@ pub fn locate_with_index(
             subject: Subject::RunJob { run, job_index },
         });
     }
-    if arg.is_empty() || !arg.bytes().all(|byte| byte.is_ascii_digit()) {
+    locate_number(arg, remote)
+}
+
+/// A bare job id, `job:ID`, or GitLab `pipeline:ID` in the tracker `agt pr` picks.
+fn locate_number(arg: &str, remote: Option<&str>) -> Result<Located> {
+    let (is_pipeline, digits) = match arg.strip_prefix("pipeline:") {
+        Some(number) => (true, number),
+        None => (false, arg.strip_prefix("job:").unwrap_or(arg)),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return unexpected_job(arg);
     }
-    let job = id(arg)?;
+    let number = id(digits)?;
     let (host, repo, forge) = target::tracker(None, remote)?;
+    if !is_pipeline {
+        return Ok(Located {
+            forge,
+            host,
+            repo,
+            subject: Subject::Job(number),
+        });
+    }
+    if forge != Forge::Gitlab {
+        return usage("pipeline:ID is only used on GitLab");
+    }
     Ok(Located {
         forge,
         host,
         repo,
-        subject: Subject::Job(job),
+        subject: Subject::Run(number),
     })
 }
 
@@ -284,7 +304,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
         );
     }
     if scope != Scope::Default && !matches!(at.subject, Subject::Run(_)) {
-        return usage("--all and --failed apply to a run or pipeline, not a job");
+        return usage("--all-jobs and --failed apply to a run or pipeline, not a job");
     }
     allow_write("agt ci retry", at)?;
     let mut done = json!({"forge": at.forge, "host": at.host, "repo": at.repo});
@@ -300,7 +320,7 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
         (Forge::Gitlab, Subject::Run(pipeline)) => {
             if scope == Scope::All {
                 return usage(
-                    "GitLab can only retry the failed jobs of a pipeline; drop --all, or retry jobs one by one",
+                    "GitLab can only retry the failed jobs of a pipeline; drop --all-jobs, or retry jobs one by one",
                 );
             }
             gitlab::connect(&at.host)

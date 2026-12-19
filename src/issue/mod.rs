@@ -89,7 +89,11 @@ pub fn run(cli: Cli) -> Result<Output> {
     let repo = Repo::discover()?;
     let preview = matches!(cli.command, Command::Push { dry_run: true, .. });
     let store = Store::open_repo(Namespace::Issues, &repo, preview)?;
-    let filter = cli.tracker.as_deref();
+    let named = cli
+        .tracker
+        .as_deref()
+        .map(|given| trackers::named_by_remote(&repo, given));
+    let filter = named.as_deref();
     if matches!(
         cli.command,
         Command::List(_) | Command::Show { .. } | Command::Status
@@ -108,7 +112,7 @@ pub fn run(cli: Cli) -> Result<Output> {
         &cli.command,
         Command::Create(_) | Command::Edit(_) | Command::Comment { private: false, .. }
     ) || matches!(&cli.command, Command::Link(args) if args.comment);
-    let _hierarchy_lock = if publishes || matches!(cli.command, Command::Discard { .. }) {
+    let _hierarchy_lock = if publishes || matches!(cli.command, Command::Delete { .. }) {
         Some(store.publish_lock(store.root(), "hierarchy")?)
     } else {
         None
@@ -167,8 +171,14 @@ pub fn run(cli: Cli) -> Result<Output> {
             view::status(&store, filter, current.as_deref())?
         }
         Command::Link(args) => local::link(&store, filter, args)?,
-        Command::Comment { key, text, private } => {
-            local::comment(&store, filter, key, text, *private)?
+        Command::Comment {
+            key,
+            text,
+            body,
+            private,
+        } => {
+            let text = text.as_ref().or(body.as_ref()).cloned().unwrap_or_default();
+            local::comment(&store, filter, key, &text, *private)?
         }
         Command::Create(args) => {
             let destinations = if filter.is_some() && filter != Some("local") {
@@ -180,7 +190,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             local::create(&store, &destinations, filter, args)?
         }
         Command::Edit(args) => local::edit(&store, filter, args)?,
-        Command::Discard { key } => local::discard(&store, filter, key)?,
+        Command::Delete { key } => local::discard(&store, filter, key)?,
         Command::Push { dry_run, force } => {
             let config = Config::load_for_repo(&repo)?;
             let destinations = trackers::destinations(&config, &repo, filter, false)?;

@@ -32,20 +32,88 @@ A `v*` tag publishes release archives through the [release workflow](../.github/
 
 Piped output is compact JSON for each command with a JSON form.
 A terminal gets the table where a command has one, and indented JSON otherwise.
-`wait`, `cleanup --count`, `ci log`, `completions` and `worktree port --env` print text even when piped.
+`wait`, `cleanup count`, `ci log`, `completions` and `worktree port --env` print text even when piped.
 `--format json|table|text` forces the form, and `--json` is the same as `--format json`.
 Both go before or after the subcommand.
 
 `table` and `text` differ only for a command with both.
 A command with no text form always prints JSON and ignores them.
-Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list` and `worktree port` (`--env`).
+Commands with a text form: `ps`, `doctor`, `secrets`, `status`, `sessions report`, `review list`, `review status`, `qa status` and `worktree port` (`--env`).
 `review list --format text`, also spelled `prompt`, prints the agent prompt.
 
 `sessions report` in JSON mode prints the cost rows as JSON.
 With several sections it prints an object of section name to those rows.
 A section with no JSON form yet appears as its table text.
 A single section other than cost prints that object too, such as `{"tools": "<text>"}`.
-Timestamps are RFC 3339 in UTC, such as `2026-10-16T12:00:00Z`.
+Timestamps are RFC 3339 in UTC with seconds, such as `2026-10-16T12:00:00Z`.
+Every time key ends in `_at`, and a missing time is `null`.
+Task records use `recorded_at`; backup and prune records use `created_at`.
+Sessions use `created_at`, issue errors use `failed_at` and events use `occurred_at`.
+Each `status --all` entry in `targets` has `number`, the PR or MR number.
+
+### Lists, names and arguments
+
+Every list command prints `{"count": N, "<plural>": [...]}`.
+`count` is the number of rows printed.
+The plurals are `tasks`, `prs`, `issues`, `threads`, `worktrees`, `backups`, `trusted` and `agents`.
+Three more: `findings` (`secrets`), `results` (`sessions search`) and `targets` (`status --all`).
+
+Each list command takes `--limit N`, a whole number of at least 1.
+`pr list` takes 1 to 100.
+`sessions search` takes 1 to 1000.
+On `ci failures`, `--limit` is the number of pipelines to compare.
+
+A flag with several values repeats, and some also take commas.
+Comma splitting works only where a value cannot hold a comma.
+These flags take commas or repeats: `--kind`, `--checks`, `--sections`, `--by`, `--on` and `--until`.
+So do `--only` of `review publish`, `--cover`, and the label and assignee flags.
+Free-text flags take repeats only: `--job`, `--env`, `--evidence` and `--root`.
+So `--job 'test (a, b)'` is one job and `--env browsers=a,b` keeps `a,b`.
+An empty item, as in `a,,b`, `a,` or `''`, is a usage error that names the flag.
+`--kind reviews,issues` and `--kind reviews --kind issues` are the same.
+
+A PR or MR has the key `number` everywhere.
+A command argument that names one is `<PR>`: `12`, `#12`, `!12` or its URL.
+A bare number is a PR or MR.
+A pipeline needs its URL or `pipeline:123`.
+
+The one exception is `ci log` and `ci retry`, which only act on jobs.
+There a bare number is a job, and `job:123` means the same.
+`ci retry pipeline:123` retries a GitLab pipeline.
+
+The verbs are `show`, `edit` and `delete`.
+The old verbs still work but are hidden from help.
+They are `pr view`, `pr update`, `task update`, `issue discard`,
+`worktree remove` and `worktree backups rm`.
+Hidden aliases: `cleanup --only` for `--kind`, `cleanup --count` for `cleanup count`, `ci retry --all` for `--all-jobs`.
+They also include `worktree trust --list` and `--remove`, and `worktree backups ID`.
+`worktree backups ID` prints `{count, backups}`; `backups show ID` prints the record.
+
+`--tracker` takes a git remote name or a tracker key.
+`--remote` is the same flag.
+`--body` is the canonical text flag.
+A positional text, as in `issue comment`, still works.
+
+`--base` names a branch on `pr create`, `pr edit` and `branch check`.
+It is the PR target branch, or the branch `branch check` compares with.
+On `worktree create` it is the old name of `--from`, a commit.
+On `review pass start` it is the old name of `--since`, a commit.
+
+Two flags name a commit and mean different things.
+`--sha` on `pr merge` and `pr auto-merge` guards the merge.
+The PR head must still be that commit.
+`--head` on `review` and `status` is the commit that was reviewed or is reported.
+
+`--commit` on `review comment` and `@SHA` in `ci` targets keep their own meanings.
+A worktree argument is its branch or its path.
+A branch checked out in a worktree wins over a directory of the same name.
+A command with modes uses subcommands, such as `worktree trust list` and `worktree backups show`.
+So do `worktree trust remove`, `worktree backups list`, `cleanup count` and `sessions show`.
+
+Every leaf command has an example and its exit codes in `--help`.
+A global flag that does nothing for a command is hidden from its help.
+`--format` and `--json` show only on commands with a table or text form.
+`--pick` is hidden on commands with no JSON output, such as `completions`, `ci log` and `cleanup count`.
 
 ### Exit status
 
@@ -151,8 +219,8 @@ After the `--` of `agt wait`, `-C` belongs to the command that `wait` runs.
 Two guards protect the shell that called agt.
 Each treats both the directory agt started in and `DIR` as the current directory:
 
-- `agt worktree remove PATH` refuses a worktree that holds either one.
-- `agt cleanup --only worktrees` keeps a worktree that holds either one, and its branch.
+- `agt worktree delete BRANCH|PATH` refuses a worktree that holds either one.
+- `agt cleanup --kind worktrees` keeps a worktree that holds either one, and its branch.
 
 ## Configuration and environment
 
@@ -217,7 +285,7 @@ A target is one thing under review. Commands pick it like this:
   on a detached `HEAD`.
 
 On the default branch itself, the root commit names the target. A pass there
-covers uncommitted work by default; `pass start --base <rev>` reviews
+covers uncommitted work by default; `pass start --since <rev>` reviews
 `<rev>..HEAD` and still counts as a whole-branch pass (never `partial`): it
 covers its commits, advances `last_reviewed_head` and `review_from`, and
 `run end` records its repair. `--range` reviews commits too.
@@ -252,7 +320,7 @@ harness's id for the reviewer, such as a subagent or session id; posted
 comments name its first 8 characters (`agent a0b5ad82`, or `session …` for
 `manual` and `fix`). A reviewer continued in a later pass
 keeps its id; give only `"id"` and `"starting_context"` and the rest is copied
-from its earlier pass. `--base <rev>` sets the start of the reviewed delta
+from its earlier pass. `--since <rev>` sets the start of the reviewed delta (`--base` is the old name)
 (default: the merge-base for a full pass, the previous pass's head otherwise). A
 pass whose base is after the merge-base, and that does not continue a
 whole-branch pass from its head, is `partial`: it marks the commits it reviewed
@@ -345,8 +413,8 @@ covers the whole requested range. `head` lists the passes that already cover the
 head, `commits` each already reviewed commit with `via` (`sha`, `patch-id`, `tree`,
 `cover` or `repair`) and `by` (`target`, `run`, `pass`, `kind`, `pass_commits`, `via`; a repair has
 no `pass` or `kind`), `unreviewed` the other shas, oldest first, including changed merges
-no pass contains, and `hint` says what `--base <sha>` would review instead (null when
-nothing is reviewed yet; no `--base` when it would be the range start or the pass's own
+no pass contains, and `hint` says what `--since <sha>` would review instead (null when
+nothing is reviewed yet; no `--since` when it would be the range start or the pass's own
 base). A fix check or reveal pass
 leaves its own run's earlier passes out. `pass start --dry-run` prints the same report
 (`dry_run: true`, no `pass`) and writes nothing: no run, pass or store file.
@@ -577,11 +645,12 @@ fix commit. New JSON keys: `opened_at`, `untested_commits`, `tested_head` and
 `--all` prints `MR | BRANCH | OPENED | UNREVIEWED | UNTESTED | OPEN | FIXED | QA`:
 open PRs/MRs of the pull request tracker chosen as `agt pr` does, oldest first, then
 local targets that have records but no PR/MR. Offline, or without a tracker, it lists
-the stored open reviews and notes that. Its JSON is `{repo, offline, note, targets: [...]}`.
+the stored open reviews and notes that. `--limit N` keeps the first N. Its JSON is `{repo, offline, note, count, targets: [...]}`.
+Each target's PR/MR number is `number`.
 
-`list` prints threads (each with `current`: the anchor mapped to `HEAD`, or
+`list` prints `{target, count, threads, killed}`: threads (each with `current`: the anchor mapped to `HEAD`, or
 for imported threads the host's path, line and outdated state) and killed
-findings. `--open` keeps the threads `status` counts as open. `--run` keeps only
+findings. `--limit N` keeps the first N threads. `--open` keeps the threads `status` counts as open. `--run` keeps only
 that run's findings, and `--cycle <n>` (with `--run`) only that cycle's threads
 and killed findings. `--format prompt` prints the text only of comments written
 locally or by the authenticated forge user; every other comment shows as
@@ -661,7 +730,7 @@ agt review publish --only rv-7k2m.c1p0.r1.f1,h1
 `publish` posts what changed locally since the last publish. See
 [Publish](#publish).
 
-Cleanup: `agt cleanup --only reviews` (plan) and `--yes` (delete), for every repository.
+Cleanup: `agt cleanup --kind reviews` (plan) and `--yes` (delete), for every repository.
 
 ## QA
 
@@ -754,7 +823,7 @@ A plan prints `plan_id` and a `next` command. It saves what it listed to
 ones. An unknown, unreadable or expired id is an error and deletes nothing.
 
 `--yes --plan <id>` scans again and acts only on the items that plan listed. It keeps the plan's
-kinds and worktree flags. `--only`, `--all-repos`, `--dirty`, `--recent` and `--stop-daemons` are
+kinds and worktree flags. `--kind`, `--all-repos`, `--dirty`, `--recent` and `--stop-daemons` are
 refused with `--plan`. `--plan` also needs `--yes`, and `--worktree` may still narrow it.
 
 An item that appeared or aged past a cutoff since the plan is skipped. It is reported as
@@ -764,21 +833,21 @@ A plain `--yes` is for unattended runs that never preview. It scans again and de
 scan lists, not what an earlier plan listed. An item that appeared or aged past a cutoff since the
 plan is deleted too.
 
-`--only` limits the pass to `reviews`, `issues`, `checks`, `tasks`, `backups`, `files`,
-`processes`, `manual`, `worktrees` or `worktree-backups` (repeat it for several). `worktrees` and
+`--kind` limits the pass to `reviews`, `issues`, `checks`, `tasks`, `backups`, `files`,
+`processes`, `manual`, `worktrees` or `worktree-backups` (comma separated or repeated). `worktrees` and
 `worktree-backups` run only when named. `worktrees` removes landed worktrees and deletes their
 branches ([Worktrees](#worktrees)), so a plain `--yes` never does. Before 0.8.0 `agt cleanup` was
 `agt prune`; before 0.14.0 the `worktrees` kind was `agt worktree cleanup`.
 
 ```sh
 agt cleanup                            # print the plan
-agt cleanup --only backups             # plan for one kind
+agt cleanup --kind backups             # plan for one kind
 agt cleanup --yes --plan <id>          # delete only what that plan listed
 agt cleanup --yes                      # delete what a fresh scan finds; processes and worktrees are left alone
-agt cleanup --only processes --yes     # stop orphan processes
-agt cleanup --only worktrees [--all-repos] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]... [--yes]
-agt cleanup --only worktree-backups [--yes]   # old worktree backups that hold nothing beyond a landed head
-agt cleanup --count                    # leftovers the last --yes run listed
+agt cleanup --kind processes --yes     # stop orphan processes
+agt cleanup --kind worktrees [--all-repos] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]... [--yes]
+agt cleanup --kind worktree-backups [--yes]   # old worktree backups that hold nothing beyond a landed head
+agt cleanup count                      # leftovers the last --yes run listed
 ```
 
 Store documents are kept 90 days (`retention_days`). The rules:
@@ -853,7 +922,7 @@ when every `<pid>.json` record in `~/.claude*/sessions` (and `$CLAUDE_CONFIG_DIR
 names a process that started at another time, by its `procStart` (clock ticks on Linux,
 `ps` `lstart` text on macOS). A pid that runs with no record, or with a record that cannot
 tell (no `procStart`, or a time inside a daylight saving shift), is left alone. Claude and Codex themselves are never listed, nor agt and its parents.
-`--yes` signals them only when `--only processes` is named: SIGTERM, then SIGKILL to any
+`--yes` signals them only when `--kind processes` is named: SIGTERM, then SIGKILL to any
 still running 10 seconds later, each only while its pid still has the planned start time.
 Linux reads `/proc`. macOS hides the environment of Apple's own binaries, such as
 `/bin/sleep`, so those are never found there.
@@ -878,17 +947,17 @@ A repository git cannot read adds a `warnings` entry. The rest are still listed.
 The current repository adds one when git rejects it (`current repository skipped: <git's message>`),
 once per report. There is none outside a repository or without git.
 
-Merged worktrees are not listed: `agt cleanup --only worktrees --all-repos --offline` plans their
+Merged worktrees are not listed: `agt cleanup --kind worktrees --all-repos --offline` plans their
 removal.
 
-`backups` (worktree backups as `agt worktree backups rm <id> --yes`, then everything in
+`backups` (worktree backups as `agt worktree backups delete <id> --yes`, then everything in
 the backups directory but agt's own, largest first); `codex_releases` (all but the current
 and the one before it); and `playwright` (superseded browser builds, in
 `$PLAYWRIGHT_BROWSERS_PATH`, else `~/Library/Caches/ms-playwright` and the cache root's
-`ms-playwright`). `--only worktree-backups` deletes the old worktree backups that hold nothing
+`ms-playwright`). `--kind worktree-backups` deletes the old worktree backups that hold nothing
 beyond a landed head. Commands quote any path or branch name the shell would read differently.
 `--yes` saves the list
-to `$XDG_STATE_HOME/agents/reports/cleanup-candidates.md` (`manual_report`), and `--count`
+to `$XDG_STATE_HOME/agents/reports/cleanup-candidates.md` (`manual_report`), and `cleanup count`
 reads it back without scanning: `agt: <n> cleanup candidates in <path>`, or nothing.
 
 `worktree-backups` deletes each worktree backup (an archive, or an older directory backup with its
@@ -995,7 +1064,7 @@ rest of the pass goes on. With `--yes` it adds `deleted`, `skipped` (with
   to a commit) the anchor counts as outdated.
 - A target is deleted 90 days after the later of its PR/MR's close or merge
   and its last change, or, with no closed PR/MR, 90 days after its last change. `sync` and `run end`
-  apply this to the current repository; `agt cleanup --only reviews` to every repository.
+  apply this to the current repository; `agt cleanup --kind reviews` to every repository.
 - Each trusted `review-record v2` marker whose `head` is the evaluated head
   adds its `reviews-at-head` to `reviews_at_head` and makes the head reviewed.
   A summary holds one marker per run; a run's newest marker counts.
@@ -1497,13 +1566,15 @@ for uncommitted work. The output lists the new ids under `added` and
 
 ## Tasks
 
-`agt task` takes `create`, `list`, `show` and `update`; `agt task --help` lists them. The id is
-the one positional argument: `agt task create <id> --objective ...`, `agt task update <id> --revision N ...`.
-`update` also records a completed check with `--check-name` and `--check-result` (both required
+`agt task` takes `create`, `list`, `show` and `edit`; `agt task --help` lists them. The id is
+the one positional argument: `agt task create <id> --objective ...`, `agt task edit <id> --revision N ...`.
+`update` is the old name of `edit`. `list` prints `{count, tasks}` and takes `--limit`.
+Times print as `created_at`, `updated_at` and, on each check and correction, `recorded_at`.
+`edit` also records a completed check with `--check-name` and `--check-result` (both required
 together), optionally `--check-code-revision` (default: the task's HEAD as this update records it),
 `--check-inputs` and `--check-environment` (default: the platform and host name); the update and
 the check are one revision bump.
-`create` and `update` share these free-text fields:
+`create` and `edit` share these free-text fields:
 
 - `--parent-pr`: the PR.
 - `--target-branch`: the branch the work lands on.
@@ -1511,7 +1582,7 @@ the check are one revision bump.
 - `--next-step`: what comes next.
 
 Each is stored as given, and a PR is not resolved or checked. Each is `null` until set. A value
-must be non-empty text of at most 16384 bytes. `update` replaces the stored value.
+must be non-empty text of at most 16384 bytes. `edit` replaces the stored value.
 
 `--authorization` says where the user's authorization for the work came from. `--scope` says
 what it covers. They are stored together as `authorization.provenance` and
@@ -1520,8 +1591,8 @@ what it covers. They are stored together as `authorization.provenance` and
 `create --authorization` sets the scope to `unspecified` unless `--scope` is given.
 `create --scope` alone stores nothing.
 
-`update` keeps the value it is not given. It fails with exit 6 when either value would still
-be missing, such as `--scope` on a task created with no authorization. `update --correction
+`edit` keeps the value it is not given. It fails with exit 6 when either value would still
+be missing, such as `--scope` on a task created with no authorization. `edit --correction
 TEXT` appends `{text, at}` to `corrections`, the user's corrections.
 
 Arguments are parsed like every other `agt` command, so a usage error (a missing value, an
@@ -1545,10 +1616,10 @@ whose answer comes from the remote refuses with `offline mode forbids <what>` (e
 | `review sync`, `publish`, `status --sync`, `list --sync` | Refuse. Other review commands stay local: no automatic pull before a read, no automatic publish at `run end`. |
 | `issue sync`, `issue push` | Refuse. Other issue commands stay local: no automatic pull or push. |
 | `branch check` | `--checks pushed` refuses (the remote tip and the PR/MR are the answer, also by default). `--checks landable` weighs the local default branch only and fetches no remote. |
-| `worktree create` | Weighs the local default branch only. A branch with no local branch and no `origin/<branch>` tracking ref refuses unless `--base` is given, since only origin can say whether it exists. Submodules are cloned over no network transport: one whose URL is a local path (including one the main checkout has already registered) is filled, any other is skipped with a `warnings` entry and the hooks still run. |
-| `worktree remove` | Checks as `agt cleanup --only worktrees --offline` does: a tag that no commit elsewhere holds counts as unheld, so removal refuses naming it. |
+| `worktree create` | Weighs the local default branch only. A branch with no local branch and no `origin/<branch>` tracking ref refuses unless `--from` is given, since only origin can say whether it exists. Submodules are cloned over no network transport: one whose URL is a local path (including one the main checkout has already registered) is filled, any other is skipped with a `warnings` entry and the hooks still run. |
+| `worktree delete` | Checks as `agt cleanup --kind worktrees --offline` does: a tag that no commit elsewhere holds counts as unheld, so removal refuses naming it. |
 | `worktree prepare`, `create --prepare` | Refuse when `mise install` or a lockfile install would run, since those download; `create --prepare` reports the refusal as a failed `prepare` step (exit 6) and still runs the create hooks, and a `--background` setup stays offline. `--hooks`, `--wait` and `--clone-deps` without other installs run. |
-| `cleanup --only worktrees` | No `ls-remote` for tags and no forge evidence. |
+| `cleanup --kind worktrees` | No `ls-remote` for tags and no forge evidence. |
 | `doctor` | Skips the `gh`/`glab` login checks. |
 | `task`, `sessions`, `ps`, `secrets`, `wait`, `worktree list/port/restore` | Local already. `wait` and the worktree hooks run your commands, which agt does not restrict. |
 
@@ -1598,14 +1669,19 @@ agt ci wait TARGET... [--job NAME... | --merged] [--timeout TIME] [--interval TI
 agt ci watch TARGET... [--on KIND,...] [--until WHEN,...] [--timeout TIME] [--interval TIME] [--max-interval TIME] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
 agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
-agt ci retry <TARGET> [--failed | --all] [--remote NAME|HOST/REPO]
+agt ci retry <TARGET> [--failed | --all-jobs] [--remote NAME|HOST/REPO]
 ```
 
 `wait` takes one or more targets: GitHub `OWNER/REPO#PR[@SHA]`, GitLab `GROUP/PROJECT!IID[@SHA]`,
-a PR or MR URL, `#PR` or `!IID` in the current repository (the tracker `agt pr` picks: `--remote <name|host/repo>`, else the
+a PR or MR URL, a bare number, `#PR` or `!IID` in the current repository (the tracker `agt pr` picks: `--remote <name|host/repo>`, else the
 tracker of `origin`, else the only one; several trackers and no `origin` fail and list the `--remote`
 choices; no tracker at all is an error), and a
-GitLab pipeline id (current repository) or pipeline URL.
+GitLab pipeline (`pipeline:ID` in the current repository, or its URL).
+A bare number is a PR or MR, never a pipeline.
+
+`log` and `retry` act only on jobs, so a bare number there is a job.
+This is the one exception to "a bare number is a PR or MR".
+`job:ID` names the same job, and `retry` also takes `pipeline:ID` on GitLab.
 
 A commit is a target, so you can follow a push without a PR:
 
@@ -1637,7 +1713,7 @@ digits, any case; it matches the head it is a prefix of and is pinned to that fu
 GitHub targets read the PR and its checks in one GraphQL query. They watch only required checks when any are required; otherwise they watch all reported checks. When none are marked required, REST reads also identify missing required checks. Configured contexts must appear on checks GitHub marks required for this PR. A matching optional name cannot substitute for another app’s required check. When that query says the required checks passed, they also read the contexts the base branch requires over REST (its rulesets, 100 per page, and the protection `GET repos/{repo}/branches/{branch}` reports, which needs no administration access); a required context that has not reported yet keeps the target `checks_pending` and is listed in `missingChecks`, with `idle` saying whether no check in the rollup is running. A required job that starts late (a gate that waits for the other jobs) is given time: once the rollup has been idle with a context still missing for 120 seconds in a row, the target is `required_checks_missing` (needs action, exit 1) with `missingChecks`, instead of waiting out `--timeout`. Any check running again restarts those 120 seconds. The two reads are independent: a context either one lists still holds the target back when the other is refused. If a read is refused (403, 404 or "resource not accessible") and no listed context is missing, the passed state stands and carries `requiredContexts: "unreadable"`; any other failure of a read, such as a 5xx, a rate limit or a timeout, is retried like the rest of the poll. GitLab targets read the
 MR, its head pipeline and the pipeline's jobs, on `GITLAB_HOST` or `glab config get host`.
 Every call goes through the forge layer (`gh` or `glab`, replaced by `AGT_GH_BIN` and
-`AGT_GLAB_BIN`). A timeout, a 5xx, a rate limit or a failed spawn is retried with the normal backoff and becomes a `query_error` after 5 in a row for a target; authentication and permission errors fail at once. Stdout gets one JSON event per line: `initial` and `change` per target when its
+`AGT_GLAB_BIN`). A timeout, a 5xx, a rate limit or a failed spawn is retried with the normal backoff and becomes a `query_error` after 5 in a row for a target; authentication and permission errors fail at once. Stdout gets one JSON event per line, each with `occurred_at`: `initial` and `change` per target when its
 state first appears or changes, then one `final` event with every result and the failed jobs or
 checks of each under `failed`. A result's `reason` is, for instance, `merged`,
 `required_checks_passed`, `checks_pending`, `check_failed`, `check_cancelled`,
@@ -1647,7 +1723,7 @@ target needs action (failed, canceled, skipped or manual, head changed, closed),
 It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
 
-`--job NAME` (repeatable, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
+`--job NAME` (repeatable, never split on commas, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
 
 `--merged` waits for each PR or MR to merge or close, whatever its checks do.
 A merged target is complete. A closed one needs action and stops the wait (exit 1).
@@ -1669,7 +1745,9 @@ comments and reviews only when a kind that prints or ends the watch needs them. 
 with the poll before. What happened before the first poll is not replayed.
 No head is pinned, so a push is an event, not the end of the watch.
 
-Stdout gets one JSON event per line:
+Stdout gets one JSON event per line.
+Each event has `occurred_at`, the time it was printed.
+The kinds are:
 
 - `initial` gives each target's snapshot, with `kind` `snapshot`. It has the state, draft flag, head, base,
   title, labels, requested reviewers, `conflicting`, checks status and reason, and the counts of comments
@@ -1785,7 +1863,7 @@ The target is one of:
 
 - a GitLab job URL, which starts that job again
 - a GitHub Actions job URL (`/job/M` or `/jobs/M`), which reruns that job
-- a GitHub Actions run URL, which reruns the failed jobs of that run (`--all` reruns every job)
+- a GitHub Actions run URL, which reruns the failed jobs of that run (`--all-jobs` reruns every job)
 - a GitLab pipeline URL, which retries the failed or canceled jobs of that pipeline
 - a Forgejo/Gitea Actions job URL, relative link or `RUN/JOB_INDEX`, which reruns that job and the jobs that depend on it
 - a Forgejo/Gitea Actions run URL (`.../actions/runs/N`), which reruns the whole run
@@ -1798,8 +1876,9 @@ On a 404 it tries Gitea's `POST .../actions/runs/{run}/jobs/{job_id}/rerun`, whe
 If every route answers 404, agt exits 6: the host has no rerun API.
 Forgejo and Gitea releases before the rerun API was added lack it.
 
-`--failed` names the default for a run or pipeline. `--all` reruns every job of a GitHub run;
-GitLab can only retry failed or canceled jobs, so `--all` on a pipeline is refused. Both flags are refused for a job.
+`--failed` names the default for a run or pipeline. `--all-jobs` reruns every job of a GitHub run;
+GitLab can only retry failed or canceled jobs, so `--all-jobs` on a pipeline is refused.
+`--all` is the old name of `--all-jobs`. Both flags are refused for a job.
 
 `retry` writes to the host.
 Before any call it is refused offline.
@@ -1863,17 +1942,18 @@ automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Outp
 
 ```sh
 agt pr [--remote R | --local] view [<n>|<url>] [--branch B]
-agt pr list [--mine] [--branch B] [--state open|merged|all]
+agt pr list [--mine] [--branch B] [--state open|merged|closed|all] [--limit N]
 agt pr create --title T [--body B|-] [--base BRANCH] [--draft]
-agt pr update <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]]
+agt pr edit <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]]
 agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto]
 agt pr auto-merge off|on <n> [--sha HEAD]
 agt pr upload <file>...
 ```
 
-`--body -` on `create` and `update` reads the body from stdin.
+`--body -` on `create` and `edit` reads the body from stdin.
+`list` prints `{count, prs}`. `--state closed` lists PRs/MRs closed without a merge.
 
-`view` without a number reads the PR/MR of `--branch` or the current branch (an open one first,
+`show` without a number reads the PR/MR of `--branch` or the current branch (an open one first,
 else the newest) and prints `number`, `url`, `title`, `state` (`open`, `merged`, `closed`),
 `draft`, `head_branch`, `base_branch`, `head_sha`, `author`, `labels`, `auto_merge` (`on`, `off`, or `unknown` where the forge does not say, as on Forgejo)
 with `auto_merge_method`, `queue` (the merge queue or train state, `null` when not
@@ -1901,17 +1981,17 @@ A host before 17.11 then never merges at once.
 `auto-merge off` calls `cancel_auto_merge`.
 When the host answers 404, it calls `cancel_merge_when_pipeline_succeeds`.
 
-`update --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`view`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found.
+`edit --draft` converts to a draft and `--draft=false` marks it ready for review. Branch lookups (`show`, `create`) ignore PRs/MRs from forks. `list --mine` asks the forge for your own PRs/MRs, so older ones are found.
 
 `create` without `--base` needs a resolvable default branch, else pass `--base`. It never deletes the branch.
 
-`update --base` retargets the PR/MR and refuses a merged one before changing anything. GitHub and Forgejo send the base in its own request first. A refused base leaves the other fields unchanged.
+`edit --base` retargets the PR/MR and refuses a merged one before changing anything. GitHub and Forgejo send the base in its own request first. A refused base leaves the other fields unchanged.
 
 `auto-merge off` records the method it disables in `$XDG_STATE_HOME/agents/pr/auto-merge.json`
 (keyed by host, repository and number) and reads the state back; `auto-merge on` re-enables it with
 the recorded method at the current head (or `--sha`); when the checks had already passed and the forge merges at once, it reports `merged: true`. A PR/MR in a merge queue or train is refused.
 `upload` hosts each image (png, jpg, jpeg, gif, webp or svg) on the forge and prints an array of
-`file`, `url` and `markdown`; paste the Markdown into the `--body` of `create` or `update`. It checks
+`file`, `url` and `markdown`; paste the Markdown into the `--body` of `create` or `edit`. It checks
 every file (exists, regular, not empty, image type by its name; a symlink counts by its own name) before the first upload, and when a later upload
 fails it prints the finished ones before failing. The image belongs to the repository, not to a
 PR/MR. GitHub (github.com only) takes the upload through its undocumented `user-attachments`
@@ -1928,13 +2008,13 @@ before any call.
 
 It reads local refs. No remote is contacted, and nothing is pushed or sent to a forge. It skips tracker selection, the `--offline` refusal and the `push` write gate.
 
-`--local` is never chosen for you, and it cannot be combined with `--remote`. A PR is addressed by its branch name. `view` takes the current branch unless a name or `--branch` gives one.
+`--local` is never chosen for you, and it cannot be combined with `--remote`. A PR is addressed by its branch name. `show` takes the current branch unless a name or `--branch` gives one.
 
 `list` shows open branches. `--state merged` or `--state all` changes that, and `--branch` limits it to one. `list --mine` keeps the branches whose tip author is `git config user.name`. It fails when that name is unset.
 
 The `number` and `url` fields are `null`. `state` is `open` until the branch is an ancestor of the default branch. Then it is `merged`.
 
-- `view`, `list`, `merge` and `auto-merge` work. `create`, `update` and `upload` fail with a message. A branch stores no title, body, label or image.
+- `show`, `list`, `merge` and `auto-merge` work. `create`, `edit` and `upload` fail with a message. A branch stores no title, body, label or image.
 - `merge <branch> --sha <head-sha>` moves the default branch to the branch tip. It creates no commit. Without `--method` it is a fast-forward only.
 
   `--method rebase` rebases the branch onto the default branch first and then fast-forwards. `--method merge` and `--method squash` fail.
@@ -1997,7 +2077,9 @@ See [Output and errors](#output-and-errors) for several sections.
 ```sh
 agt sessions report [--sections cost,time,tools,cache-gaps,errors,denials,friction,agents,hooks] [--by agent,model] [--gap TIME]
                     [--json] [--tsv [--width N]] [FILE...]
-agt sessions search [QUERY | --query TEXT] [--session ID] [--limit N] [--file FILE] [--rebuild]
+agt sessions search [QUERY] [--session ID] [--limit N] [--file FILE] [--rebuild]
+agt sessions show SESSION
+agt sessions coverage
 ```
 
 `report` prints the first seven sections by default (`agents` and `hooks` only when selected), or the selected sections in the given order. One
@@ -2102,17 +2184,19 @@ of the human turns in Codex and Claude transcripts, prompt history files and
 `--file` in `agents/tasks/session-index/` (version 6): `manifest.json` and one file per source under
 `shards/`. A run rewrites only the shards of changed sources. An older `index.json` is removed,
 and its sources are scanned again. Every run first updates the
-index incrementally; `--rebuild`, a rewritten file or another index version scans again. Without
-a query and `--session` it prints the coverage as JSON (`updated_at`, the counts of files,
-turns and unreadable sources). With `--session ID` and no query it prints the session's
+index incrementally; `--rebuild`, a rewritten file or another index version scans again. `sessions coverage`
+prints the coverage as JSON (`updated_at`, the counts of files,
+turns and unreadable sources). `sessions show SESSION` prints the session's
 sources and turn count and fails when the session is not found.
+`search --session ID` with no query and `search --query TEXT` are the old forms of those commands.
 
-A query prints up to `--limit` (1 to 1000, 20) user turns that contain it. The query is the
-argument or `--query`, not both. Matches are case-insensitive, newest first, with the turns around
+A query prints `{count, results}`.
+It holds up to `--limit` user turns that contain it (1 to 1000, default 20).
+The query is the argument. Matches are case-insensitive, newest first, with the turns around
 each. The coverage is one JSON line on stderr.
 
-Epoch times and date strings print as RFC 3339 UTC with milliseconds. Epoch times are seconds or
-milliseconds, as a number or a string of digits. Other `timestamp` values print as the transcript
+Epoch times and date strings print as RFC 3339 UTC with seconds under `created_at`. Epoch times are seconds or
+milliseconds, as a number or a string of digits. Other values print as the transcript
 wrote them.
 
 A subagent's own user turns are not indexed, since its parent sent them. This covers Claude Code
@@ -2128,7 +2212,7 @@ scan or byte limit fields.
 
 ## Ps
 
-`agt ps [--format json|table] [--watch ...]` lists the agents running now, one row each, busy first and then longest in
+`agt ps [--format json|table] [--limit N] [--watch ...]` lists the agents running now, one row each, busy first and then longest in
 their status. A Claude Code session is a record in `~/.claude*/sessions/<pid>.json` (and
 `$CLAUDE_CONFIG_DIR/sessions`) whose pid runs with a matching `procStart`; a stale record or a reused
 pid is not listed. A row has `pid`, `name`, `kind`, `status` as Claude Code wrote it (`busy`, `idle`,
@@ -2138,7 +2222,7 @@ records with `waiting`, such as `dialog open`), `cwd`, `repository` (the main ch
 transcripts `model` and `context_tokens` of the last call of the main agent and `usd` spent so far,
 subagents included. Their transcripts are read through a private cache under
 `$XDG_CACHE_HOME/agents/transcript-calls`, so a run parses only new bytes.
-`agt cleanup --only files` deletes entries untouched for 30 days. `usd` is `null` when neither price source lists any of the
+`agt cleanup --kind files` deletes entries untouched for 30 days. `usd` is `null` when neither price source lists any of the
 session's models. It is also `null` when the file cannot be read. One warning goes to stderr, and the
 agents are still listed. `unpriced_calls` counts calls to models neither source lists. The table shows `unpriced` then, and `12.34+` for a
 partial sum. `--json` prints `{"agents": [...]}`.
@@ -2157,7 +2241,7 @@ interrupted and prints one JSON line per event for Claude Code sessions: `blocke
 has been `waiting` for 60 seconds; once per waiting stretch, with `waiting_for`), `cleared` (a
 blocked session left `waiting`, with `reason` `answered`, or a new waiting stretch replaced the
 blocked one, with `reason` `new_prompt`) and `ended` (its process is gone). Each line holds the
-row's fields plus `event` and `at`. A session whose process still runs but is missing from one
+row's fields plus `event` and `occurred_at`. A session whose process still runs but is missing from one
 poll keeps its state and is not reported `ended`.
 
 ## Worktrees
@@ -2167,20 +2251,22 @@ gives each a dev-server port, lists them, removes one after backing it up, sweep
 Output is JSON.
 
 ```sh
-agt worktree create BRANCH [--base C] [--path P] [--prepare] [--no-hooks] [--background]
+agt worktree create BRANCH [--from C] [--path P] [--prepare] [--no-hooks] [--background]
 agt worktree create NAME --detach C [--path P] [--prepare] [--no-hooks] [--background]  # no branch, e.g. a review
-agt worktree prepare [PATH] [--clone-deps]  # install dependencies from the lockfiles
-agt worktree prepare --hooks [PATH]  # rerun only the create hooks, no installs (after a failed one)
-agt worktree prepare --wait [PATH] [--timeout TIME]  # wait for the background setup `create --background` started
-agt worktree port [PATH] [--env]            # a stable dev-server port
-agt worktree list [--all-repos]            # this repository's linked worktrees, or every repository under the roots
-agt worktree remove PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)
-agt cleanup --only worktrees [--all-repos] [--yes] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]...  # remove landed worktrees, delete landed branches
-agt worktree trust [PATH] [--remove]        # trust (or forget) the repository's [worktree.hooks]
-agt worktree trust --list                   # trusted files and whether each still matches
+agt worktree prepare [BRANCH|PATH] [--clone-deps]  # install dependencies from the lockfiles
+agt worktree prepare --hooks [BRANCH|PATH]  # rerun only the create hooks, no installs (after a failed one)
+agt worktree prepare --wait [BRANCH|PATH] [--timeout TIME]  # wait for the background setup `create --background` started
+agt worktree port [BRANCH|PATH] [--env]    # a stable dev-server port
+agt worktree list [--all-repos] [--limit N]  # this repository's linked worktrees, or every repository under the roots
+agt worktree delete BRANCH|PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)
+agt cleanup --kind worktrees [--all-repos] [--yes] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]...  # remove landed worktrees, delete landed branches
+agt worktree trust [BRANCH|PATH]        # trust the repository's [worktree.hooks]
+agt worktree trust remove [BRANCH|PATH]  # forget that trust
+agt worktree trust list [--limit N]       # trusted files and whether each still matches
 agt worktree restore ID [--path P]          # recreate the worktree and its uncommitted files
-agt worktree backups [ID]                   # list backups, or only the one with this id
-agt worktree backups rm ID [--yes]          # delete the backup's file, even if unreadable (an older backup: its ref and directory)
+agt worktree backups list [--limit N]     # list backups
+agt worktree backups show ID              # one backup in full
+agt worktree backups delete ID [--yes]  # delete the backup's file, even if unreadable (an older backup: its ref and directory)
 ```
 
 Hooks run shell commands around a worktree's life. Set them globally in `$XDG_CONFIG_HOME/agt/config.toml`; the main checkout's `.config/agt.toml` overrides each key (`create`, `remove`) as a whole:
@@ -2188,27 +2274,27 @@ Hooks run shell commands around a worktree's life. Set them globally in `$XDG_CO
 ```toml
 [worktree.hooks]
 create = ["npm run build"]   # after `create` makes a new worktree (not a reused one)
-remove = ["docker compose down"]  # before `remove --yes` or `cleanup --yes` backs the worktree up
+remove = ["docker compose down"]  # before `delete --yes` or `cleanup --yes` backs the worktree up
 ```
 
-Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 6 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `remove` plan (no `--yes`) lists the commands under `hooks`; `remove --no-hooks` skips them and `agt cleanup --only worktrees` always runs them.
+Each entry runs as `sh -c <entry>` in the worktree root, one after another, stopping at the first failure; stdin is empty and the output goes to a log under `$XDG_CACHE_HOME/agents/output/`. The environment has `AGT_HOOK` (`create` or `remove`), `AGT_WORKTREE`, `AGT_MAIN_CHECKOUT`, `AGT_BRANCH` (empty when detached) and `PORT`: a `create` hook records the worktree's port first (as `agt worktree port` does), a `remove` hook gets the port only when one is already recorded. `create` reports them under `hooks` (`create`: the steps with `command`, `exit`, `ok`, `duration_ms`, `log`; `ok`) and exits 6 when one fails; `--no-hooks` skips them. A failing `remove` hook is an error: nothing is backed up or removed. The removal checks run again after the `remove` hooks, so work a hook leaves behind (a nested repository that git does not ignore, say) still blocks the removal. The `delete` plan (no `--yes`) lists the commands under `hooks`; `delete --no-hooks` skips them and `agt cleanup --kind worktrees` always runs them.
 
-Repository hooks are gated like `mise trust`: the global hooks always run, but `[worktree.hooks]` in a repository's `.config/agt.toml` run only while that file is trusted. `agt worktree trust [PATH]` (PATH is any checkout, default the current directory) records the main checkout's file with the SHA-256 of its exact bytes in `$XDG_STATE_HOME/agents/worktrees/trust.json` and prints `file`, `sha256`, and the `create` and `remove` commands it trusts; it fails when the file is missing or has no `[worktree.hooks]`. Trust is keyed on the canonical main checkout joined with the literal `.config/agt.toml`; when `.config` or `.config/agt.toml` is a symlink its hooks are untrusted (reported with a `reason`) and `trust` refuses. Any edit untrusts the file. `--remove` forgets it; `--list` prints every trusted file with its hash and `current` (`true`, `false` or `missing`). Trust covers only hooks; other repository keys apply untrusted. An untrusted file's hooks are skipped (the global hooks alone apply, per key) without failing, and the result reports `hooks.untrusted` with `file`, the skipped `create` and `remove` commands, and `next` (a note to ask the user to review the commands, with the quoted trust command), or `reason` when the file cannot be trusted: on `create` (also the background child's report), on `remove` (the plan's `hooks` is `{"remove": [commands], "untrusted": {...}}`, `untrusted` only when present) and on `agt cleanup --only worktrees` plan rows (`hooks.error` when the config or trust file cannot be read; the plan continues).
+Repository hooks are gated like `mise trust`: the global hooks always run, but `[worktree.hooks]` in a repository's `.config/agt.toml` run only while that file is trusted. `agt worktree trust [PATH]` (PATH is any checkout, default the current directory) records the main checkout's file with the SHA-256 of its exact bytes in `$XDG_STATE_HOME/agents/worktrees/trust.json` and prints `file`, `sha256`, and the `create` and `remove` commands it trusts; it fails when the file is missing or has no `[worktree.hooks]`. Trust is keyed on the canonical main checkout joined with the literal `.config/agt.toml`; when `.config` or `.config/agt.toml` is a symlink its hooks are untrusted (reported with a `reason`) and `trust` refuses. Any edit untrusts the file. `--remove` forgets it; `--list` prints every trusted file with its hash and `current` (`true`, `false` or `missing`). Trust covers only hooks; other repository keys apply untrusted. An untrusted file's hooks are skipped (the global hooks alone apply, per key) without failing, and the result reports `hooks.untrusted` with `file`, the skipped `create` and `remove` commands, and `next` (a note to ask the user to review the commands, with the quoted trust command), or `reason` when the file cannot be trusted: on `create` (also the background child's report), on `remove` (the plan's `hooks` is `{"remove": [commands], "untrusted": {...}}`, `untrusted` only when present) and on `agt cleanup --kind worktrees` plan rows (`hooks.error` when the config or trust file cannot be read; the plan continues).
 
-`agt worktree prepare --hooks [PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 6 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
+`agt worktree prepare --hooks [BRANCH|PATH]` runs only the create hooks (no install steps) in the foreground (a failed or timed-out create hook cannot be rerun by `create`, which reuses the worktree); the report is `{path, hooks, ok}`, and it exits 6 when a step failed. An inherited `PORT` is removed from every step; a `remove` hook sees `PORT` only from a recorded port. The hook config is validated before `create` makes the worktree. A second `create --background` while a setup is running starts no child and reports the running one with `background.already_running: true`. While it runs, `prepare`, `prepare --hooks` and `create --prepare` in that worktree fail and point to `prepare --wait`, so no install or hook runs twice at once.
 
 `create --background` returns at once: `--prepare` and the create hooks run in a detached process, and the output has `background` with its `pid`, the `status` file and the `log` (`background.started: false` when there is nothing to run). The status file `agt-setup.json` is in the worktree's own git directory, so it goes with the worktree. `agt worktree prepare --wait [PATH] [--timeout TIME]` (default 270) waits until the setup is done, prints the stored report and exits 6 when it failed, or exits 3 when `--timeout` passes first. It is an error when the worktree has no background setup or the setup process died without finishing. `--wait` cannot be combined with `--clone-deps`.
 
-`list` prints per worktree its `path`, `branch` (or `detached`), `head`, `locked`, counts of `modified` tracked, `untracked` files and `ignored` paths that are not disposable (removal deletes them; no backup keeps them), `ahead` and `behind` the default branch, and `merged` (HEAD is an ancestor of it) (a worktree on a branch with no commit yet has `unborn: true` and `null` for those three), and `agents`: the live Claude Code sessions whose working directory is inside it, each with `pid`, `name`, `status` and `session` (the sessions `agt ps` lists). The default branch is the one `refs/remotes/origin/HEAD` names, else `main`, else `master`. `--all-repos` scans the roots in `$XDG_CONFIG_HOME/agt/config.toml` (a repository it cannot read becomes an entry of `warnings` and the rest are still listed, as `agt cleanup --only worktrees --all-repos` does); globs and `~` are allowed, and the default is the layout `agt cleanup` assumes:
+`list` prints per worktree its `path`, `branch` (or `detached`), `head`, `locked`, counts of `modified` tracked, `untracked` files and `ignored` paths that are not disposable (removal deletes them; no backup keeps them), `ahead` and `behind` the default branch, and `merged` (HEAD is an ancestor of it) (a worktree on a branch with no commit yet has `unborn: true` and `null` for those three), and `agents`: the live Claude Code sessions whose working directory is inside it, each with `pid`, `name`, `status` and `session` (the sessions `agt ps` lists). The default branch is the one `refs/remotes/origin/HEAD` names, else `main`, else `master`. `--all-repos` scans the roots in `$XDG_CONFIG_HOME/agt/config.toml` (a repository it cannot read becomes an entry of `warnings` and the rest are still listed, as `agt cleanup --kind worktrees --all-repos` does); globs and `~` are allowed, and the default is the layout `agt cleanup` assumes:
 
 ```toml
 [worktree]
 roots = ["~/Projects/*/*", "~/projects/*/*"]
 ```
 
-`remove` refuses a worktree with untracked, non-ignored files (a file the operating system recreates, like `.DS_Store`, aside) unless `--force` is passed. No backup keeps them, so `--force` deletes them with the worktree. The plan and the result list them as `untracked_lost`.
+`delete` refuses a worktree with untracked, non-ignored files (a file the operating system recreates, like `.DS_Store`, aside) unless `--force` is passed. No backup keeps them, so `--force` deletes them with the worktree. The plan and the result list them as `untracked_lost`.
 
-`remove` also refuses:
+`delete` also refuses:
 
 - the main checkout, a locked worktree, or a path that is not a linked worktree;
 - a worktree that holds the current directory;
@@ -2229,15 +2315,15 @@ roots = ["~/Projects/*/*", "~/projects/*/*"]
   directory and the `chmod -R u+rwX` that clears it;
 - a worktree whose removal would delete work that nothing else holds.
 
-The rule is that `remove` deletes only what the backup holds, another clone holds, or `--force` was told to drop; anything else refuses, naming the repository and the reason. Ignored files that no build or install recreates go too (`ignored_lost`). So do the commits of a HEAD on no branch at an ignored path. `git worktree remove --force` deletes every submodule clone under the worktree's git directory (`.git/worktrees/<id>/modules/`, initialized or not, whatever `git submodule status` says) and every `.git` under the worktree, so each of those repositories must hold nothing unique: the stash refuses; every other ref except the remote-tracking ones (branches, tags, notes, anything else) and its HEAD must lead only to commits that a remote-tracking branch of that repository or the main checkout's clone of the same submodule has (decided by commits, in one `rev-list` per repository, however many tags there are), and a tag whose commits nothing else has is still held when `git ls-remote --tags` (10 s limit, or `AGT_LS_REMOTE_TIMEOUT` seconds; no prompt of any kind: `GIT_TERMINAL_PROMPT=0`, askpass helpers disabled, ssh with `BatchMode=yes` and `ConnectTimeout=5` added to your own ssh command, chosen as git does: `GIT_SSH_COMMAND`, then the repository's `core.sshCommand` (read even when a leftover clone's recorded work tree is gone), then `GIT_SSH` (a program path, quoted), git in its own process group that is killed with ssh at the deadline and when agt gets SIGINT, SIGTERM or SIGHUP (one agt was started to ignore, as under `nohup`, stays ignored), as are the `gh` and `glab` calls of an auto-sync; the `agt cleanup` report and `agt cleanup --only worktrees --offline` never ask, so such a worktree is simply not listed) shows the remote advertising that tag at the same object; offline or on failure it refuses, naming the tag, it must have no linked worktrees of its own, no uncommitted or untracked files (whatever `status.showUntrackedFiles` says; only an untracked `.DS_Store`, `Thumbs.db` or `desktop.ini` is let through, as at the top level), and no rebase, merge, cherry-pick or bisect in progress. A submodule that is not at the commit the worktree records refuses too. The worktree itself refuses with a `refs/worktree/*` or `refs/bisect/*` ref, with a rebase, merge, cherry-pick, revert or bisect in progress, with a path that has both a staged and an unstaged change (the backup keeps only the working file), and with files in a submodule directory that is not initialized (git lists none of them; the directories are the gitlinks of the index, in the worktree and in each submodule, whatever `.gitmodules` says; only `.DS_Store`, `Thumbs.db` and `desktop.ini` there never refuse, since nothing there is ignored and a `build/` may hold real work). A nested git repository that no `.gitmodules` registers (a directory with its own `.git` at any depth, also inside submodules) refuses, naming each path: a backup would keep only a gitlink, so move or push it first. A clone under `.cache/agents/scratch` never refuses as nested; that directory goes with the worktree. A linked worktree there is judged like any other. One that git ignores, or that lies in an ignored directory, never refuses (a registered submodule is always checked): a backup holds nothing ignored, and the removal deletes it. A linked worktree of the repository inside an ignored directory goes the same way, and git deregisters it first; one that is locked, has uncommitted changes, or sits on a commit no branch holds refuses, in the plan too. A path whose name is not valid UTF-8 is never treated as ignored. Commits that only a reflog holds are not protected. A leftover clone under the worktree's git directory is checked in its own work tree only while that path still belongs to it. The backup also keeps the worktree's own `info/sparse-checkout` and `config.worktree`, and `restore` puts them back, removes either one the backup does not have, and, when the config (the saved one, or the shared one where an old-style sparse checkout is set) turns the sparse checkout on, reapplies it (`sparse_checkout: true` in its output; an old backup's copied ignored files come back after the reapply, so one in a directory outside the cone stays; a deletion of a file outside the cone comes back staged, since the reapply would otherwise hide it and the next commit would keep the file, while one inside the cone stays unstaged; a disabled one, or a backup with no saved files, restores as a full checkout, silently, even from a sparse main checkout); if that fails it restores a full checkout and warns, naming the saved files. `agt cleanup`'s manual report lists none of these worktrees either. With `--yes` it first snapshots, then runs `git worktree remove --force` (which removes the worktree's own admin directory; other worktrees' metadata is never pruned). A failed backup leaves no archive; its `.partial` file is removed. It never deletes the branch.
+The rule is that `delete` deletes only what the backup holds, another clone holds, or `--force` was told to drop; anything else refuses, naming the repository and the reason. Ignored files that no build or install recreates go too (`ignored_lost`). So do the commits of a HEAD on no branch at an ignored path. `git worktree remove --force` deletes every submodule clone under the worktree's git directory (`.git/worktrees/<id>/modules/`, initialized or not, whatever `git submodule status` says) and every `.git` under the worktree, so each of those repositories must hold nothing unique: the stash refuses; every other ref except the remote-tracking ones (branches, tags, notes, anything else) and its HEAD must lead only to commits that a remote-tracking branch of that repository or the main checkout's clone of the same submodule has (decided by commits, in one `rev-list` per repository, however many tags there are), and a tag whose commits nothing else has is still held when `git ls-remote --tags` (10 s limit, or `AGT_LS_REMOTE_TIMEOUT` seconds; no prompt of any kind: `GIT_TERMINAL_PROMPT=0`, askpass helpers disabled, ssh with `BatchMode=yes` and `ConnectTimeout=5` added to your own ssh command, chosen as git does: `GIT_SSH_COMMAND`, then the repository's `core.sshCommand` (read even when a leftover clone's recorded work tree is gone), then `GIT_SSH` (a program path, quoted), git in its own process group that is killed with ssh at the deadline and when agt gets SIGINT, SIGTERM or SIGHUP (one agt was started to ignore, as under `nohup`, stays ignored), as are the `gh` and `glab` calls of an auto-sync; the `agt cleanup` report and `agt cleanup --kind worktrees --offline` never ask, so such a worktree is simply not listed) shows the remote advertising that tag at the same object; offline or on failure it refuses, naming the tag, it must have no linked worktrees of its own, no uncommitted or untracked files (whatever `status.showUntrackedFiles` says; only an untracked `.DS_Store`, `Thumbs.db` or `desktop.ini` is let through, as at the top level), and no rebase, merge, cherry-pick or bisect in progress. A submodule that is not at the commit the worktree records refuses too. The worktree itself refuses with a `refs/worktree/*` or `refs/bisect/*` ref, with a rebase, merge, cherry-pick, revert or bisect in progress, with a path that has both a staged and an unstaged change (the backup keeps only the working file), and with files in a submodule directory that is not initialized (git lists none of them; the directories are the gitlinks of the index, in the worktree and in each submodule, whatever `.gitmodules` says; only `.DS_Store`, `Thumbs.db` and `desktop.ini` there never refuse, since nothing there is ignored and a `build/` may hold real work). A nested git repository that no `.gitmodules` registers (a directory with its own `.git` at any depth, also inside submodules) refuses, naming each path: a backup would keep only a gitlink, so move or push it first. A clone under `.cache/agents/scratch` never refuses as nested; that directory goes with the worktree. A linked worktree there is judged like any other. One that git ignores, or that lies in an ignored directory, never refuses (a registered submodule is always checked): a backup holds nothing ignored, and the removal deletes it. A linked worktree of the repository inside an ignored directory goes the same way, and git deregisters it first; one that is locked, has uncommitted changes, or sits on a commit no branch holds refuses, in the plan too. A path whose name is not valid UTF-8 is never treated as ignored. Commits that only a reflog holds are not protected. A leftover clone under the worktree's git directory is checked in its own work tree only while that path still belongs to it. The backup also keeps the worktree's own `info/sparse-checkout` and `config.worktree`, and `restore` puts them back, removes either one the backup does not have, and, when the config (the saved one, or the shared one where an old-style sparse checkout is set) turns the sparse checkout on, reapplies it (`sparse_checkout: true` in its output; an old backup's copied ignored files come back after the reapply, so one in a directory outside the cone stays; a deletion of a file outside the cone comes back staged, since the reapply would otherwise hide it and the next commit would keep the file, while one inside the cone stays unstaged; a disabled one, or a backup with no saved files, restores as a full checkout, silently, even from a sparse main checkout); if that fails it restores a full checkout and warns, naming the saved files. `agt cleanup`'s manual report lists none of these worktrees either. With `--yes` it first snapshots, then runs `git worktree remove --force` (which removes the worktree's own admin directory; other worktrees' metadata is never pruned). A failed backup leaves no archive; its `.partial` file is removed. It never deletes the branch.
 
-`remove` also refuses a HEAD on no local or remote branch unless the worktree's path is ignored. `--force` lifts that check anywhere. A backup keeps files, not commits.
+`delete` also refuses a HEAD on no local or remote branch unless the worktree's path is ignored. `--force` lifts that check anywhere. A backup keeps files, not commits.
 
-`agt cleanup --only worktrees` finds work that already landed in the default branch and removes it: in the current repository, or with `--all-repos` in every repository under the roots. Its report is the `worktrees` field of the cleanup report. Without `--yes` it prints the plan (`plan: true`; per repository `remove`, `delete`, `kept` and `warnings`, each candidate with its `verdict`, `evidence` and the exact `action`) and deletes nothing. It saves the plan and fetches PR heads into the object store. With `--yes` the lists are `removed` (`path`, backup `id` and `backup` file), `deleted` (`branch`, `tip`, `verdict`, `evidence`, `restore`: the `git branch <name> <tip>` that brings it back), `kept` (`branch` or `path`, `verdict`, `reason`) (a `closed` row also carries the PR/MR's `head` sha, `title` and `closed_at`, read from the forge lookup) and `warnings`. `--worktree <branch-or-path>` (repeatable, with or without `--yes`) limits the pass to the named rows: a name is a local branch or a worktree path, a worktree row and its branch go together, and unnamed rows are never judged or touched. Each named row is judged exactly as the plan judges it, so it is acted on only while it still qualifies; one that does not is listed under the repository's `skipped` (the `kept` row, with its reason, in place of `kept`), and a name that matches no row (protected, unknown or gone) is listed in `worktrees.skipped` with a reason. It never touches the default branch, `main`, `master` or `develop` by name, the main checkout's branch, the current branch or the worktree holding the current directory, and it never deletes a remote branch, pushes, closes a PR, resets or discards files.
+`agt cleanup --kind worktrees` finds work that already landed in the default branch and removes it: in the current repository, or with `--all-repos` in every repository under the roots. Its report is the `worktrees` field of the cleanup report. Without `--yes` it prints the plan (`plan: true`; per repository `remove`, `delete`, `kept` and `warnings`, each candidate with its `verdict`, `evidence` and the exact `action`) and deletes nothing. It saves the plan and fetches PR heads into the object store. With `--yes` the lists are `removed` (`path`, backup `id` and `backup` file), `deleted` (`branch`, `tip`, `verdict`, `evidence`, `restore`: the `git branch <name> <tip>` that brings it back), `kept` (`branch` or `path`, `verdict`, `reason`) (a `closed` row also carries the PR/MR's `head` sha, `title` and `closed_at`, read from the forge lookup) and `warnings`. `--worktree <branch-or-path>` (repeatable, with or without `--yes`) limits the pass to the named rows: a name is a local branch or a worktree path, a worktree row and its branch go together, and unnamed rows are never judged or touched. Each named row is judged exactly as the plan judges it, so it is acted on only while it still qualifies; one that does not is listed under the repository's `skipped` (the `kept` row, with its reason, in place of `kept`), and a name that matches no row (protected, unknown or gone) is listed in `worktrees.skipped` with a reason. It never touches the default branch, `main`, `master` or `develop` by name, the main checkout's branch, the current branch or the worktree holding the current directory, and it never deletes a remote branch, pushes, closes a PR, resets or discards files.
 
-A branch gets a verdict, strongest evidence first. `merged`: its tip is an ancestor of the local default branch; it is deleted with `git branch -d`, so git can still refuse. Otherwise, unless `--offline` or the repository has no tracker that serves pull requests (every git remote on a known GitHub, GitLab or Forgejo host is one under the default `[sync] remotes = "all"`; `pull = "off"` drops one), the PRs/MRs for that source branch are listed on every such tracker (GitHub GraphQL through `gh`, GitLab REST through `glab`, Forgejo REST through `tea`; every page, and on Forgejo the open PRs first, then every state only when none of them is the repository's own). A PR merged on any one tracker lands the branch, even when another tracker has a PR open for it; when none landed it, an open PR on any tracker gives `open` (on one tracker an open PR wins over that tracker's older merged PRs; kept); a PR closed without merging gives `closed` (kept unless the `matched` check below holds, with its number and URL). A merged PR counts only when it merged into the default branch, its source branch is the local branch, it is from the same repository (not a fork), its head commit is local (else `refs/pull/<n>/head` or `refs/merge-requests/<iid>/head` is fetched from the tracker's git remote and must equal the head SHA) and the local tip is the PR head or an ancestor of it: `squash-merged`, deleted with `git branch -D` after re-reading the tip, and the tip is reported. A tip past or beside the merged head is `diverged` (kept unless the `matched` check below holds, `diverged from merged PR #<n>`). A failed forge call, a head SHA mismatch or anything unexpected is `unknown` (kept), and no evidence is `unmerged` (kept unless the `matched` check below holds). Only `agt cleanup --only worktrees` then goes on to commit facts, since a rebase or a squash merge changes commit ids; an `open` or `unknown` verdict keeps the branch. The verdict is `matched` when the branch has no merge commit past its merge base with the default branch and merging it into the default branch changes nothing. Each of its commits there also needs a commit on the default branch with the same author email, subject and changed paths, each used once. It is deleted with `git branch -D`, and the tip is reported. A later edit of the same lines on the default branch makes the merge conflict. The branch then keeps its verdict. Each forge host is found as `agt review` finds it, including its `hosts.json`.
+A branch gets a verdict, strongest evidence first. `merged`: its tip is an ancestor of the local default branch; it is deleted with `git branch -d`, so git can still refuse. Otherwise, unless `--offline` or the repository has no tracker that serves pull requests (every git remote on a known GitHub, GitLab or Forgejo host is one under the default `[sync] remotes = "all"`; `pull = "off"` drops one), the PRs/MRs for that source branch are listed on every such tracker (GitHub GraphQL through `gh`, GitLab REST through `glab`, Forgejo REST through `tea`; every page, and on Forgejo the open PRs first, then every state only when none of them is the repository's own). A PR merged on any one tracker lands the branch, even when another tracker has a PR open for it; when none landed it, an open PR on any tracker gives `open` (on one tracker an open PR wins over that tracker's older merged PRs; kept); a PR closed without merging gives `closed` (kept unless the `matched` check below holds, with its number and URL). A merged PR counts only when it merged into the default branch, its source branch is the local branch, it is from the same repository (not a fork), its head commit is local (else `refs/pull/<n>/head` or `refs/merge-requests/<iid>/head` is fetched from the tracker's git remote and must equal the head SHA) and the local tip is the PR head or an ancestor of it: `squash-merged`, deleted with `git branch -D` after re-reading the tip, and the tip is reported. A tip past or beside the merged head is `diverged` (kept unless the `matched` check below holds, `diverged from merged PR #<n>`). A failed forge call, a head SHA mismatch or anything unexpected is `unknown` (kept), and no evidence is `unmerged` (kept unless the `matched` check below holds). Only `agt cleanup --kind worktrees` then goes on to commit facts, since a rebase or a squash merge changes commit ids; an `open` or `unknown` verdict keeps the branch. The verdict is `matched` when the branch has no merge commit past its merge base with the default branch and merging it into the default branch changes nothing. Each of its commits there also needs a commit on the default branch with the same author email, subject and changed paths, each used once. It is deleted with `git branch -D`, and the tip is reported. A later edit of the same lines on the default branch makes the merge conflict. The branch then keeps its verdict. Each forge host is found as `agt review` finds it, including its `hosts.json`.
 
-`--stop-daemons` (on `remove` and on `cleanup --only worktrees`) stops the per-directory daemons that
+`--stop-daemons` (on `delete` and on `cleanup --kind worktrees`) stops the per-directory daemons that
 run in the worktree, so they do not block it. A daemon is a process of the calling user whose
 program is `eslint_d` or `prettierd`. agt reads the program from the first element of its command
 line, which the daemons set as their process title. What its arguments or directory contain does
@@ -2256,15 +2342,15 @@ A refusal that names a daemon marks each blocker `[stoppable]` or `[blocking]`, 
 are checked again. Any process still there keeps the worktree, and a daemon that survived or
 started again is marked `[still running after it was stopped]`.
 
-A linked worktree whose branch is `merged`, `squash-merged` or `matched`, or whose detached HEAD is in the default branch, is removed first, as `remove --yes` does (`--dirty` stands for `remove --force` for untracked files: it deletes untracked files with the worktree, since no snapshot keeps them; snapshot backup, then `git worktree remove --force` once), and then its branch is deleted. It is kept when it is locked, missing, holds a submodule or a nested git repository `remove` would refuse, has a live Claude Code session in it (as `remove`), or any process with its current directory inside it (native process APIs on macOS, `/proc/*/cwd` on Linux; unreadable individual processes are skipped, but a failed process enumeration keeps the worktree and reports the reason). It is kept as `recent` when anything in it changed in the last 3 days (its HEAD commit time, the mtime of its git dir's `HEAD`, `index` or `logs/HEAD`, or of any tracked or untracked non-ignored file), so a worktree just made by `create` survives, unless `--recent` is passed. It is also kept as `dirty` when it has modified tracked files or untracked files, unless `--dirty` is passed: tracked edits are then backed up, and untracked files (any non-ignored one except OS junk, disposable-looking `build/`, `vendor/` and `*.log` paths included) are deleted with the worktree. An untracked file a remove hook writes keeps the worktree too. Ignored files never keep a worktree: they go with it, and each `remove` row lists them as `ignored_lost`. A kept worktree keeps its branch, and each `caches` row below applies to it. Each `remove` row also lists `ignored_lost` and `untracked_lost` (cut to 100 entries), as `remove` does. With `--yes`, stderr announces each step as it starts (`agt: removing <path> (<verdict>)`, `agt: deleting branch <branch>`); stdout keeps the JSON report.
+A linked worktree whose branch is `merged`, `squash-merged` or `matched`, or whose detached HEAD is in the default branch, is removed first, as `delete --yes` does (`--dirty` stands for `delete --force` for untracked files: it deletes untracked files with the worktree, since no snapshot keeps them; snapshot backup, then `git worktree remove --force` once), and then its branch is deleted. It is kept when it is locked, missing, holds a submodule or a nested git repository `delete` would refuse, has a live Claude Code session in it (as `delete`), or any process with its current directory inside it (native process APIs on macOS, `/proc/*/cwd` on Linux; unreadable individual processes are skipped, but a failed process enumeration keeps the worktree and reports the reason). It is kept as `recent` when anything in it changed in the last 3 days (its HEAD commit time, the mtime of its git dir's `HEAD`, `index` or `logs/HEAD`, or of any tracked or untracked non-ignored file), so a worktree just made by `create` survives, unless `--recent` is passed. It is also kept as `dirty` when it has modified tracked files or untracked files, unless `--dirty` is passed: tracked edits are then backed up, and untracked files (any non-ignored one except OS junk, disposable-looking `build/`, `vendor/` and `*.log` paths included) are deleted with the worktree. An untracked file a remove hook writes keeps the worktree too. Ignored files never keep a worktree: they go with it, and each `delete` row lists them as `ignored_lost`. A kept worktree keeps its branch, and each `caches` row below applies to it. Each `delete` row also lists `ignored_lost` and `untracked_lost` (cut to 100 entries), as `delete` does. With `--yes`, stderr announces each step as it starts (`agt: removing <path> (<verdict>)`, `agt: deleting branch <branch>`); stdout keeps the JSON report.
 
 The backup uses a temporary index to save tracked files with their working-tree edits.
 It reads files on disk even when the index marks them skip-worktree or assume-unchanged.
 Their edits count toward the backup's changed-file total. A missing sparse file keeps its index entry.
 The backup can include files outside sparse patterns. Git before 2.35 cannot add them to the temporary index.
-On those versions, `remove` refuses the worktree. The backup leaves out Git commits and refs.
+On those versions, `delete` refuses the worktree. The backup leaves out Git commits and refs.
 
-The backup leaves out untracked files. `remove` refuses untracked files outside the ignore rules unless you pass `--force`.
+The backup leaves out untracked files. `delete` refuses untracked files outside the ignore rules unless you pass `--force`.
 `agt cleanup` keeps the worktree if it finds those files. With `--dirty`, it drops them and reports them as `untracked_lost`.
 
 To free disk space, `caches` lists each other inactive linked worktree per repository. Inactive means nothing in it changed in the last 3 days (`--recent` does not lift this) and no process (other than the calling session's own) or live Claude Code session is in it, and it is not locked, missing, unborn or the current directory. A cache folder that holds a linked worktree is left alone. Each row names the ignored dependency and build-cache directories in it (`node_modules/`, `target/`, `dist/`, `build/`, `vendor/`, `.venv/`, `.next/`, `__pycache__/` and the like; only whole ignored directories) and their `bytes`. `--yes` deletes those directories only; the worktree, its branch, its tracked and untracked files and its other ignored files stay. `--worktree` limits the rows.
@@ -2279,9 +2365,9 @@ Backups from agt 0.41 and older are directories holding `backup.json`. They also
 
 The id is the file name without `.tar.gz`, or the directory name.
 
-The `<name>` is the worktree's directory name with every run of characters a git ref refuses (space, `~`, `^`, `:`, `..`, a `.lock` ending) replaced by `-`, and a `-2`, `-3`, ... suffix keeps the id unique across the backups of every repository. `remove` refuses a worktree on a branch with no commit yet (`git worktree add --orphan`): a backup needs a commit to restore on. Backups are never pruned automatically.
+The `<name>` is the worktree's directory name with every run of characters a git ref refuses (space, `~`, `^`, `:`, `..`, a `.lock` ending) replaced by `-`, and a `-2`, `-3`, ... suffix keeps the id unique across the backups of every repository. `delete` refuses a worktree on a branch with no commit yet (`git worktree add --orphan`): a backup needs a commit to restore on. Backups are never pruned automatically.
 
-`agt worktree backups` lists each backup with `file_mode_count` (0 for an archive, which keeps modes itself) and `deleted_count` in place of `file_modes` and `deleted`, and a `backup` path (an older backup lists `dir` and `ref`). `agt worktree backups ID` keeps `file_modes` and `deleted`.
+`agt worktree backups list` prints `{count, backups}` and lists each backup with `file_mode_count` (0 for an archive, which keeps modes itself) and `deleted_count` in place of `file_modes` and `deleted`, and a `backup` path (an older backup lists `dir` and `ref`). `agt worktree backups ID` keeps `file_modes` and `deleted`.
 
 `restore` recreates the worktree at its original path (or `--path`) and refuses an existing path. It checks out the original branch when it exists and is not checked out elsewhere. It detaches at the backup's HEAD if the branch is checked out elsewhere. It also detaches if its tip moved off HEAD. The warning then names the tip it has now, so newer commits never show up as reverted changes. It recreates the branch at HEAD when it is gone.
 
@@ -2289,12 +2375,12 @@ It then deletes the paths in `deleted`, unpacks `files/` over the checkout and s
 
 When HEAD is no longer in the repository, or the repository is gone, restore unpacks the files into a plain directory and warns. At the original path `claude --continue` finds the old session.
 
-`agt worktree create <branch> [--base COMMIT-ISH] [--path P] [--prepare]` puts a branch in
+`agt worktree create <branch> [--from COMMIT-ISH] [--path P] [--prepare]` puts a branch in
 a worktree at `<main checkout>/.worktrees/<branch>` (slashes make subdirectories) or at `--path`,
 and prints JSON. The main checkout is the first entry of `git worktree list`; when it is bare,
 `--path` is required. A branch that a worktree already has checked out returns that worktree
-(`reused: true`); another existing branch gets a worktree without moving. A branch that exists only as `origin/<branch>` (no local branch, no `--base`) gets a local branch tracking it, checked out in the worktree (`tracking` names the upstream). When neither a local branch nor `origin/<branch>` exists, `create` first asks `origin` (`git ls-remote --exit-code`, whose exit code 2 means no such branch, so git's message language does not matter) and then fetches that one branch (`git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>`), so a branch pushed after the last fetch is found; if `origin` has no such branch the new branch starts as below, and any other fetch failure (offline, authentication) is an error naming the branch that suggests `--base`, instead of a silent new branch. A new branch starts at
-`--base`, or at the newest default base: for each remote, its live default
+(`reused: true`); another existing branch gets a worktree without moving. A branch that exists only as `origin/<branch>` (no local branch, no `--from`) gets a local branch tracking it, checked out in the worktree (`tracking` names the upstream). When neither a local branch nor `origin/<branch>` exists, `create` first asks `origin` (`git ls-remote --exit-code`, whose exit code 2 means no such branch, so git's message language does not matter) and then fetches that one branch (`git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>`), so a branch pushed after the last fetch is found; if `origin` has no such branch the new branch starts as below, and any other fetch failure (offline, authentication) is an error naming the branch that suggests `--from`, instead of a silent new branch. A new branch starts at
+`--from`, or at the newest default base: for each remote, its live default
 (`git ls-remote --symref <remote> HEAD`) is fetched and its commit recorded at once, and the local
 default branch (`origin/HEAD`'s, else `main`, `master` or `init.defaultBranch`) joins them. The candidate that
 contains all the others wins; when they diverge, origin's fetched default is used and
@@ -2302,14 +2388,14 @@ contains all the others wins; when they diverge, origin's fetched default is use
 moves no remote-tracking branch, and a remote that cannot be queried or fetched is an
 error naming it. A `.gitmodules` file triggers `git submodule update --init --recursive`.
 
-`--detach COMMIT-ISH` (not with `--base`) checks out that commit with no branch at
+`--detach COMMIT-ISH` (not with `--from`) checks out that commit with no branch at
 `.worktrees/<NAME>` or `--path`; the commit must already be local, so fetch a pull request's head
 first. `branch` is `null`, no branch is created, the local default stays where it is, and create
 hooks see an empty `AGT_BRANCH`. A detached worktree already at that path and commit is reused;
 one on a branch, at another commit, or whose directory is gone is refused, with the
 `git switch --detach` command that moves a clean one.
 
-After a new branch starts at the newest default base (not with `--base`), `create` fast-forwards
+After a new branch starts at the newest default base (not with `--from`), `create` fast-forwards
 the local default branch to the fetched default of its upstream (`branch.<name>.remote` and
 `.merge`, else `origin`'s branch of the same name), and `local_default` reports it: `branch`,
 `from`, `upstream`, `to`, `behind` or `ahead`, and `status`. The upstream's remote-tracking
@@ -2335,7 +2421,7 @@ A bare listing can hide an existing checkout, so neither its path nor its missin
 proves a branch-only update is safe. The new worktree still uses the selected tip, including
 for genuine bare repositories. If this repository has a main checkout, check `core.bare`.
 
-`agt worktree prepare [PATH] [--clone-deps]` installs dependencies in a worktree (default: the
+`agt worktree prepare [BRANCH|PATH] [--clone-deps]` installs dependencies in a worktree (default: the
 current one). It runs `mise install` first when `mise.toml`, `.mise.toml` or `.tool-versions`
 exists and `mise` is on PATH, then one install per lockfile in the root: `package-lock.json`
 `npm ci`; `pnpm-lock.yaml` `pnpm install --frozen-lockfile`; `yarn.lock` `yarn install --immutable`
@@ -2354,7 +2440,7 @@ then runs `npm run prepare --if-present` when there is a `package-lock.json`; th
 (`uv`, `poetry`, `cargo`, `go`) still run and are reported, so `ok` is false when any step fails.
 It reports `deps_from: "clone"`.
 
-`agt worktree port [PATH] [--env]` gives a worktree a stable TCP port for its dev server. The
+`agt worktree port [BRANCH|PATH] [--env]` gives a worktree a stable TCP port for its dev server. The
 first call picks a free port between 10000 and 32767 (below the OS ephemeral ranges) and records
 it in `$XDG_STATE_HOME/agents/worktrees/ports.json` under a lock, keyed by the worktree's absolute
 path; later calls return it. A port recorded for another worktree is never handed out, and
@@ -2366,7 +2452,8 @@ entries whose path no longer exists are dropped on every write. `--env` prints `
 them. It reads the files `git ls-files -co --exclude-standard` lists (tracked and unignored), or
 only the staged blobs with `--staged`, limited to `PATH`s when given, and skips binary files.
 At a terminal (`--format text`), output is `path:line rule` per hit.
-Piped, and with `--json`, it is rows of `{path, line, rule}`.
+Piped, and with `--json`, it is `{count, findings}` with rows of `{path, line, rule}`.
+`--limit N` prints at most N hits; the exit status still counts all of them.
 The matched text is never printed, not even in errors.
 Rules (one table in `src/secrets/rules.rs`):
 `github-token`, `gitlab-token`, `slack-token`, `aws-key-id`, `private-key`, `jwt` and
@@ -2400,8 +2487,8 @@ records the new pass. The store opens only when there is a key; where it cannot 
 repository with worktrees has no main checkout) the command runs uncached and `warnings` says
 so. Once the command exits agt waits at most half a second for its remaining output, so a
 background process that keeps the pipes open cannot hang it; after that agt stops reading, and a descendant that keeps writing may get EPIPE or SIGPIPE.
-`agt cleanup --only checks` removes entries, and their lock files, that ran 7 days or more ago,
-the retention of the output logs. A hit whose log file no longer exists (for example after `agt cleanup --only files`) is a miss and the command reruns. A cache entry that cannot be read (also with `--force`) is deleted, so the run records a fresh pass in its place; one written by a newer agt (a higher `version`) is kept and the run is not recorded. Neither an entry that cannot be read or deleted nor a store that cannot be written fails the command: the entry counts as a miss or `recorded` is false, and `warnings` says why.
+`agt cleanup --kind checks` removes entries, and their lock files, that ran 7 days or more ago,
+the retention of the output logs. A hit whose log file no longer exists (for example after `agt cleanup --kind files`) is a miss and the command reruns. A cache entry that cannot be read (also with `--force`) is deleted, so the run records a fresh pass in its place; one written by a newer agt (a higher `version`) is kept and the run is not recorded. Neither an entry that cannot be read or deleted nor a store that cannot be written fails the command: the entry counts as a miss or `recorded` is false, and `warnings` says why.
 
 ## Wait
 
@@ -2548,7 +2635,7 @@ local store, on whichever tracker each belongs to (`--remote` limits it to one),
 imports a new PR/MR; `--pr <n|url>` starts a local review of one, as `review run` on a branch can.
 
 Only an explicit `push = "off"` refuses `agt ci retry`.
-It also refuses `agt pr create`, `update`, `merge`, `auto-merge` and `upload`.
+It also refuses `agt pr create`, `edit`, `merge`, `auto-merge` and `upload`.
 Unset, they stay allowed. `agt pr --local` is never refused by it, as it writes nothing remote.
 Reads of any command are never refused by `push`.
 `review publish`, `qa publish` and `issue push` need `manual` or `auto`: with `off`, or unset,
@@ -2593,7 +2680,7 @@ data and warn when they read it. `issue status` then shows the push flag stored 
 GitLab has no mentions filter. Credentials come from `gh`, `glab` and `tea`.
 Issues live under `<main-checkout>/.agt/issues/<tracker>/<number-or-local-id>.json`.
 Remote tracker keys are `gh-<host>-<owner>-<repo>`, `gl-<host>-<group>-<project>` or `fg-<host>-<owner>-<repo>`.
-Local issues use the local tracker. `--tracker` accepts a key or `owner/repo`;
+Local issues use the local tracker. `--tracker` accepts a key, `owner/repo` or the name of a git remote, and `--remote` is the same flag;
 issue references accept `owner/repo#12`, `#12`, `12` or `local-xxxxxx`.
 Different destinations sharing a tracker key cause an identity collision error.
 The collided tracker remains unchanged, and no request reaches its forge.
@@ -2624,7 +2711,7 @@ opt into remote access independently of automatic settings. `--offline` and
 | Command | What it does |
 | --- | --- |
 | `sync` | Lists what changed since the last watermark (five minutes of overlap), fetches those issues with their comments and the PRs/MRs the host links, merges them in. Refreshes hierarchy for every stored remote issue, even outside the changed listing; unchanged issue fields are skipped. Forgejo has no hierarchy: sync only checks each stored issue still exists. `hierarchy_refreshed` stays 0. Reports `listed`, `new`, `updated`, `unchanged`, `claimed`, `conflicts`, `hierarchy_refreshed`, `unavailable` per tracker. |
-| `list [--state open\|closed\|all] [--label L] [--assignee A] [--author A] [--pending] [--parent KEY] [--text T] [--pr <n\|url>] [--branch B] [--title T]` | Summaries; `pending` is whether anything is queued for the issue. `--state` defaults to `open`, or to `all` when `--text`, `--pr`, `--branch`, `--title` or `--parent` is given. `--parent` selects direct children. `--text` is a case-insensitive match over title, body, comments and notes; `matched` says where. `--pr`, `--branch` and `--title` look issues up: issues linked to a PR/MR; issues named by a number in the branch (`12-fix`, `feat/12-x`, `issue-12`, `gh-12`) or a PR/MR branch the host reported or `link --branch` recorded; issues a `#12`, `owner/repo#12` or issue URL in the title names. `via` says which; an issue that matches any of the three lookups is kept. All filters combine with AND. |
+| `list [--state open\|closed\|all] [--label L]... [--assignee A]... [--author A] [--pending] [--parent KEY] [--text T] [--pr <n\|url>] [--branch B] [--title T]` | Summaries; `pending` is whether anything is queued for the issue. `--state` defaults to `open`, or to `all` when `--text`, `--pr`, `--branch`, `--title` or `--parent` is given. `--parent` selects direct children. `--text` is a case-insensitive match over title, body, comments and notes; `matched` says where. `--pr`, `--branch` and `--title` look issues up: issues linked to a PR/MR; issues named by a number in the branch (`12-fix`, `feat/12-x`, `issue-12`, `gh-12`) or a PR/MR branch the host reported or `link --branch` recorded; issues a `#12`, `owner/repo#12` or issue URL in the title names. `via` says which; an issue that matches any of the three lookups is kept. All filters combine with AND. `--label` and `--assignee` take commas and repeats, and an issue needs every value. |
 | `show <key>` | The issue, its `parent`, direct `sub_issues` keys, comments, links, notes, what is queued (`queued`), conflicts and errors. |
 | `status` | Per tracker: counts, issues with queued changes, conflicts, errors, `push` and the last sync. |
 | `link <key> --pr\|--branch <value>` | A local link, never sent. With `--pr <n\|url> --comment` it also queues a comment `Linked: <url>`, once per PR/MR. GitHub shows the mention on the PR's timeline, not the issue's; a later `sync` links the PR to the issue only when the PR says `Fixes #n`. GitLab lists the MR as related. |
@@ -2633,8 +2720,8 @@ Queued writes (`<text>` is read from stdin when it is `-`):
 
 | Command | Queues |
 | --- | --- |
-| `comment <key> <text> [--private]` | A comment. With `--private` it is kept as a note on the issue instead, never queued and never sent. |
-| `create --title T [--body B] [--parent KEY] [--add-label L]... [--add-assignee A]...` | A local issue under a `local-` key. `--tracker` selects a remote destination. `--label` and `--assignee` are accepted for `--add-label` and `--add-assignee`. |
+| `comment <key> <text> [--private]` | A comment; `--body <text>` is the same as the positional text. With `--private` it is kept as a note on the issue instead, never queued and never sent. |
+| `create --title T [--body B] [--parent KEY] [--add-label L]... [--add-assignee A]...` | A local issue under a `local-` key. `--tracker` selects a remote destination. `--label` and `--assignee` are accepted for `--add-label` and `--add-assignee`. Label and assignee flags take commas and repeats; see the list rule above. |
 | `edit <key> [--parent KEY\|--remove-parent] [--title T] [--body B] [--state open\|closed [--reason completed\|not-planned]] [--add-label L]... [--remove-label L]... [--add-assignee A]... [--remove-assignee A]...` | Any of these in one change; at least one is required. A reason is GitHub only. GitLab takes one assignee here; removals apply first, so one call can swap it. |
 
 ### Sub-issues
@@ -2664,12 +2751,12 @@ Original local keys still resolve after publication.
 Unavailable stored issues keep their cached records and appear in sync's `unavailable` list.
 Push defers their queued edits and child creates while continuing other issues.
 An explicit parent edit after a conflict replaces that saved parent choice.
-Parent changes use three-way merging, conflicts, `push --force`, and `discard` like other scalar fields.
+Parent changes use three-way merging, conflicts, `push --force`, and `delete` like other scalar fields.
 A lost parent-update response is reconciled against the remote relationship before retrying.
 A dry run shows available requests; linking a new child waits for its create response's number.
 Cleanup keeps issues carrying hierarchy and parents referenced by stored children.
 
-`discard <key>` drops every queued, unpushed change of one issue and never calls a host. A
+`delete <key>` (old name `discard`) drops every queued, unpushed change of one issue and never calls a host. A
 `local-` issue that was never pushed is removed with its queued comments and private notes. For
 an issue on a tracker it drops the queued edits (fields reset to the synced copy), the queued
 comments, and any conflicts and send errors for them; the synced copy, links and private notes

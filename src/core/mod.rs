@@ -8,12 +8,14 @@ pub mod error;
 pub mod group;
 pub mod harness;
 pub mod hash;
+pub mod help;
 pub mod json_keys;
 pub mod local;
 pub mod output;
 pub mod parallel;
 pub mod process;
 pub mod random;
+pub mod shape;
 pub mod shell;
 pub mod table;
 #[cfg(test)]

@@ -7,6 +7,7 @@ use crate::core::agents;
 use crate::core::error::Result;
 use crate::core::output::Output;
 use crate::core::parallel::{parallel, workers};
+use crate::core::shape;
 use crate::git::Repo;
 
 #[derive(Args)]
@@ -15,6 +16,9 @@ pub struct Cli {
     /// (`[worktree] roots` in the agt config), not only the current one.
     #[arg(long)]
     all_repos: bool,
+    /// Show at most this many worktrees.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    limit: Option<u32>,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
@@ -35,9 +39,10 @@ pub fn run(cli: Cli) -> Result<Output> {
             Err(error) => return Err(error),
         }
     }
-    Ok(Output::Json(
-        json!({ "worktrees": rows, "warnings": warnings }),
-    ))
+    rows.truncate(shape::row_limit(cli.limit));
+    let mut listed = shape::list("worktrees", rows);
+    listed["warnings"] = json!(warnings);
+    Ok(Output::Json(listed))
 }
 
 fn rows_of(repo: &Repo, live: &[agents::Live]) -> Result<Vec<Value>> {

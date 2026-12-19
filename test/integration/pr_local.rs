@@ -37,7 +37,15 @@ fn ok(env: &Env, args: &[&str]) -> Value {
         "agt pr --local {args:?}: {}",
         output.stderr_text()
     );
-    serde_json::from_slice(&output.stdout).unwrap()
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    // A list is `{count, prs}`; the callers read the rows.
+    match value.get("prs") {
+        Some(rows) if args.first() == Some(&"list") => {
+            assert_eq!(value["count"], rows.as_array().unwrap().len(), "{value}");
+            rows.clone()
+        }
+        _ => value,
+    }
 }
 
 /// The stderr of a command that failed with status 1.
@@ -1415,7 +1423,13 @@ fn a_local_pr_has_no_title_body_label_or_image_to_store() {
         let message = err(&env, args);
         assert!(message.contains("not available"), "{message}");
         assert!(message.contains("the branch itself"), "{message}");
+        assert!(!message.contains("agt pr update"), "{message}");
     }
+    let message = err(&env, &["edit", "feat", "--title", "T"]);
+    assert!(
+        message.contains("agt pr edit is not available"),
+        "{message}"
+    );
 }
 
 /// A wait that skips its sleeps and gives up after 15 counted seconds.

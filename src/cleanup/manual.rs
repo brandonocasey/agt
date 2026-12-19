@@ -55,7 +55,7 @@ pub struct Candidate {
 }
 
 /// Merged branches under the configured roots no worktree holds and whose tip is old, each with
-/// the command that deletes it. Merged worktrees are `agt cleanup --only worktrees`.
+/// the command that deletes it. Merged worktrees are `agt cleanup --kind worktrees`.
 fn merged(
     now: i64,
     repositories: &Repositories,
@@ -96,7 +96,7 @@ fn backups(now: i64, found: &mut Vec<Candidate>) -> Result<()> {
         }
         found.push(Candidate {
             section: "backups",
-            item: format!("agt worktree backups rm {} --yes", quote(&backup.id)),
+            item: format!("agt worktree backups delete {} --yes", quote(&backup.id)),
         });
     }
     let Ok(entries) = fs::read_dir(store.backups_dir()) else {

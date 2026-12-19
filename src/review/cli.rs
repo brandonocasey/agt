@@ -67,7 +67,10 @@ pub enum Command {
     /// List threads and killed findings.
     List(ListArgs),
     /// Show a thread, killed finding, run (`rv-xxxx`) or pass (`rv-xxxx.c1p0`).
-    Show { id: String },
+    Show {
+        /// What to show: a thread, killed finding, run or pass id.
+        id: String,
+    },
     /// Report what is reviewed at a head. Never writes, unless `--sync` imports the PR/MR first.
     Status(StatusArgs),
     /// Refresh every review already in the local store from its tracker, then publish them where
@@ -107,7 +110,7 @@ pub enum Command {
 #[derive(Args)]
 pub struct PublishScope {
     /// Post only these thread ids (comma-separated) and their replies and resolves.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
     pub only: Vec<String>,
     /// PR/MR number or URL [default: the PR/MR whose head is the current branch].
     #[arg(long)]
@@ -122,11 +125,14 @@ pub struct PublishScope {
 pub struct ReportArgs {
     /// A PR/MR (`12`, `#12`, `!12` or its URL), a worktree (directory name or path) or a branch
     /// [default: the current branch].
-    #[arg(value_name = "NAME")]
+    #[arg(value_name = "PR|BRANCH|PATH")]
     pub name: Option<String>,
     /// List every open PR/MR, and local targets with no PR/MR, instead of one target.
     #[arg(long)]
     pub all: bool,
+    /// With `--all`: list at most this many PRs/MRs, oldest first.
+    #[arg(long, value_name = "N", requires = "all", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
 }
 
 /// What a status report evaluates and how it prints.
@@ -211,11 +217,12 @@ pub enum PassAction {
         /// Run to add the pass to [default for `--kind full`: a new run].
         #[arg(long)]
         run: Option<String>,
+        /// What the pass covers: `full` starts a run; the others continue it.
         #[arg(long, value_enum)]
         kind: PassKind,
-        /// Start of the reviewed delta [default: merge-base for full, previous pass head otherwise].
-        #[arg(long)]
-        base: Option<String>,
+        /// Commit the reviewed delta starts at [default: merge-base for full, previous pass head otherwise].
+        #[arg(long, value_name = "COMMIT", alias = "base")]
+        since: Option<String>,
         /// JSON array of reviewers, from a file or `-` for stdin.
         #[arg(long, value_name = "FILE")]
         reviewers: Option<PathBuf>,
@@ -243,8 +250,8 @@ pub enum PassAction {
         /// The top-level status fields count `code` only; see `status --review`.
         #[arg(long, value_name = "NAME")]
         review: Option<String>,
-        /// A commit of the target's range this pass counts as reviewed (repeatable).
-        #[arg(long, value_name = "SHA", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        /// A commit of the target's range this pass counts as reviewed; comma separated or repeated.
+        #[arg(long, value_name = "SHA", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         cover: Vec<String>,
         /// Print which of the requested commits earlier passes already reviewed, and start
         /// nothing.
@@ -266,6 +273,7 @@ pub enum PassAction {
         /// The run [default: the target's only open run].
         #[arg(long)]
         run: Option<String>,
+        /// The pass to end, such as `rv-7k2m.c1p0`.
         #[arg(long)]
         pass: String,
         /// Freeze the pass's findings (blind review lock).
@@ -286,7 +294,9 @@ pub enum PassAction {
 pub enum FindingAction {
     /// Move a surviving finding to its pass's killed list (allowed on a locked pass).
     Kill {
+        /// The finding to kill, such as `rv-7k2m.c1p0.f3`.
         id: String,
+        /// Why it is not a real finding.
         #[arg(long)]
         reason: String,
     },
@@ -322,19 +332,25 @@ pub struct CommentArgs {
     /// Comment text, or `-` for stdin.
     #[arg(long)]
     pub body: String,
+    /// What kind of thread this is.
     #[arg(long = "type", value_enum, default_value = "comment")]
     pub kind: ThreadType,
+    /// How serious it is.
     #[arg(long, value_enum)]
     pub severity: Option<Severity>,
     /// File the thread is anchored to; omit for a general comment.
     #[arg(long)]
     pub path: Option<String>,
+    /// Line in the new version of the file.
     #[arg(long)]
     pub line: Option<u32>,
+    /// Line in the old version of the file, for a deleted line.
     #[arg(long)]
     pub old_line: Option<u32>,
+    /// Which side of the diff the line is on.
     #[arg(long, value_enum)]
     pub side: Option<Side>,
+    /// First line of a multi-line range ending at the line.
     #[arg(long)]
     pub start_line: Option<u32>,
     /// Commit the line numbers refer to [default: HEAD, or the work tree when dirty].
@@ -358,6 +374,7 @@ pub struct QaCommentArgs {
 
 #[derive(Args)]
 pub struct ReplyArgs {
+    /// Thread to reply to, such as `h1`.
     pub id: String,
     /// Reply text, or `-` for stdin.
     #[arg(long)]
@@ -469,6 +486,9 @@ pub struct ApprovalArgs {
 
 #[derive(Args)]
 pub struct ListArgs {
+    /// Show at most this many threads.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
     /// Only open threads, as `status` counts them: unresolved, still on the host, and not
     /// another person's general comment.
     #[arg(long)]
@@ -522,9 +542,16 @@ pub enum QaCommand {
     /// Delete a QA comment, as `agt review delete` does.
     Delete(DeleteArgs),
     /// List the latest outcome of every check and the QA threads.
-    List,
+    List {
+        /// Show at most this many threads.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+    },
     /// Show a QA run (`qa-xxxx`), check (`qa-xxxx.k1`) or thread.
-    Show { id: String },
+    Show {
+        /// What to show: a QA run, check or thread id.
+        id: String,
+    },
     /// Report the latest outcome of each check at a head and whether QA can approve. Never writes.
     Status {
         /// Commit to evaluate instead of the current head and work tree.
@@ -591,8 +618,10 @@ pub struct CheckArgs {
     /// name replaces this one.
     #[arg(long)]
     pub name: String,
+    /// What happened when the check ran.
     #[arg(long, value_enum)]
     pub outcome: Outcome,
+    /// How the check was run.
     #[arg(long, value_enum, default_value = "manual")]
     pub kind: CheckKind,
     /// The steps taken, or `-` for stdin.
@@ -607,6 +636,7 @@ pub struct CheckArgs {
     /// Screenshot or log path, or URL (repeatable). Only URLs are posted.
     #[arg(long)]
     pub evidence: Vec<String>,
+    /// A note on the check, such as what was tried.
     #[arg(long)]
     pub note: Option<String>,
     /// A related issue on the host (`owner/repo#12`, `#12` or `12`) the summary names.
@@ -619,6 +649,7 @@ pub struct QaFindingArgs {
     /// The check that found it, such as `qa-7k2m.k1`.
     #[arg(long)]
     pub check: String,
+    /// What kind of finding this is.
     #[arg(long = "type", value_enum)]
     pub kind: ThreadType,
     /// Required for a bug.

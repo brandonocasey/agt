@@ -159,11 +159,13 @@ pub struct Identity {
     /// Agent model id.
     #[arg(long)]
     pub model: Option<String>,
+    /// Reasoning effort the agent ran at, such as `high`.
     #[arg(long)]
     pub effort: Option<String>,
     /// Agent harness, such as `claude-code` or `codex`.
     #[arg(long)]
     pub harness: Option<String>,
+    /// Version of the agent harness.
     #[arg(long)]
     pub harness_version: Option<String>,
     /// The harness's id for the agent, such as the main session's id; posted comments name its

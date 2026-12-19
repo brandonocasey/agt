@@ -10,7 +10,7 @@ mod plan;
 mod procs;
 mod saved;
 
-use clap::{Args, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -21,13 +21,17 @@ use crate::store::prune::PRUNE_AFTER_SECS;
 use crate::worktree;
 
 #[derive(Args)]
-#[command(after_help = "\
+#[command(
+    args_conflicts_with_subcommands = true,
+    after_help = "\
 Examples:
   agt cleanup                         # prints the plan and its id, deletes nothing
   agt cleanup --yes --plan cp-k3x9a2bq  # deletes only what that plan listed
   agt cleanup --yes                   # deletes what a fresh scan finds, listed or not
-  agt cleanup --only reviews --only issues --yes
-  agt cleanup --only worktrees --worktree feat/login --yes")]
+  agt cleanup --kind reviews,issues --yes
+  agt cleanup --kind worktrees --worktree feat/login --yes
+  agt cleanup count                   # how many leftovers await a manual removal"
+)]
 pub struct Cli {
     /// Deletes what a fresh scan finds, not only what an earlier plan listed. Without `--yes`,
     /// nothing is deleted; the plan is printed and saved.
@@ -35,7 +39,7 @@ pub struct Cli {
     yes: bool,
     /// With `--yes`, act only on the items the plan with this id listed. The plan is valid for a
     /// day; anything else the scan finds is skipped. The plan fixes the kinds and worktree
-    /// flags, so `--only` and those flags are refused. `--worktree` may still narrow it.
+    /// flags, so `--kind` and those flags are refused. `--worktree` may still narrow it.
     #[arg(
         long,
         value_name = "ID",
@@ -43,17 +47,31 @@ pub struct Cli {
         conflicts_with_all = ["only", "count", "all", "dirty", "recent", "stop_daemons"]
     )]
     plan: Option<String>,
-    /// Limit the pass to these kinds of thing; repeat for several. Default: all but
+    /// Limit the pass to these kinds of thing; comma separated or repeated. Default: all but
     /// `worktrees` and `worktree-backups`. `--yes` signals processes only when `processes` is
     /// named here.
-    #[arg(long, value_enum, value_name = "KIND")]
+    #[arg(
+        long = "kind",
+        alias = "only",
+        value_enum,
+        value_name = "KIND",
+        value_delimiter = ','
+    )]
     only: Vec<Only>,
-    /// Print how many leftovers the last `--yes` run listed for you to remove, from its saved
-    /// report, and exit. Prints nothing when there are none.
-    #[arg(long, conflicts_with_all = ["yes", "only"])]
+    /// Same as `cleanup count`.
+    #[arg(long, hide = true, conflicts_with_all = ["yes", "only"])]
     count: bool,
     #[command(flatten)]
     worktrees: worktree::cleanup::Options,
+    #[command(subcommand)]
+    command: Option<Sub>,
+}
+
+#[derive(Subcommand)]
+enum Sub {
+    /// Print how many leftovers the last `--yes` run listed for you to remove, from its saved
+    /// report. Prints nothing when there are none.
+    Count,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -93,7 +111,25 @@ enum Only {
     WorktreeBackups,
 }
 
+impl Cli {
+    /// Whether the call asks for the count of leftovers: `cleanup count` or its old flag.
+    fn counts(&self) -> bool {
+        self.count || self.command.is_some()
+    }
+}
+
+/// The text of `cleanup count`.
+fn saved_count_output() -> Result<Output> {
+    Ok(Output::Text(match manual::saved_count()? {
+        Some((count, path)) if count > 0 => {
+            format!("agt: {count} cleanup candidates in {}\n", path.display())
+        }
+        _ => String::new(),
+    }))
+}
+
 pub fn run(cli: Cli) -> Result<Output> {
+    let counts = cli.counts();
     let saved = match &cli.plan {
         Some(id) => Some(saved::Saved::load(id, clock::now_secs()?)?),
         None => None,
@@ -108,15 +144,10 @@ pub fn run(cli: Cli) -> Result<Output> {
     };
     let sweep = kinds.contains(&Only::Worktrees);
     if !sweep && let Some(flag) = worktrees.flag_given() {
-        return usage(format!("{flag} needs --only worktrees"));
+        return usage(format!("{flag} needs --kind worktrees"));
     }
-    if cli.count {
-        return Ok(Output::Text(match manual::saved_count()? {
-            Some((count, path)) if count > 0 => {
-                format!("agt: {count} cleanup candidates in {}\n", path.display())
-            }
-            _ => String::new(),
-        }));
+    if counts {
+        return saved_count_output();
     }
     // The sweep runs first: its error (such as no repository here) then stops the pass before
     // anything is deleted, and the manual list below no longer shows what it removed.
