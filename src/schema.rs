@@ -240,29 +240,49 @@ const PUSHED: &[Field] = &[
     ("report.behind", "number|null"),
     ("report.uncommitted", "number|null"),
     ("report.pr", "object|null"),
-    ("report.pr.number", "number|null"),
-    ("report.pr.url", "string|null"),
-    ("report.pr.head", "string"),
-    ("report.pr.head_matches", "boolean"),
-    ("report.pr.pipeline", "object"),
-    ("report.pr.pipeline.sha", "string"),
-    ("report.pr.pipeline.exists", "boolean|null"),
 ];
 
-const ISSUE_TRACKERS: &[Field] = &[
-    ("trackers.*.tracker", "string"),
-    ("trackers.*.forge", "string|null"),
-    ("trackers.*.host", "string"),
-    ("trackers.*.repo", "string"),
-    ("trackers.*.push", "boolean"),
-    ("trackers.*.synced_at", "string|null"),
-    ("trackers.*.watermark", "string|null"),
-    ("trackers.*.issues", "number"),
-    ("trackers.*.open", "number"),
-    ("trackers.*.closed", "number"),
-    ("trackers.*.pending", "array"),
-    ("trackers.*.conflicts", "array"),
-    ("trackers.*.errors", "array"),
+/// The PR/MR that `pushed` reports for the branch.
+const PUSHED_PR: &[Field] = &[
+    ("number", "number|null"),
+    ("url", "string|null"),
+    ("head", "string"),
+    ("head_matches", "boolean"),
+    ("pipeline", "object"),
+    ("pipeline.sha", "string"),
+    ("pipeline.exists", "boolean|null"),
+];
+
+/// The cost and place `agt ps` adds to each agent.
+const AGENT_SPEND_AND_PLACE: &[Field] = &[
+    ("model", "string|null"),
+    ("context_tokens", "number|null"),
+    ("usd", "number|null"),
+    ("unpriced_calls", "number|null"),
+    ("repository", "string|null"),
+    ("branch", "string|null"),
+    ("worktree", "string|null"),
+];
+
+/// What each tracker of `issue status` is.
+const ISSUE_TRACKER: &[Field] = &[
+    ("tracker", "string"),
+    ("forge", "string|null"),
+    ("host", "string"),
+    ("repo", "string"),
+    ("push", "boolean"),
+    ("synced_at", "string|null"),
+    ("watermark", "string|null"),
+];
+
+/// What each tracker of `issue status` holds.
+const ISSUE_TRACKER_COUNTS: &[Field] = &[
+    ("issues", "number"),
+    ("open", "number"),
+    ("closed", "number"),
+    ("pending", "array"),
+    ("conflicts", "array"),
+    ("errors", "array"),
 ];
 
 const STATUS: &[Field] = &[
@@ -470,6 +490,7 @@ pub const SHAPES: &[Shape] = &[
         ("pr", PR),
         ("ci", CI_STATE),
         ("pushed", PUSHED),
+        ("pushed.report.pr", PUSHED_PR),
         ("landable", LANDABLE),
     ]),
     json(
@@ -613,7 +634,10 @@ pub const SHAPES: &[Shape] = &[
     .with(ISSUE_SHARED),
     json(&["issue show"], ISSUE_FULL).with(ISSUE_SHARED),
     list(&["issue list"], "issues", ISSUE_ROW).with(ISSUE_SHARED),
-    json(&["issue status"], &[("trackers", "array")]).with(ISSUE_TRACKERS),
+    json(&["issue status"], &[("trackers", "array")]).mount(&[
+        ("trackers.*", ISSUE_TRACKER),
+        ("trackers.*", ISSUE_TRACKER_COUNTS),
+    ]),
     json(
         &["issue delete"],
         &[
@@ -655,7 +679,11 @@ pub const SHAPES: &[Shape] = &[
             ("status", "number"),
         ],
     )
-    .mount(&[("checks.pushed", PUSHED), ("checks.landable", LANDABLE)]),
+    .mount(&[
+        ("checks.pushed", PUSHED),
+        ("checks.pushed.report.pr", PUSHED_PR),
+        ("checks.landable", LANDABLE),
+    ]),
     json(
         &["check run"],
         &[
@@ -804,15 +832,9 @@ pub const SHAPES: &[Shape] = &[
             ("cwd", "string|null"),
             ("session", "string|null"),
             ("note", "string|null"),
-            ("model", "string|null"),
-            ("context_tokens", "number|null"),
-            ("usd", "number|null"),
-            ("unpriced_calls", "number|null"),
-            ("repository", "string|null"),
-            ("branch", "string|null"),
-            ("worktree", "string|null"),
         ],
-    ),
+    )
+    .with(AGENT_SPEND_AND_PLACE),
     Shape {
         fields: &[("warnings", "array")],
         ..list(
