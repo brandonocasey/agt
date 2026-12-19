@@ -2055,7 +2055,10 @@ agt pr upload <file>... [--dry-run]
 `list` prints `{count, prs}`. `--state closed` lists PRs/MRs closed without a merge.
 `--author USER` keeps the PRs/MRs that login opened, and `--mine` is the signed-in user.
 `--label L` keeps those that carry every label named, comma separated or repeated.
-Both filter the newest 100 PRs/MRs that `list` reads, and `--limit` then counts the rows kept.
+Both go to the host, so `list` returns the newest 100 PRs/MRs that match, however old.
+GitHub uses its search (`author:` and `label:`), GitLab the `author_username` and `labels` query parameters.
+Forgejo has no such query, so agt reads every page and keeps the matches.
+`--limit` then counts the rows kept.
 
 `close` closes a PR/MR without merging it, and `reopen` opens it again.
 Each prints the PR/MR afterwards, leaves one already in that state as it is, and refuses a merged one (exit 6).

@@ -95,13 +95,14 @@ pub fn view(t: &dyn Transport, repo: &str, number: u64) -> Result<Pr> {
     Ok(found)
 }
 
-pub fn list(
-    t: &dyn Transport,
-    repo: &str,
-    branch: Option<&str>,
-    state: State,
-    mine: bool,
-) -> Result<Vec<Pr>> {
+pub fn list(t: &dyn Transport, repo: &str, filter: &Filter) -> Result<Vec<Pr>> {
+    let Filter {
+        branch,
+        state,
+        mine,
+        author,
+        labels,
+    } = *filter;
     let state = match state {
         State::Open => "opened",
         State::Merged => "merged",
@@ -117,6 +118,13 @@ pub fn list(
     }
     if mine {
         path.push_str("&scope=created_by_me");
+    }
+    if let Some(author) = author {
+        path.push_str(&format!("&author_username={}", encode(author)));
+    }
+    if !labels.is_empty() {
+        let names: Vec<String> = labels.iter().map(|label| encode(label)).collect();
+        path.push_str(&format!("&labels={}", names.join(",")));
     }
     let reply = t.json(&Request::get(path))?;
     let mut found: Vec<Pr> = reply
@@ -297,7 +305,7 @@ impl Provider for Gitlab {
 
     fn list(&self, filter: &Filter) -> Result<Vec<Pr>> {
         let (t, repo) = self.0.api();
-        list(t, repo, filter.branch, filter.state, filter.mine)
+        list(t, repo, filter)
     }
 
     fn create(&self, new: &NewPr) -> Result<At> {

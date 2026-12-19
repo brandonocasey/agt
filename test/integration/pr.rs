@@ -2607,34 +2607,107 @@ fn a_local_pr_refuses_close_reopen_comment_and_ready() {
     }
 }
 
+fn numbers_of(rows: &Value) -> Vec<u64> {
+    rows["prs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["number"].as_u64().unwrap())
+        .collect()
+}
+
 #[test]
-fn list_keeps_the_rows_of_an_author_and_every_label() {
+fn github_list_sends_the_author_and_every_label_to_the_search() {
     let env = github();
-    gh_list(
-        &env,
-        "feat",
+    env.respond(
         &[
-            node(1, &json!({})),
-            node(2, &json!({"author": {"login": "other"}})),
+            "api",
+            "graphql",
+            "-f",
+            "query=PrRepo",
+            "-f",
+            "owner=o",
+            "-f",
+            "name=r",
+        ],
+        r#"{"data":{"repository":{"nameWithOwner":"o/r"}}}"#,
+    );
+    // Only this exact search is answered, so the filters must be in it.
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=PrSearch",
+            "-f",
+            r#"q=is:pr repo:o/r author:other label:"bug" label:"good first" sort:created-desc is:open head:feat"#,
+        ],
+        &format!(
+            r#"{{"data":{{"search":{{"nodes":[{}]}}}}}}"#,
             node(
-                3,
-                &json!({"labels": {"nodes": [{"name": "bug"}, {"name": "ui"}]}}),
-            ),
-            node(4, &json!({"labels": {"nodes": [{"name": "ui"}]}})),
+                2,
+                &json!({"author": {"login": "Other"}, "labels": {"nodes": [{"name": "bug"}, {"name": "good first"}]}})
+            )
+        ),
+    );
+    let rows = ok(
+        &env,
+        &[
+            "list",
+            "--branch",
+            "feat",
+            "--author",
+            "other",
+            "--label",
+            "bug,good first",
         ],
     );
-    let numbers = |args: &[&str]| {
-        let mut all = vec!["list", "--branch", "feat"];
-        all.extend(args);
-        ok(&env, &all)["prs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["number"].as_u64().unwrap())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(numbers(&["--author", "OTHER"]), [2]);
-    assert_eq!(numbers(&["--label", "bug,ui"]), [3]);
-    assert_eq!(numbers(&["--label", "ui", "--author", "me"]), [3, 4]);
-    assert_eq!(numbers(&["--label", "bug", "--limit", "1"]), [1]);
+    assert_eq!(numbers_of(&rows), [2]);
+}
+
+#[test]
+fn gitlab_list_sends_the_author_and_every_label_to_the_host() {
+    let env = gitlab();
+    let mr = gl_mr(&json!({
+        "merge_when_pipeline_succeeds": false,
+        "author": {"username": "other"},
+        "labels": ["bug", "good first"],
+    }));
+    gl_get(
+        &env,
+        &format!("{GL_MRS}{GL_LIST}&author_username=other&labels=bug,good%20first"),
+        &format!("[{mr}]"),
+    );
+    let rows = ok(
+        &env,
+        &["list", "--author", "other", "--label", "bug,good first"],
+    );
+    assert_eq!(numbers_of(&rows), [3]);
+}
+
+#[test]
+fn forgejo_list_filters_every_page_before_keeping_the_newest_100() {
+    let env = forgejo();
+    let path = format!("{FJ_PULLS}?state=open");
+    // The author and the label are on the last of 150 pull requests only.
+    let wanted = json!({"user": {"login": "Old"}, "labels": [{"name": "bug"}, {"name": "ui"}]});
+    let items: Vec<Value> = (1..=150_u64)
+        .map(|number| {
+            fj_pr(
+                number,
+                &if number == 150 {
+                    wanted.clone()
+                } else {
+                    json!({"labels": [{"name": "bug"}]})
+                },
+            )
+        })
+        .collect();
+    forgejo::respond_list(&env, &path, &items);
+    let by_author = ok(&env, &["list", "--author", "old"]);
+    assert_eq!(numbers_of(&by_author), [150]);
+    let by_label = ok(&env, &["list", "--label", "ui"]);
+    assert_eq!(numbers_of(&by_label), [150]);
+    let none = ok(&env, &["list", "--label", "bug,ui", "--author", "nobody"]);
+    assert!(numbers_of(&none).is_empty());
 }

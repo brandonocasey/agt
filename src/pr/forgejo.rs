@@ -69,17 +69,20 @@ pub fn view(t: &dyn Transport, repo: &str, number: u64) -> Result<Pr> {
 pub struct Query<'a> {
     pub branch: Option<&'a str>,
     pub state: State,
-    /// Only the PRs this login opened.
+    /// Only the PRs this login opened (case does not matter).
     pub author: Option<&'a str>,
+    /// Only the PRs that have every one of these labels.
+    pub labels: &'a [String],
 }
 
-/// Pull requests newest first; the host filters by state only, so `branch` and `mine` are
-/// applied to what it lists.
+/// Pull requests newest first; the host filters by state only, so the rest is applied to every
+/// page it lists and the newest 100 that match are kept.
 pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
     let Query {
         branch,
         state,
         author,
+        labels,
     } = *query;
     let listed = match state {
         State::Open => "open",
@@ -90,7 +93,8 @@ pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
         .iter()
         .map(pr)
         .filter(|found| branch.is_none_or(|branch| found.head_branch == branch))
-        .filter(|found| author.is_none_or(|author| found.author == author))
+        .filter(|found| author.is_none_or(|author| found.author.eq_ignore_ascii_case(author)))
+        .filter(|found| labels.iter().all(|label| found.labels.contains(label)))
         .filter(|found| match state {
             State::Merged => found.state == ReviewState::Merged,
             State::Closed => found.state != ReviewState::Merged,
@@ -238,7 +242,7 @@ impl Provider for Forgejo {
         let login = if filter.mine {
             Some(self.0.service.login()?)
         } else {
-            None
+            filter.author.map(str::to_owned)
         };
         list(
             t,
@@ -247,6 +251,7 @@ impl Provider for Forgejo {
                 branch: filter.branch,
                 state: filter.state,
                 author: login.as_deref(),
+                labels: filter.labels,
             },
         )
     }

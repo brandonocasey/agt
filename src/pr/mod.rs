@@ -142,7 +142,7 @@ enum Command {
     },
     /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most 100).
     ///
-    /// `--author` and `--label` keep rows of the PRs/MRs read, which are the newest 100.
+    /// `--author` and `--label` are sent to the host, so the 100 are the newest that match.
     List {
         /// Only those you authored.
         #[arg(long, conflicts_with = "author")]
@@ -579,9 +579,10 @@ fn execute(
             limit,
         } => {
             let found = provider.list(&Filter {
-                branch: branch.as_deref(),
-                state,
                 mine,
+                author: author.as_deref(),
+                labels: &label,
+                ..Filter::on(branch.as_deref(), state)
             })?;
             let rows = found
                 .iter()
@@ -709,11 +710,7 @@ fn create(provider: &dyn Provider, repo: &Repo, args: CreateArgs) -> Result<Outp
     let body = argument_or_stdin(&body, "body")?;
     let branch = branch_of(repo, None)?;
     if let Some(open) = provider
-        .list(&Filter {
-            branch: Some(&branch),
-            state: State::Open,
-            mine: false,
-        })?
+        .list(&Filter::on(Some(&branch), State::Open))?
         .into_iter()
         .find(|pr| pr.same_repo)
     {

@@ -298,7 +298,8 @@ impl Provider for Local<'_> {
         } else {
             None
         };
-        if matches!(filter.state, State::Closed) {
+        // A local branch has no label.
+        if matches!(filter.state, State::Closed) || !filter.labels.is_empty() {
             // A local branch is open or merged; none is closed unmerged.
             return Ok(Vec::new());
         }
@@ -320,6 +321,9 @@ impl Provider for Local<'_> {
             if row.branch == target
                 || filter.branch.is_some_and(|only| only != row.branch)
                 || me.as_ref().is_some_and(|me| *me != row.author)
+                || filter
+                    .author
+                    .is_some_and(|author| !row.author.eq_ignore_ascii_case(author))
             {
                 continue;
             }
