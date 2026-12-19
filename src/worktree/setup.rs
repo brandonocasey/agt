@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::info::{dir_or_cwd, toplevel};
 use super::{emit, hooks, prepare, steps};
 use crate::core::error::{Error, Result, ctx, fail};
-use crate::core::local::{read_json, write_json};
+use crate::core::local::{lock_file, read_json, write_json};
 use crate::core::output::Output;
 use crate::core::process::{self, Polled};
 use crate::core::waiting::{Wait, timed_out};
@@ -65,12 +65,29 @@ fn status_path(root: &Path) -> Result<PathBuf> {
 /// The report `{"pid", "status", "log", "already_running": true}` of a background setup that
 /// still runs in the worktree `root`.
 pub(super) fn running(root: &Path) -> Result<Option<Value>> {
-    let status = status_path(root)?;
-    let Some(existing) = read_json::<Value>(&status)? else {
+    running_locked(&status_path(root)?)
+}
+
+/// `running` for the status file `status`, waiting for any `spawn` in progress.
+fn running_locked(status: &Path) -> Result<Option<Value>> {
+    let _lock = lock_file(&lock_path(status))?;
+    running_at(status)
+}
+
+/// The lock that `spawn` holds from the starting record to the child's pid, and that every
+/// status write takes, so no reader sees the starting record.
+fn lock_path(status: &Path) -> PathBuf {
+    status.with_extension("flock")
+}
+
+/// `running` for the status file `status`, whose lock the caller holds. Pid 0 is the starting
+/// record of a `spawn` that never recorded the child, so it never counts as running.
+fn running_at(status: &Path) -> Result<Option<Value>> {
+    let Some(existing) = read_json::<Value>(status)? else {
         return Ok(None);
     };
     let pid = existing["pid"].as_u64().unwrap_or(0);
-    if existing["state"] != "running" || !live(pid, &status) {
+    if existing["state"] != "running" || pid == 0 || !live(pid, status) {
         return Ok(None);
     }
     Ok(Some(json!({
@@ -97,17 +114,19 @@ pub(super) fn refuse_while_running(root: &Path) -> Result<()> {
 /// Starts the detached child for `steps` in the worktree `root` and returns the report
 /// `{"pid", "status", "log"}`.
 pub(super) fn spawn(root: &Path, steps: &[Step]) -> Result<Value> {
-    if let Some(report) = running(root)? {
+    let status = status_path(root)?;
+    // Held until the child's pid is recorded, not for the setup: a second caller waits for the
+    // pid instead of reporting "starting", and the child's own writes wait for the record.
+    let _lock = lock_file(&lock_path(&status))?;
+    if let Some(report) = running_at(&status)? {
         return Ok(report);
     }
-    let status = status_path(root)?;
     let nanos = clock::unix_nanos();
     let log =
         steps::output_dir()?.join(format!("worktree-setup-{}-{nanos}.log", std::process::id()));
     let sink = File::create(&log).map_err(ctx(format!("create {}", log.display())))?;
     let again = sink.try_clone().map_err(ctx("duplicate the log handle"))?;
-    // The child cannot write its own start before this returns, and a late write here could
-    // overwrite its finish; so the file exists first, with pid 0 for "starting".
+    // The file exists first, with pid 0 for "starting", for `wait` and a crash before the spawn.
     write_json(
         &status,
         &json!({"state": "running", "pid": 0, "log": log}),
@@ -130,7 +149,15 @@ pub(super) fn spawn(root: &Path, steps: &[Step]) -> Result<Value> {
         .process_group(0)
         .spawn();
     match spawned {
-        Ok(child) => Ok(json!({"pid": child.id(), "status": status, "log": log})),
+        Ok(child) => {
+            let pid = child.id();
+            write_json(
+                &status,
+                &json!({"state": "running", "pid": pid, "log": log}),
+                false,
+            )?;
+            Ok(json!({"pid": pid, "status": status, "log": log}))
+        }
         Err(error) => {
             let _ = fs::remove_file(&status);
             fail(format!("start the background setup: {error}"))
@@ -146,11 +173,7 @@ fn child(dir: &Path, steps: &[Step]) -> Result<Output> {
         .and_then(|value| value.get("log").cloned())
         .unwrap_or(Value::Null);
     let pid = std::process::id();
-    write_json(
-        &file,
-        &json!({"state": "running", "pid": pid, "log": log}),
-        false,
-    )?;
+    record(&file, &json!({"state": "running", "pid": pid, "log": log}))?;
     let mut done = json!({"state": "done", "pid": pid, "log": log});
     let ok = match execute(&root, steps, &mut done) {
         Ok(ok) => ok,
@@ -160,8 +183,14 @@ fn child(dir: &Path, steps: &[Step]) -> Result<Output> {
         }
     };
     done["ok"] = json!(ok);
-    write_json(&file, &done, false)?;
+    record(&file, &done)?;
     emit(done, ok)
+}
+
+/// Writes the child's status under the lock, after `spawn` has recorded the pid.
+fn record(file: &Path, status: &Value) -> Result<()> {
+    let _lock = lock_file(&lock_path(file))?;
+    write_json(file, status, false)
 }
 
 /// Runs `steps` in the worktree `root` in order, adding each report to `done` under the step's name;
@@ -224,4 +253,50 @@ pub(super) fn wait(dir: &Path, wait: Wait) -> Result<Output> {
             wait.timeout.as_secs_f64()
         )),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_starting_record_is_not_a_running_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = dir.path().join(STATUS_FILE);
+        write_json(
+            &status,
+            &json!({"state": "running", "pid": 0, "log": "x"}),
+            false,
+        )
+        .unwrap();
+        assert!(running_at(&status).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_reader_in_the_gap_waits_for_the_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = dir.path().join(STATUS_FILE);
+        let lock = lock_file(&lock_path(&status)).unwrap();
+        write_json(
+            &status,
+            &json!({"state": "running", "pid": 0, "log": "x"}),
+            false,
+        )
+        .unwrap();
+        let reader = {
+            let status = status.clone();
+            std::thread::spawn(move || running_locked(&status).unwrap())
+        };
+        clock::sleep(Duration::from_millis(200));
+        let pid = std::process::id();
+        write_json(
+            &status,
+            &json!({"state": "running", "pid": pid, "log": "x"}),
+            false,
+        )
+        .unwrap();
+        drop(lock);
+        let report = reader.join().unwrap().unwrap();
+        assert_eq!(report["pid"], pid);
+    }
 }
