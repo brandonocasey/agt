@@ -277,7 +277,14 @@ fn approve_with_only_still_posts_the_approval(svc: Svc) {
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
     env.run(&["resolve", &setup.finding(1), "--stale"]);
-    env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &setup.finding(2),
+        "--reason",
+        "x",
+    ]);
     svc.link(&setup);
     env.run(&["comment", "--body", "My own note.", "--author", "me"]);
     let dry = dry_run(env, svc, &["--approve", "--formal", "--only", "h1"]);
@@ -355,7 +362,14 @@ fn finding_kill_refuses_a_posting_finding(svc: Svc) {
     svc.lose(env, Call::PostInline);
     env.fail(&["publish", "--pr", svc.number()], None);
     let error = env.fail(
-        &["finding", "kill", &setup.finding(1), "--reason", "late"],
+        &[
+            "finding",
+            "kill",
+            "--yes",
+            &setup.finding(1),
+            "--reason",
+            "late",
+        ],
         None,
     );
     assert!(error.contains("resolve"), "{error}");
@@ -365,7 +379,7 @@ fn sync_never_reuses_a_killed_finding_id(svc: Svc) {
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
     let f2 = setup.finding(2);
-    env.run(&["finding", "kill", &f2, "--reason", "wrong"]);
+    env.run(&["finding", "kill", "--yes", &f2, "--reason", "wrong"]);
     let mut remote = Remote::new();
     let body = format!(
         "**nit:** x\n<!-- review-finding v1 id={f2} sha={} -->",
@@ -544,7 +558,14 @@ fn rejected_finding_returns_to_pending_and_can_be_killed(svc: Svc) {
     let first = &thread(&list, &f1)["comments"][0];
     assert_eq!(first["post"], "pending", "no marker found: back to pending");
     assert!(first["attempt"].is_string(), "the attempt id stays");
-    env.run(&["finding", "kill", &f1, "--reason", "the host rejects it"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &f1,
+        "--reason",
+        "the host rejects it",
+    ]);
 }
 
 fn stale_unposted_findings_are_not_posted(svc: Svc) {

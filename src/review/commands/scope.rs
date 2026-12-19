@@ -486,6 +486,22 @@ impl Ctx {
         )
     }
 
+    /// [`Ctx::update`] when `confirmed`. Otherwise `change` runs on a copy of the target and
+    /// nothing is stored, so a plan names what the confirmed run would do and refuses what it
+    /// would refuse.
+    pub(super) fn update_or_plan<R>(
+        &self,
+        scope: &Scope,
+        confirmed: bool,
+        change: impl FnOnce(&mut Target, &str) -> Result<R>,
+    ) -> Result<R> {
+        if confirmed {
+            return self.update(scope, change);
+        }
+        let now = clock::now()?;
+        self.check_first(scope, |target| change(&mut target.clone(), &now))
+    }
+
     /// The reviewed state: the work tree for a branch whose head is checked out (possibly
     /// uncommitted), else the head commit, such as for `--target` while elsewhere.
     pub(super) fn reviewed_state(&self, scope: &Scope) -> Result<(Option<String>, String)> {

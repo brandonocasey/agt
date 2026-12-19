@@ -6,9 +6,9 @@ use std::path::Path;
 use crate::support::help::subcommand_names;
 use crate::support::{Env, OutputText};
 
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 14] = [
     "run", "pass", "finding", "comment", "reply", "edit", "delete", "resolve", "list", "show",
-    "status", "sync", "publish",
+    "status", "sync", "approve", "publish",
 ];
 
 fn agt(args: &[&str]) -> std::process::Output {

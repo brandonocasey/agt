@@ -50,6 +50,17 @@ pub fn pretty(value: &Value) -> Result<String> {
     Ok(text)
 }
 
+/// The plan a destructive command prints without `--yes`: `plan: true`, what `body` lists as
+/// going, and `next`, which names what `--yes` does. The command changes nothing and exits 0.
+pub fn plan(body: Value, action: &str) -> Value {
+    let mut plan = json!({ "plan": true });
+    if let (Some(fields), Value::Object(found)) = (plan.as_object_mut(), body) {
+        fields.extend(found);
+        fields.insert("next".to_owned(), json!(format!("pass --yes to {action}")));
+    }
+    plan
+}
+
 /// How a command prints its result. `Text` and `Table` differ only in commands that have both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Format {

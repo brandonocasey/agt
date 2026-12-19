@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::provider::Provider;
 use crate::core::error::{Error, Result, fail, usage};
 use crate::core::output::{self, Output};
+use crate::forge::transport::preview;
 
 /// The image types both forges render, by lowercase file extension.
 const IMAGE_TYPES: [(&str, &str); 6] = [
@@ -90,7 +91,7 @@ impl Image {
 
 /// Uploads each file in turn. When one fails after others landed, prints those before failing.
 pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
-    provider.allow_write("agt pr upload")?;
+    super::writable(provider, "agt pr upload")?;
     provider.upload_check()?;
     let images = files
         .iter()
@@ -99,7 +100,11 @@ pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
     let upload = provider.uploader()?;
     let mut done = Vec::new();
     for image in &images {
-        match upload(image) {
+        let uploaded = upload(image);
+        if preview::active() {
+            continue;
+        }
+        match uploaded {
             Ok(uploaded) => done.push(json!({
                 "file": image.path,
                 "url": uploaded.url,
@@ -116,6 +121,9 @@ pub fn run(provider: &dyn Provider, files: &[PathBuf]) -> Result<Output> {
                 ));
             }
         }
+    }
+    if preview::active() {
+        return super::previewed(Ok(()));
     }
     Ok(Output::Json(Value::Array(done)))
 }

@@ -38,7 +38,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// End a review run (a run starts with `pass start --kind full`).
+    /// Start or end a review run.
     Run {
         #[command(subcommand)]
         action: RunAction,
@@ -77,17 +77,9 @@ pub enum Command {
     /// `push` is `manual` or `auto` (with `off`, the default, work stays local). Never imports
     /// a new PR/MR on its own: `--pr` starts a review of one, `--remote` limits the refresh to
     /// one tracker.
-    Sync {
-        /// Sync this PR/MR (number or URL), starting a local review if there is none [default:
-        /// every stored review].
-        #[arg(long)]
-        pr: Option<String>,
-        /// Tracker to use: a git remote name or `host/repo`. Plain `sync` refreshes every stored
-        /// review; `--remote` limits it to that tracker's. With `--pr` the default is the
-        /// tracker of `origin`.
-        #[arg(long)]
-        remote: Option<String>,
-    },
+    Sync(SyncArgs),
+    /// Approve the head, then publish: the same as `publish --approve`.
+    Approve(ApproveArgs),
     /// Only push: post local findings, replies, resolves and final records to an own PR/MR. Sends
     /// only when `push` is `manual` or `auto` for the tracker (`[pull_requests]`, `[sync]` or
     /// the `[[tracker]]` in the configuration); with `off`, the default, work stays local.
@@ -104,6 +96,56 @@ pub enum Command {
         #[command(flatten)]
         approval: ApprovalArgs,
     },
+}
+
+impl Command {
+    /// The command that does the same work: `approve` is `publish --approve` and `run start`
+    /// is `pass start --kind full`.
+    pub fn canonical(self) -> Self {
+        match self {
+            Self::Approve(ApproveArgs {
+                dry_run,
+                not_own,
+                scope,
+                details,
+            }) => Self::Publish {
+                dry_run,
+                not_own,
+                scope,
+                approval: ApprovalArgs {
+                    approve: true,
+                    details,
+                },
+            },
+            Self::Run {
+                action: RunAction::Start(start),
+            } => Self::Pass {
+                action: PassAction::Start {
+                    run: None,
+                    kind: PassKind::Full,
+                    start,
+                },
+            },
+            other => other,
+        }
+    }
+}
+
+/// The flags of `sync`, for `agt review` and `agt qa`.
+#[derive(Args)]
+pub struct SyncArgs {
+    /// Sync this PR/MR (number or URL), starting a local review if there is none [default:
+    /// every stored review].
+    #[arg(long)]
+    pub pr: Option<String>,
+    /// Tracker to use: a git remote name or `host/repo`. Plain `sync` refreshes every stored
+    /// review; `--remote` limits it to that tracker's. With `--pr` the default is the
+    /// tracker of `origin`.
+    #[arg(long)]
+    pub remote: Option<String>,
+    /// Pull nothing and print every payload the push would post, as `publish --dry-run` does.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// The threads of which PR/MR `publish` posts.
@@ -188,6 +230,8 @@ pub struct SyncFirst {
 
 #[derive(Subcommand)]
 pub enum RunAction {
+    /// Start a run and its first full pass: the same as `pass start --kind full` without `--run`.
+    Start(StartArgs),
     /// End a run, record patch-ids for committed work and prune old targets.
     End {
         /// The run to end [default: the target's only open run].
@@ -210,6 +254,49 @@ pub enum RunAction {
     },
 }
 
+/// What a pass records about its review: the flags of `pass start` and `run start` that do not
+/// name the run or the kind.
+#[derive(Args)]
+pub struct StartArgs {
+    /// Commit the reviewed delta starts at [default: merge-base for full, previous pass head otherwise].
+    #[arg(long, value_name = "COMMIT", alias = "base")]
+    pub since: Option<String>,
+    /// JSON array of reviewers, from a file or `-` for stdin.
+    #[arg(long, value_name = "FILE")]
+    pub reviewers: Option<PathBuf>,
+    /// Reviewed head of a range or commit target, such as a fix: a descendant of its end
+    /// [default: the end].
+    #[arg(long)]
+    pub head: Option<String>,
+    /// Kind of work under review (run-level: the pass that starts the run sets it; a later
+    /// pass may repeat it, never change it).
+    #[arg(long, value_enum)]
+    pub task_type: Option<TaskType>,
+    /// Risk tier of the reviewed head; stored on this pass, since a new head can change it.
+    #[arg(long, value_enum)]
+    pub risk: Option<Risk>,
+    /// Model that implemented the work, such as `claude-sonnet-5-5` (run-level, like
+    /// `--task-type`).
+    #[arg(long, value_name = "MODEL")]
+    pub implementer: Option<String>,
+    /// A related issue on the host (`owner/repo#12`, `#12` or `12`) the summary names
+    /// (run-level, like `--task-type`).
+    #[arg(long, value_name = "ISSUE")]
+    pub issue: Option<String>,
+    /// Review the pass belongs to: a lowercase letter, then lowercase letters, digits or
+    /// hyphens.
+    /// The top-level status fields count `code` only; see `status --review`.
+    #[arg(long, value_name = "NAME")]
+    pub review: Option<String>,
+    /// A commit of the target's range this pass counts as reviewed; comma separated or repeated.
+    #[arg(long, value_name = "SHA", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
+    pub cover: Vec<String>,
+    /// Print which of the requested commits earlier passes already reviewed, and start
+    /// nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
 #[derive(Subcommand)]
 pub enum PassAction {
     /// Start a pass and record what it reviews. A full pass without `--run` starts the run too.
@@ -220,43 +307,8 @@ pub enum PassAction {
         /// What the pass covers: `full` starts a run; the others continue it.
         #[arg(long, value_enum)]
         kind: PassKind,
-        /// Commit the reviewed delta starts at [default: merge-base for full, previous pass head otherwise].
-        #[arg(long, value_name = "COMMIT", alias = "base")]
-        since: Option<String>,
-        /// JSON array of reviewers, from a file or `-` for stdin.
-        #[arg(long, value_name = "FILE")]
-        reviewers: Option<PathBuf>,
-        /// Reviewed head of a range or commit target, such as a fix: a descendant of its end
-        /// [default: the end].
-        #[arg(long)]
-        head: Option<String>,
-        /// Kind of work under review (run-level: the pass that starts the run sets it; a later
-        /// pass may repeat it, never change it).
-        #[arg(long, value_enum)]
-        task_type: Option<TaskType>,
-        /// Risk tier of the reviewed head; stored on this pass, since a new head can change it.
-        #[arg(long, value_enum)]
-        risk: Option<Risk>,
-        /// Model that implemented the work, such as `claude-sonnet-5-5` (run-level, like
-        /// `--task-type`).
-        #[arg(long, value_name = "MODEL")]
-        implementer: Option<String>,
-        /// A related issue on the host (`owner/repo#12`, `#12` or `12`) the summary names
-        /// (run-level, like `--task-type`).
-        #[arg(long, value_name = "ISSUE")]
-        issue: Option<String>,
-        /// Review the pass belongs to: a lowercase letter, then lowercase letters, digits or
-        /// hyphens.
-        /// The top-level status fields count `code` only; see `status --review`.
-        #[arg(long, value_name = "NAME")]
-        review: Option<String>,
-        /// A commit of the target's range this pass counts as reviewed; comma separated or repeated.
-        #[arg(long, value_name = "SHA", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
-        cover: Vec<String>,
-        /// Print which of the requested commits earlier passes already reviewed, and start
-        /// nothing.
-        #[arg(long)]
-        dry_run: bool,
+        #[command(flatten)]
+        start: StartArgs,
     },
     /// Delete the open pass of a run, such as one started on the wrong range; it counts for
     /// nothing. A run left without passes is removed too.
@@ -267,6 +319,9 @@ pub enum PassAction {
         /// The open pass [default: the run's open pass].
         #[arg(long)]
         pass: Option<String>,
+        /// Confirm. Without it, print the plan and change nothing.
+        #[arg(long)]
+        yes: bool,
     },
     /// End a pass.
     End {
@@ -299,6 +354,9 @@ pub enum FindingAction {
         /// Why it is not a real finding.
         #[arg(long)]
         reason: String,
+        /// Confirm. Without it, print the plan and change nothing.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -399,7 +457,7 @@ pub struct EditArgs {
 pub struct DeleteArgs {
     /// Comment to remove, such as `h1/c2`. One imported from the host is read-only.
     pub id: String,
-    /// Confirm the delete; without it nothing is removed.
+    /// Confirm the delete. Without it, print the plan and change nothing.
     #[arg(long)]
     pub yes: bool,
     /// Same as `--yes`.
@@ -470,18 +528,47 @@ pub struct ApprovalArgs {
     /// while a bug, requirement or question is open.
     #[arg(long)]
     pub approve: bool,
-    /// With `--approve`, also submit the host's approval (GitHub and Forgejo APPROVE review, GitLab
+    /// With `--approve`: how the approval reads and who approves.
+    #[command(flatten)]
+    pub details: ApprovalDetails,
+}
+
+/// What an approval says and who gives it.
+#[derive(Args)]
+pub struct ApprovalDetails {
+    /// Also submit the host's approval (GitHub and Forgejo APPROVE review, GitLab
     /// approve). GitHub and Forgejo block approval of your own PR. There it posts a COMMENT review
     /// with the approval text instead. When GitLab blocks approval, it posts the text as a comment.
-    #[arg(long, requires = "approve")]
+    #[arg(long)]
     pub formal: bool,
-    /// With `--approve`, the approval text kept in the store and posted only in that COMMENT
+    /// The approval text kept in the store and posted only in that COMMENT
     /// review or comment, or `-` for stdin [default: "Approved at <sha>."].
-    #[arg(long, requires = "approve")]
+    #[arg(long)]
     pub body: Option<String>,
-    /// With `--approve`: who approves.
     #[command(flatten)]
     pub author: AuthorArgs,
+}
+
+impl ApprovalDetails {
+    /// Whether any flag of an approval is given.
+    pub fn is_set(&self) -> bool {
+        self.formal || self.body.is_some() || self.author.is_set()
+    }
+}
+
+/// `approve`: `publish --approve`, with the approval flags.
+#[derive(Args)]
+pub struct ApproveArgs {
+    /// Print every payload without posting anything. The approval is still recorded locally.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Allow a PR/MR authored by someone else; `--only` then names the threads to post.
+    #[arg(long)]
+    pub not_own: bool,
+    #[command(flatten)]
+    pub scope: PublishScope,
+    #[command(flatten)]
+    pub details: ApprovalDetails,
 }
 
 #[derive(Args)]
@@ -541,12 +628,10 @@ pub enum QaCommand {
     Edit(EditArgs),
     /// Delete a QA comment, as `agt review delete` does.
     Delete(DeleteArgs),
+    /// Resolve, triage or reopen a QA thread, as `agt review resolve` does.
+    Resolve(ResolveArgs),
     /// List the latest outcome of every check and the QA threads.
-    List {
-        /// Show at most this many threads.
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
-        limit: Option<u32>,
-    },
+    List(QaListArgs),
     /// Show a QA run (`qa-xxxx`), check (`qa-xxxx.k1`) or thread.
     Show {
         /// What to show: a QA run, check or thread id.
@@ -557,9 +642,16 @@ pub enum QaCommand {
         /// Commit to evaluate instead of the current head and work tree.
         #[arg(long)]
         head: Option<String>,
+        /// Also print every commit with whether a check covers it, and every QA run in full.
+        #[arg(long)]
+        full: bool,
+        #[command(flatten)]
+        sync: SyncFirst,
         #[command(flatten)]
         report: ReportArgs,
     },
+    /// Refresh the stored reviews from their tracker, then publish, as `agt review sync` does.
+    Sync(SyncArgs),
     /// Approve the head for QA. Refused with no checks, a failing, blocked or stale check, or an
     /// open bug, requirement or question found by a check. Sends no host approval.
     Approve,
@@ -575,6 +667,20 @@ pub enum QaCommand {
         #[command(flatten)]
         scope: PublishScope,
     },
+}
+
+/// What `qa list` shows.
+#[derive(Args)]
+pub struct QaListArgs {
+    /// Show at most this many threads.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
+    /// Only open threads, as `status` counts them.
+    #[arg(long)]
+    pub open: bool,
+    /// Only the checks and threads of this QA run.
+    #[arg(long, value_name = "RUN")]
+    pub run: Option<String>,
 }
 
 #[derive(Subcommand)]

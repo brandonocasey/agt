@@ -194,20 +194,26 @@ pub(super) fn prompt(
     killed: &[&KilledFinding],
     locator: &mut Locator,
 ) -> String {
-    let mut out = format!("Review items for {key}\n");
-    let _ = writeln!(out, "\nThreads ({}):", threads.len());
-    if threads.is_empty() {
-        out.push_str("- none\n");
-    }
-    for thread in threads {
-        write_thread(&mut out, thread, locator);
-    }
+    let mut out = threads_prompt(&format!("Review items for {key}"), threads, locator);
     let _ = writeln!(out, "\nKilled findings ({}):", killed.len());
     if killed.is_empty() {
         out.push_str("- none\n");
     }
     for finding in killed {
         write_killed(&mut out, finding);
+    }
+    out
+}
+
+/// `title`, then the threads, as plain text.
+pub(super) fn threads_prompt(title: &str, threads: &[&Thread], locator: &mut Locator) -> String {
+    let mut out = format!("{title}\n");
+    let _ = writeln!(out, "\nThreads ({}):", threads.len());
+    if threads.is_empty() {
+        out.push_str("- none\n");
+    }
+    for thread in threads {
+        write_thread(&mut out, thread, locator);
     }
     out
 }

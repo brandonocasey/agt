@@ -895,3 +895,15 @@ fn retry_takes_pipeline_n_on_gitlab_like_the_pipeline_url() {
     );
     assert!(posts(&github).is_empty());
 }
+
+#[test]
+fn retry_dry_run_prints_the_request_and_sends_nothing() {
+    let env = Env::new();
+    let output = ci(&env, &["retry", GITHUB_RUN, "--all-jobs", "--dry-run"]);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let out: Value = serde_json::from_str(&output.stdout_text()).unwrap();
+    assert_eq!(out["dry_run"], true, "{out}");
+    let call = out["writes"][0]["call"].to_string();
+    assert!(call.contains("actions/runs/55/rerun"), "{call}");
+    assert!(posts(&env).is_empty(), "{:?}", posts(&env));
+}

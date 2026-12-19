@@ -85,9 +85,31 @@ fn current_issue_trackers(repo: &Repo) -> Option<Vec<crate::core::config::Tracke
     }
 }
 
+/// `push`: sends the queued changes of the configured trackers, or with `dry_run` shows the
+/// requests.
+fn push_queued(
+    store: &Store,
+    repo: &Repo,
+    filter: Option<&str>,
+    options: &push::Options,
+) -> Result<serde_json::Value> {
+    let config = Config::load_for_repo(repo)?;
+    let destinations = trackers::destinations(&config, repo, filter, false)?;
+    let sends = trackers::configured(&destinations, filter)?
+        .iter()
+        .any(|tracker| tracker.push_mode() != Mode::Off);
+    if !options.dry_run && sends {
+        auto::attach_pending(store, &destinations, filter)?;
+    }
+    push::run(store, &destinations, filter, options)
+}
+
 pub fn run(cli: Cli) -> Result<Output> {
     let repo = Repo::discover()?;
-    let preview = matches!(cli.command, Command::Push { dry_run: true, .. });
+    let preview = matches!(
+        cli.command,
+        Command::Push { dry_run: true, .. } | Command::Sync { dry_run: true }
+    );
     let store = Store::open_repo(Namespace::Issues, &repo, preview)?;
     let named = cli
         .tracker
@@ -105,20 +127,32 @@ pub fn run(cli: Cli) -> Result<Output> {
             crate::forge::auto::Offline::current(),
         )?;
     }
-    if matches!(cli.command, Command::Sync | Command::Push { .. }) {
+    if matches!(cli.command, Command::Sync { .. } | Command::Push { .. }) {
         crate::forge::auto::Offline::current().forbid("issue sync and push")?;
     }
     let publishes = matches!(
         &cli.command,
         Command::Create(_) | Command::Edit(_) | Command::Comment { private: false, .. }
     ) || matches!(&cli.command, Command::Link(args) if args.comment);
-    let _hierarchy_lock = if publishes || matches!(cli.command, Command::Delete { .. }) {
+    let _hierarchy_lock = if publishes || matches!(cli.command, Command::Delete { yes: true, .. }) {
         Some(store.publish_lock(store.root(), "hierarchy")?)
     } else {
         None
     };
     let mut value = match &cli.command {
-        Command::Sync => {
+        Command::Sync { dry_run: true } => {
+            let push = push_queued(
+                &store,
+                &repo,
+                filter,
+                &push::Options {
+                    dry_run: true,
+                    force: false,
+                },
+            )?;
+            serde_json::json!({ "dry_run": true, "push": push })
+        }
+        Command::Sync { dry_run: false } => {
             let config = Config::load_for_repo(&repo)?;
             let destinations = trackers::destinations(&config, &repo, filter, false)?;
             let synced = sync::run(&store, &destinations, filter)?;
@@ -190,26 +224,16 @@ pub fn run(cli: Cli) -> Result<Output> {
             local::create(&store, &destinations, filter, args)?
         }
         Command::Edit(args) => local::edit(&store, filter, args)?,
-        Command::Delete { key } => local::discard(&store, filter, key)?,
-        Command::Push { dry_run, force } => {
-            let config = Config::load_for_repo(&repo)?;
-            let destinations = trackers::destinations(&config, &repo, filter, false)?;
-            let sends = trackers::configured(&destinations, filter)?
-                .iter()
-                .any(|tracker| tracker.push_mode() != Mode::Off);
-            if !dry_run && sends {
-                auto::attach_pending(&store, &destinations, filter)?;
-            }
-            push::run(
-                &store,
-                &destinations,
-                filter,
-                &push::Options {
-                    dry_run: *dry_run,
-                    force: *force,
-                },
-            )?
-        }
+        Command::Delete { key, yes } => local::discard(&store, filter, key, *yes)?,
+        Command::Push { dry_run, force } => push_queued(
+            &store,
+            &repo,
+            filter,
+            &push::Options {
+                dry_run: *dry_run,
+                force: *force,
+            },
+        )?,
     };
     if publishes {
         auto::push_changed(

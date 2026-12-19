@@ -622,7 +622,12 @@ fn trust_remove_and_list() {
     let listed = json(&agt(&env, &env.repo, &["trust", "--list"]));
     assert_eq!(listed["trusted"][0]["current"], "missing");
     env.write_repo_config("[worktree.hooks]\ncreate = [\"touch ran\"]\n");
-    let removed = json(&agt(&env, &env.repo, &["trust", "--remove"]));
+    let plan = json(&agt(&env, &env.repo, &["trust", "remove"]));
+    assert_eq!(plan["plan"], true);
+    assert_eq!(plan["trusted"], true);
+    let listed = json(&agt(&env, &env.repo, &["trust", "--list"]));
+    assert_eq!(listed["trusted"].as_array().unwrap().len(), 1);
+    let removed = json(&agt(&env, &env.repo, &["trust", "--remove", "--yes"]));
     assert_eq!(removed["removed"], true);
     let listed = json(&agt(&env, &env.repo, &["trust", "--list"]));
     assert_eq!(listed["trusted"].as_array().unwrap().len(), 0);
@@ -760,4 +765,17 @@ fn port_outside_a_repository_says_the_directory_is_not_inside_a_git_work_tree() 
         error_message(&String::from_utf8(output.stderr).unwrap()),
         format!("{} is not inside a git work tree", outside.display())
     );
+}
+
+#[test]
+fn trust_remove_prints_a_plan_until_yes() {
+    let env = repo();
+    env.write_repo_config("[worktree.hooks]\ncreate = [\"touch ran\"]\n");
+    json(&agt(&env, &env.repo, &["trust"]));
+    let plan = json(&agt(&env, &env.repo, &["trust", "remove"]));
+    assert_eq!(plan["plan"], true, "{plan}");
+    let listed = json(&agt(&env, &env.repo, &["trust", "list"]));
+    assert_eq!(listed["count"], 1, "{listed}");
+    let removed = json(&agt(&env, &env.repo, &["trust", "remove", "--yes"]));
+    assert_eq!(removed["removed"], true, "{removed}");
 }

@@ -15,7 +15,7 @@ use super::port;
 use crate::core::config::{Config, repo_file};
 use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::core::local::{read_json, update_json};
-use crate::core::output::Output;
+use crate::core::output::{self, Output};
 use crate::git::Repo;
 
 #[derive(Args)]
@@ -27,6 +27,9 @@ pub struct Cli {
     /// Same as `trust remove`.
     #[arg(long, hide = true, conflicts_with = "list")]
     remove: bool,
+    /// Same as `trust remove --yes`.
+    #[arg(long, hide = true, requires = "remove")]
+    yes: bool,
     /// Same as `trust list`.
     #[arg(long, hide = true, conflicts_with = "path")]
     list: bool,
@@ -47,23 +50,31 @@ enum Sub {
         /// Any checkout of the repository, or a worktree's branch; default: the current directory.
         #[arg(value_name = "BRANCH|PATH")]
         path: Option<PathBuf>,
+        /// Confirm. Without it, print the plan and change nothing.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
 type Trusted = BTreeMap<String, String>;
 
 pub fn run(cli: Cli) -> Result<Output> {
-    let (path, remove) = match cli.command {
+    let (path, remove, yes) = match cli.command {
         Some(Sub::List { limit }) => return list(limit),
-        Some(Sub::Remove { path }) => (path, true),
+        Some(Sub::Remove { path, yes }) => (path, true, yes),
         None if cli.list => return list(None),
-        None => (cli.path, cli.remove),
+        None => (cli.path, cli.remove, cli.yes),
     };
     let dir = dir_or_cwd(path)?;
     let main = main_checkout(&Repo::at(&toplevel(&dir)?))?.path;
     let file = repo_file(&main);
     if remove {
         let key = key(&main);
+        if !yes {
+            let trusted = load(&store()?)?.contains_key(&key);
+            let plan = json!({"file": key, "trusted": trusted});
+            return Ok(Output::Json(output::plan(plan, "forget the trust")));
+        }
         let removed = update(|trusted| trusted.remove(&key).is_some())?;
         return Ok(Output::Json(json!({"file": key, "removed": removed})));
     }

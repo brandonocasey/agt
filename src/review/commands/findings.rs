@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::core::error::{Error, Result, fail, usage};
 use crate::core::harness::Identity;
+use crate::core::output;
 use crate::core::text::{cut, short};
 use crate::forge;
 use crate::review::cli::{AuthorArgs, CommentArgs, ReplyArgs, ResolveArgs};
@@ -266,13 +267,13 @@ pub(super) fn author(
 
 /// Moves a surviving finding to its pass's killed list. A locked pass allows this: the lock
 /// freezes what reviewers reported, not the verdict.
-pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
+pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str, confirmed: bool) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
         return Err(Error::not_found(format!("finding {id}")));
     }
     let reason = limited(reason.to_owned(), "--reason")?;
-    let killed = ctx.update(&scope, |target, now| {
+    let killed = ctx.update_or_plan(&scope, confirmed, |target, now| {
         let index = target
             .threads
             .iter()
@@ -318,7 +319,11 @@ pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str) -> Result<Value> {
         pass.major_found = major;
         Ok(killed)
     })?;
-    Ok(json!({ "target": scope.key, "id": id, "killed": killed }))
+    let result = json!({ "target": scope.key, "id": id, "killed": killed });
+    if !confirmed {
+        return Ok(output::plan(result, "kill the finding"));
+    }
+    Ok(result)
 }
 
 /// One reviewer finding as `pass end --findings` reads it; see README "Finding input".
@@ -671,6 +676,20 @@ pub(super) fn link_review(ctx: &Ctx, issue: &str, key: &str) -> Result<()> {
 }
 
 /// `qa` is set for `agt qa reply`: the comment is QA's.
+/// Who writes a reply or a resolve: the QA author for `qa` commands, else the review author.
+fn speaker(
+    args: &AuthorArgs,
+    target: &Target,
+    default: Option<Author>,
+    qa: bool,
+) -> Result<Author> {
+    if qa {
+        qa_author(args, target, default, None)
+    } else {
+        author(args, target, default, Workflow::Review)
+    }
+}
+
 pub(super) fn reply(ctx: &Ctx, args: &ReplyArgs, qa: bool) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
@@ -679,11 +698,7 @@ pub(super) fn reply(ctx: &Ctx, args: &ReplyArgs, qa: bool) -> Result<Value> {
     let body = read_body(&args.body, "--body")?;
     let default = ctx.default_author()?;
     let thread = ctx.update(&scope, |target, now| {
-        let author = if qa {
-            qa_author(&args.author, target, default, None)?
-        } else {
-            author(&args.author, target, default, Workflow::Review)?
-        };
+        let author = speaker(&args.author, target, default, qa)?;
         let thread = find_thread_mut(target, &args.id)?;
         let mut comment = local_comment(&thread.id, &thread.comments, author, body, now);
         comment.local = args.local;
@@ -711,7 +726,7 @@ fn fixed_reply(sha: &str, subject: &str, review: Option<&Review>) -> String {
     }
 }
 
-pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
+pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs, qa: bool) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
         return Err(Error::not_found(format!("thread {}", args.ids[0])));
@@ -795,20 +810,21 @@ pub(super) fn resolve(ctx: &Ctx, args: &ResolveArgs) -> Result<Value> {
     };
     let threads = ctx.update(&scope, |target, now| {
         let author = match reply {
-            Some(_) => Some(author(&args.author, target, default, Workflow::Review)?),
+            Some(_) => Some(speaker(&args.author, target, default, qa)?),
             None => None,
         };
         let mut changed = Vec::new();
         for id in &args.ids {
             let thread = find_thread_mut(target, id)?;
             if let (Some(body), Some(author)) = (&reply, &author) {
-                let comment = local_comment(
+                let mut comment = local_comment(
                     &thread.id,
                     &thread.comments,
                     author.clone(),
                     body.clone(),
                     now,
                 );
+                comment.qa = qa;
                 thread.comments.push(comment);
             }
             if triage.is_some() {

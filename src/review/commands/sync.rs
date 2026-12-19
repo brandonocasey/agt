@@ -17,6 +17,7 @@ use crate::forge::service::{self, ReviewService, ReviewSubject};
 use crate::forge::{self, Fetched};
 use crate::forge::{anchors, hosts};
 use crate::git::Repo;
+use crate::review::cli::SyncArgs;
 use crate::store::model::{Anchor, Forge, Review, ReviewState, Side, Target, TargetKind};
 use crate::store::sidecars::Account;
 
@@ -382,8 +383,8 @@ impl Plan {
 }
 
 /// `agt review sync`: see [`all::run`].
-pub(super) fn sync_command(ctx: &Ctx, pr: Option<&str>, remote: Option<&str>) -> Result<Value> {
-    all::run(ctx, pr, remote)
+pub(super) fn sync_command(ctx: &Ctx, args: &SyncArgs) -> Result<Value> {
+    all::run(ctx, args)
 }
 
 pub(super) fn sync(ctx: &Ctx, pr: Option<&str>, remote: Option<&str>) -> Result<Value> {

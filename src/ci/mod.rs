@@ -24,6 +24,7 @@ use crate::core::duration;
 use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
+use crate::forge::transport::preview;
 use crate::store::model::Forge;
 
 use api::Project;
@@ -263,6 +264,9 @@ enum Command {
         /// Default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
+        /// Print the requests it would send and send nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -363,14 +367,23 @@ pub fn run(cli: Cli) -> Result<Output> {
             all,
             failed,
             remote,
+            dry_run,
         } => {
             let at = job::locate(&target, remote.as_deref())?;
+            if dry_run {
+                preview::start();
+            }
             let scope = match (all, failed) {
                 (true, _) => job::Scope::All,
                 (_, true) => job::Scope::Failed,
                 _ => job::Scope::Default,
             };
-            return Ok(Output::Json(job::retry(&at, scope)?));
+            let retried = job::retry(&at, scope);
+            return Ok(Output::Json(if dry_run {
+                preview::report(retried)?
+            } else {
+                retried?
+            }));
         }
     };
     Ok(Output::Exit(code))

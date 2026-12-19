@@ -51,10 +51,12 @@ fn edit_rewrites_an_unposted_comment_from_text_or_stdin() {
 }
 
 #[test]
-fn delete_without_yes_removes_nothing() {
+fn delete_without_yes_prints_a_plan_and_removes_nothing() {
     let env = thread_with_a_reply();
-    let error = env.usage_fail_with(&["delete", "h1/c2"], None);
-    assert!(error.contains("needs --yes"), "{error}");
+    let plan = env.run(&["delete", "h1/c2"]);
+    assert_eq!(plan["plan"], true, "{plan}");
+    assert_eq!(plan["thread_removed"], false, "{plan}");
+    assert!(plan.get("deleted").is_none(), "{plan}");
     assert_eq!(bodies(&env), ["Opening.", "Answer."]);
 }
 

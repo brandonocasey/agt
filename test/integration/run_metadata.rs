@@ -957,7 +957,7 @@ fn review_run_is_optional_when_the_target_has_one_open_run() {
     assert_eq!(ended["id"], pass.as_str());
     assert_eq!(ended["run"], run.as_str());
     let second = env.run(&["pass", "start", "--run", &run, "--kind", "fix-check"]);
-    let aborted = env.run(&["pass", "abort"]);
+    let aborted = env.run(&["pass", "abort", "--yes"]);
     assert_eq!(aborted["aborted"], second["pass"]["id"]);
     let end = env.run(&["run", "end"]);
     assert_eq!(end["id"], run.as_str());
@@ -968,7 +968,7 @@ fn review_run_is_optional_when_the_target_has_one_open_run() {
     for args in [
         vec!["run", "end"],
         vec!["pass", "end", "--pass", "c1p0"],
-        vec!["pass", "abort"],
+        vec!["pass", "abort", "--yes"],
     ] {
         let error = env.usage_fail(&args);
         assert!(error.contains("--run is needed"), "{error}");

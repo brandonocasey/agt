@@ -9,6 +9,10 @@ const BASE: &str = "0 ok, 2 bad command line, 6 error";
 /// One example per command (a hybrid command, such as `cleanup`, has its own). The command path
 /// is the key, without `agt`.
 const EXAMPLES: &[(&str, &str)] = &[
+    (
+        "review run start",
+        "agt review run start --reviewers reviewers.json",
+    ),
     ("review run end", "agt review run end --usage usage.json"),
     (
         "review pass start",
@@ -41,6 +45,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("review show", "agt review show h1"),
     ("review status", "agt review status"),
     ("review sync", "agt review sync --pr 12"),
+    ("review approve", "agt review approve --dry-run"),
     ("review publish", "agt review publish --dry-run"),
     ("qa run start", "agt qa run start --env os=macos"),
     ("qa run end", "agt qa run end"),
@@ -62,7 +67,9 @@ const EXAMPLES: &[(&str, &str)] = &[
         "agt qa edit h1/c1 --body 'Reproduced on Safari 19'",
     ),
     ("qa delete", "agt qa delete h1/c1 --yes"),
-    ("qa list", "agt qa list --limit 20"),
+    ("qa resolve", "agt qa resolve h1 --fixed abc1234"),
+    ("qa sync", "agt qa sync --dry-run"),
+    ("qa list", "agt qa list --open --limit 20"),
     ("qa show", "agt qa show qa-7k2m"),
     ("qa status", "agt qa status"),
     ("qa approve", "agt qa approve"),
@@ -205,6 +212,7 @@ const UNUSED: &[(&str, &[&str])] = &[
     ("worktree trust", &["given"]),
     ("worktree backups", &["given"]),
     ("review sync", &["target", "range", "default_branch"]),
+    ("qa sync", &["target", "range", "default_branch"]),
 ];
 
 /// The leaf commands that print a text form for `--format` and `--json`. Every other leaf always

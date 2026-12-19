@@ -124,7 +124,7 @@ pub(super) fn run(
         )));
     }
     Ok(Output::Json(if section == Section::Qa {
-        qa::status(ctx, head)?
+        qa::status(ctx, head, full)?
     } else {
         let mut status = status(ctx, head)?;
         if full {
@@ -259,6 +259,26 @@ pub(super) fn extend(status: &mut Value, ctx: &Ctx, target: Option<&Target>, his
         .collect();
     status["tested_head"] = json!(tested_head);
     status["fixed"] = fixed(ctx, target);
+}
+
+/// Adds `commits`: every commit of `history` with whether a check covers it.
+pub(super) fn add_commits(status: &mut Value, history: &[LogEntry]) {
+    let untested: HashSet<&str> = status["untested_commits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|commit| commit["sha"].as_str())
+        .collect();
+    status["commits"] = history
+        .iter()
+        .map(|entry| {
+            json!({
+                "sha": entry.sha,
+                "subject": entry.subject,
+                "tested": !untested.contains(entry.sha.as_str()),
+            })
+        })
+        .collect();
 }
 
 fn short(sha: &str) -> &str {

@@ -87,7 +87,7 @@ fn issue_delete_and_its_old_name_discard_both_drop_an_issue() {
     for verb in ["delete", "discard"] {
         let made = json(&env, &["issue", "create", "--title", "t"]);
         let key = made["key"].as_str().unwrap();
-        let gone = json(&env, &["issue", verb, key]);
+        let gone = json(&env, &["issue", verb, key, "--yes"]);
         assert_eq!(gone["discarded"]["issue"], true, "{verb}");
     }
     assert_list(&json(&env, &["issue", "list"]), "issues", 0);

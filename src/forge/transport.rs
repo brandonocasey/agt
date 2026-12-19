@@ -4,6 +4,7 @@
 mod api;
 mod cli;
 mod pagination;
+pub mod preview;
 #[cfg(test)]
 pub mod scripted;
 mod status;

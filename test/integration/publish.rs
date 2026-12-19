@@ -35,7 +35,14 @@ fn publish_stays_local_while_push_is_off() {
     assert_eq!(kept["posted"], json!([]));
     assert!(kept["kept_local"].as_str().unwrap().contains("push is off"));
     env.run(&["resolve", &setup.finding(1), "--stale"]);
-    env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &setup.finding(2),
+        "--reason",
+        "x",
+    ]);
     let output = env.exec(&["publish", "--pr", "42", "--approve"], None, &[]);
     assert!(output.status.success(), "{}", output.stderr_text());
     let approved: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -880,7 +887,14 @@ fn github_approve_review_claimed_by_sync_is_not_sent_again() {
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
     env.run(&["resolve", &setup.finding(1), "--stale"]);
-    env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &setup.finding(2),
+        "--reason",
+        "x",
+    ]);
     let mut remote = Remote::by("alice");
     svc.sync(&setup, &remote);
     env.pull(&["sync", "--pr", "42"]);
@@ -914,7 +928,14 @@ fn own_github_formal_approval_posts_a_comment_review() {
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
     env.run(&["resolve", &setup.finding(1), "--stale"]);
-    env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &setup.finding(2),
+        "--reason",
+        "x",
+    ]);
     svc.link(&setup);
     let id = env.approve("42", &[]);
     let comments = svc.call(Call::PostNote);
@@ -1548,7 +1569,14 @@ fn approved(svc: &Gitlab, kill_f2: bool, formal: bool) -> (Setup, String) {
     let env = &setup.env;
     env.run(&["resolve", &setup.finding(1), "--stale"]);
     if kill_f2 {
-        env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+        env.run(&[
+            "finding",
+            "kill",
+            "--yes",
+            &setup.finding(2),
+            "--reason",
+            "x",
+        ]);
     }
     svc.sync(&setup, &Remote::new());
     env.pull(&["sync", "--pr", "3"]);
@@ -1834,6 +1862,19 @@ fn a_pending_formal_approval_waits_for_only_to_name_it() {
     assert_eq!(approves(&dry), 0, "{dry}");
     let dry = env.run(&["publish", "--pr", "3", "--only", &id, "--dry-run"]);
     assert_eq!(approves(&dry), 1, "{dry}");
+}
+
+#[test]
+fn approve_is_publish_approve() {
+    let svc = Gitlab::new();
+    let (setup, id) = approved(&svc, true, false);
+    let env = &setup.env;
+    let via_publish = env.run(&["publish", "--pr", "3", "--approve", "--formal", "--dry-run"]);
+    let via_approve = env.run(&["approve", "--pr", "3", "--formal", "--dry-run"]);
+    assert_eq!(via_approve, via_publish);
+    assert_eq!(env.approval(), id, "the same head reuses its approval");
+    let refused = env.usage_fail(&["publish", "--pr", "3", "--formal", "--dry-run"]);
+    assert!(refused.contains("need --approve"), "{refused}");
 }
 
 // Forgejo
@@ -2131,7 +2172,14 @@ fn forgejo_approve_review_claimed_by_sync_is_not_sent_again() {
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
     env.run(&["resolve", &setup.finding(1), "--stale"]);
-    env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &setup.finding(2),
+        "--reason",
+        "x",
+    ]);
     let mut remote = Remote::by("alice");
     svc.sync(&setup, &remote);
     env.pull(&["sync", "--pr", "5"]);
@@ -2172,7 +2220,14 @@ fn own_forgejo_formal_approval_posts_a_comment_review() {
     let setup = Setup::reviewed(svc.origin());
     let env = &setup.env;
     env.run(&["resolve", &setup.finding(1), "--stale"]);
-    env.run(&["finding", "kill", &setup.finding(2), "--reason", "x"]);
+    env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &setup.finding(2),
+        "--reason",
+        "x",
+    ]);
     svc.link(&setup);
     let id = env.approve("5", &[]);
     let comments = svc.call(Call::PostNote);

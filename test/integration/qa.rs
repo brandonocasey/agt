@@ -196,8 +196,8 @@ fn qa_comments_are_edited_and_deleted_and_stay_qa() {
         .clone();
     assert_eq!(edited["comments"][1]["body"], "Yes, at 60.");
     assert_eq!(edited["comments"][1]["qa"], true);
-    let refused = qa_usage_fail(&env, &["delete", &format!("{id}/c2")]);
-    assert!(refused.contains("needs --yes"), "{refused}");
+    let plan = qa(&env, &["delete", &format!("{id}/c2")]);
+    assert_eq!(plan["plan"], true, "{plan}");
     let deleted = qa(&env, &["delete", "--yes", &format!("{id}/c2")]);
     assert_eq!(deleted["thread_removed"], false);
     let deleted = qa(&env, &["delete", "--force", &format!("{id}/c1")]);
@@ -1027,4 +1027,113 @@ fn published_text_is_short_and_actionable_findings_are_threads() {
         ),
         "{summary}"
     );
+}
+
+/// A QA run with a failing check and a bug found by it; returns the run and the thread ids.
+fn run_with_a_finding(env: &Env) -> (String, String) {
+    let run = start(env, &[]);
+    let k1 = check(env, &run, "login", "fail", &[]);
+    let found = qa(
+        env,
+        &[
+            "finding",
+            "--check",
+            &k1,
+            "--type",
+            "bug",
+            "--severity",
+            "low",
+            "--body",
+            "No error",
+        ],
+    );
+    (run, found["id"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn qa_resolve_resolves_a_qa_thread_with_a_qa_reply() {
+    let env = changed_branch();
+    let (_, thread) = run_with_a_finding(&env);
+    let resolved = qa(
+        &env,
+        &["resolve", &thread, "--rejected", "works as designed"],
+    );
+    assert_eq!(resolved["thread"]["resolved"], true, "{resolved}");
+    let reply = resolved["thread"]["comments"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(reply["qa"], true, "{reply}");
+    let refused = qa_usage_fail(
+        &env,
+        &[
+            "resolve",
+            &thread,
+            "--answered",
+            "--reviewer",
+            "rv-aaaa.c1p0.r1",
+        ],
+    );
+    assert!(refused.contains("--reviewer"), "{refused}");
+}
+
+#[test]
+fn qa_list_filters_by_open_and_run() {
+    let env = changed_branch();
+    let (first, thread) = run_with_a_finding(&env);
+    let second = start(&env, &[]);
+    check(&env, &second, "logout", "pass", &[]);
+    let by_run = qa(&env, &["list", "--run", &second]);
+    assert_eq!(by_run["runs"].as_array().unwrap().len(), 1, "{by_run}");
+    assert_eq!(by_run["checks"].as_array().unwrap().len(), 1, "{by_run}");
+    assert_eq!(by_run["count"], 0, "{by_run}");
+    let first_run = qa(&env, &["list", "--run", &first]);
+    assert_eq!(first_run["count"], 1, "{first_run}");
+    assert_eq!(qa(&env, &["list", "--open"])["count"], 1);
+    qa(&env, &["resolve", &thread, "--answered"]);
+    assert_eq!(qa(&env, &["list", "--open"])["count"], 0);
+    assert_eq!(qa(&env, &["list"])["count"], 1);
+    let missing = qa_fail(&env, &["list", "--run", "qa-zzzz"]);
+    assert!(missing.contains("qa-zzzz"), "{missing}");
+}
+
+#[test]
+fn qa_list_prints_text_when_asked() {
+    let env = changed_branch();
+    run_with_a_finding(&env);
+    let output = exec(&env, &["--format", "text", "list"]);
+    let text = output.stdout_text();
+    assert!(text.contains("QA checks for"), "{text}");
+    assert!(text.contains("login"), "{text}");
+    assert!(text.contains("QA threads for"), "{text}");
+}
+
+#[test]
+fn qa_status_full_adds_commits_and_runs() {
+    let env = changed_branch();
+    run_with_a_finding(&env);
+    let brief = qa(&env, &["status"]);
+    assert!(brief.get("commits").is_none(), "{brief}");
+    let full = qa(&env, &["status", "--full"]);
+    assert_eq!(full["commits"][0]["subject"], "change", "{full}");
+    assert_eq!(full["commits"][0]["tested"], true, "{full}");
+    assert_eq!(full["qa_runs"].as_array().unwrap().len(), 1, "{full}");
+}
+
+#[test]
+fn qa_status_sync_is_refused_offline_and_needs_a_sync_for_pr() {
+    let env = changed_branch();
+    let refused = qa_fail(&env, &["status", "--sync"]);
+    assert!(refused.contains("offline"), "{refused}");
+    qa_usage_fail(&env, &["status", "--pr", "12"]);
+}
+
+#[test]
+fn qa_sync_dry_run_pulls_nothing_and_writes_nothing() {
+    let env = Env::with_branch();
+    let out = qa(&env, &["sync", "--dry-run"]);
+    assert_eq!(out["dry_run"], true, "{out}");
+    assert_eq!(out["push"]["published"], serde_json::json!([]), "{out}");
 }

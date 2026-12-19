@@ -319,7 +319,10 @@ fn finding_kill_refuses_a_finding_that_names_an_issue() {
     );
     let id = format!("{run}.c1p0.r1.f1");
     let before = env.run(&["list"]);
-    let error = env.fail(&["finding", "kill", &id, "--reason", "not real"], None);
+    let error = env.fail(
+        &["finding", "kill", "--yes", &id, "--reason", "not real"],
+        None,
+    );
     assert!(
         error.contains(&format!(
             "finding {id}: a killed finding is never posted, so it takes no issue"

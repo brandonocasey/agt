@@ -91,3 +91,33 @@ fn sync_help_says_plain_sync_refreshes_every_review_and_remote_limits_it() {
         "{help}"
     );
 }
+
+#[test]
+fn review_sync_dry_run_pulls_nothing_and_prints_the_publish() {
+    let svc = Github::new();
+    let setup = Setup::reviewed(svc.origin());
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"off\"\n");
+    svc.link(&setup);
+    env.write_config("[sync]\npush = \"manual\"\n");
+    for finding in [setup.finding(1), setup.finding(2)] {
+        env.run(&["resolve", &finding, "--stale"]);
+    }
+    let report = env.run(&["sync", "--dry-run"]);
+    assert_eq!(report["dry_run"], true, "{report}");
+    assert_eq!(report["synced"].as_array().unwrap().len(), 0, "{report}");
+    assert_eq!(report["push"]["published"][0]["dry_run"], true, "{report}");
+    assert!(
+        !report["push"]["published"][0]["writes"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{report}"
+    );
+    let writes: Vec<String> = env
+        .forge_calls()
+        .into_iter()
+        .filter(|call| call.contains("--method") && !call.contains("--method GET"))
+        .collect();
+    assert!(writes.is_empty(), "a dry run sends nothing: {writes:?}");
+}
