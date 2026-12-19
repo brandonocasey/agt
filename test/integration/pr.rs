@@ -2255,3 +2255,204 @@ fn github_upload_looks_the_repository_up_once_for_many_images() {
         .count();
     assert_eq!(lookups, 1, "{:?}", env.forge_calls());
 }
+
+/// Whether any call the fake forge saw was a write.
+fn wrote(env: &Env) -> bool {
+    env.forge_calls().iter().any(|call| {
+        (call.contains("--method") && !call.contains("--method GET")) || call.contains("mutation")
+    })
+}
+
+#[test]
+fn create_dry_run_prints_the_request_and_sends_nothing() {
+    let env = github();
+    gh_list(&env, "feat", &[]);
+    let out = ok(
+        &env,
+        &["create", "--title", "T", "--body", "B", "--dry-run"],
+    );
+    assert_eq!(out["dry_run"], true, "{out}");
+    let write = &out["writes"][0];
+    assert!(
+        write["call"].to_string().contains("repos/o/r/pulls"),
+        "{out}"
+    );
+    assert_eq!(
+        write["input"],
+        json!({"title": "T", "body": "B", "head": "feat", "base": "main", "draft": false})
+    );
+    assert!(!wrote(&env), "{:?}", env.forge_calls());
+}
+
+#[test]
+fn create_dry_run_still_refuses_a_branch_that_has_a_pr() {
+    let env = github();
+    gh_list(&env, "feat", &[node(5, &json!({}))]);
+    err(&env, &["create", "--title", "T", "--dry-run"]);
+    assert!(!wrote(&env));
+}
+
+#[test]
+fn merge_dry_run_checks_the_head_guard_and_sends_nothing() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    let out = ok(
+        &env,
+        &[
+            "merge",
+            "7",
+            "--sha",
+            SHA,
+            "--method",
+            "squash",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(
+        out["writes"][0]["input"],
+        json!({"sha": SHA, "merge_method": "squash"})
+    );
+    assert!(!wrote(&env));
+    err(
+        &env,
+        &["merge", "7", "--sha", "fedcba9876543210", "--dry-run"],
+    );
+}
+
+#[test]
+fn edit_dry_run_lists_each_request_it_would_send() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    let out = ok(
+        &env,
+        &["edit", "7", "--title", "New", "--draft", "--dry-run"],
+    );
+    let writes = out["writes"].as_array().unwrap();
+    assert_eq!(writes.len(), 2, "{out}");
+    assert_eq!(writes[0]["input"], json!({"title": "New"}));
+    assert!(!wrote(&env));
+}
+
+#[test]
+fn auto_merge_off_dry_run_records_no_paused_method() {
+    let env = github();
+    gh_view(
+        &env,
+        7,
+        &json!({"autoMergeRequest": {"mergeMethod": "REBASE"}}),
+    );
+    let out = ok(&env, &["auto-merge", "off", "7", "--dry-run"]);
+    assert_eq!(out["dry_run"], true, "{out}");
+    assert_eq!(out["writes"].as_array().unwrap().len(), 1, "{out}");
+    assert!(!env.path("state/agents/pr/auto-merge.json").exists());
+    assert!(!wrote(&env));
+}
+
+/// Whether a call after the first `from` the fake forge saw was a write sent with `-X`, as
+/// `glab` and `tea` send them.
+fn wrote_with_x(env: &Env, from: usize) -> bool {
+    env.forge_calls()
+        .iter()
+        .skip(from)
+        .any(|call| call.contains("-X ") && !call.contains("-X GET"))
+}
+
+#[test]
+fn upload_dry_run_sends_no_upload_request() {
+    let env = gitlab();
+    env.write("a.png", "png");
+    let out = ok(&env, &["upload", "a.png", "--dry-run"]);
+    assert_eq!(out["dry_run"], true, "{out}");
+    assert!(
+        out["writes"][0]["call"]
+            .to_string()
+            .contains("projects/g%2Fp/uploads"),
+        "{out}"
+    );
+    assert!(!wrote_with_x(&env, 0), "{:?}", env.forge_calls());
+    let env = github();
+    env.write("a.png", "png");
+    env.respond(&["api", "--method", "GET", "repos/o/r"], r#"{"id": 42}"#);
+    let out = ok(&env, &["upload", "a.png", "--dry-run"]);
+    assert_eq!(out["dry_run"], true, "{out}");
+    assert!(!wrote(&env), "{:?}", env.forge_calls());
+}
+
+#[test]
+fn forgejo_upload_dry_run_is_still_refused() {
+    let env = forgejo();
+    env.write("a.png", "png");
+    let message = err(&env, &["upload", "a.png", "--dry-run"]);
+    assert!(
+        message.contains("Forgejo can attach an image only to"),
+        "{message}"
+    );
+}
+
+#[test]
+fn gitlab_auto_merge_on_dry_run_records_and_sends_nothing() {
+    let env = gitlab();
+    let mr = format!("{GL_MRS}/3");
+    let mr_state = |auto: bool| {
+        gl_mr(
+            &json!({"draft": false, "merge_when_pipeline_succeeds": auto, "detailed_merge_status": "mergeable"}),
+        )
+    };
+    gl_get(&env, &mr, &mr_state(true));
+    env.respond_nth(&["api", "-X", "GET", &mr], 2, &mr_state(false));
+    env.fail_call_with(
+        &[
+            "api",
+            "-X",
+            "GET",
+            "projects/g%2Fp/merge_trains/merge_requests/3",
+        ],
+        "glab: 404 Not Found (HTTP 404)",
+    );
+    env.respond(&["api", "-X", "POST", GL_CANCEL], "{}");
+    ok(&env, &["auto-merge", "off", "3"]);
+    let record = std::fs::read_to_string(env.path("state/agents/pr/auto-merge.json")).unwrap();
+    env.reset_calls();
+    let before = env.forge_calls().len();
+    gl_get(&env, &mr, &mr_state(false));
+    let out = ok(&env, &["auto-merge", "on", "3", "--dry-run"]);
+    assert_eq!(out["dry_run"], true, "{out}");
+    assert_eq!(out["writes"].as_array().unwrap().len(), 1, "{out}");
+    assert!(!wrote_with_x(&env, before), "{:?}", env.forge_calls());
+    assert_eq!(
+        std::fs::read_to_string(env.path("state/agents/pr/auto-merge.json")).unwrap(),
+        record
+    );
+}
+
+#[test]
+fn forgejo_auto_merge_on_dry_run_records_and_sends_nothing() {
+    let env = forgejo();
+    fj_view(&env, 7, &json!({}));
+    fj_merge_route(&env);
+    ok(
+        &env,
+        &["merge", "7", "--sha", SHA, "--method", "squash", "--auto"],
+    );
+    let delete = tea_bodyless("DELETE", &format!("{FJ_PULLS}/7/merge"));
+    env.respond(&strs(&delete), "");
+    ok(&env, &["auto-merge", "off", "7"]);
+    let record = fj_record(&env);
+    env.reset_calls();
+    let before = env.forge_calls().len();
+    let out = ok(&env, &["auto-merge", "on", "7", "--dry-run"]);
+    assert_eq!(out["dry_run"], true, "{out}");
+    assert_eq!(out["writes"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(out["writes"][0]["input"]["Do"], "squash", "{out}");
+    assert!(!wrote_with_x(&env, before), "{:?}", env.forge_calls());
+    assert_eq!(fj_record(&env), record);
+}
+
+#[test]
+fn a_dry_run_is_refused_with_local() {
+    let env = github();
+    usage_err(
+        &env,
+        &["--local", "merge", "feat", "--sha", SHA, "--dry-run"],
+    );
+}

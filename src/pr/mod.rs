@@ -31,6 +31,7 @@ use crate::core::shape;
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
 use crate::forge::parse_pr;
+use crate::forge::transport::preview;
 use crate::git::Repo;
 use crate::store::model::{Forge, ReviewState};
 
@@ -83,6 +84,33 @@ pub enum State {
     All,
 }
 
+/// The flags of `create`.
+#[derive(Args)]
+struct CreateArgs {
+    /// The PR/MR title.
+    #[arg(long)]
+    title: String,
+    /// The body; `-` reads stdin.
+    #[arg(long, default_value = "")]
+    body: String,
+    /// Target branch; default: the repository's default branch.
+    #[arg(long)]
+    base: Option<String>,
+    /// Open it as a draft.
+    #[arg(long)]
+    draft: bool,
+    #[command(flatten)]
+    preview: DryRun,
+}
+
+/// The dry run of a command that writes to the forge.
+#[derive(Args)]
+struct DryRun {
+    /// Print the requests it would send and send nothing. Checks that read the host still run.
+    #[arg(long)]
+    dry_run: bool,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Switch {
     On,
@@ -126,20 +154,7 @@ enum Command {
     },
     /// Open a PR/MR for the current branch, which must be pushed. Fails, printing it, when one
     /// is open already.
-    Create {
-        /// The PR/MR title.
-        #[arg(long)]
-        title: String,
-        /// The body; `-` reads stdin.
-        #[arg(long, default_value = "")]
-        body: String,
-        /// Target branch; default: the repository's default branch.
-        #[arg(long)]
-        base: Option<String>,
-        /// Open it as a draft.
-        #[arg(long)]
-        draft: bool,
-    },
+    Create(CreateArgs),
     #[command(alias = "update")]
     /// Change a PR/MR's title, body, labels, draft state or base branch; prints it afterwards.
     Edit {
@@ -164,6 +179,8 @@ enum Command {
         /// Convert to a draft; `--draft=false` marks it ready for review.
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", value_name = "BOOL")]
         draft: Option<bool>,
+        #[command(flatten)]
+        preview: DryRun,
     },
     /// Host images on the forge and print JSON with each one's `file`, `url` and `markdown`;
     /// paste the Markdown into the body of `create` or `edit`.
@@ -175,6 +192,8 @@ enum Command {
         /// An image file to host.
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
+        #[command(flatten)]
+        preview: DryRun,
     },
     /// Merge only while the head is --sha (the forge enforces it too). Never deletes the branch
     /// or bypasses protections.
@@ -207,6 +226,8 @@ enum Command {
         /// Merge when checks pass instead of now.
         #[arg(long)]
         auto: bool,
+        #[command(flatten)]
+        preview: DryRun,
     },
     /// Pause or restore auto-merge. `off` records the method it disables; `on` re-enables it
     /// with the same method (state: `agents/pr/auto-merge.json`). A queued PR/MR is refused.
@@ -224,7 +245,22 @@ enum Command {
         /// For `on`: the head to merge; default: the current head.
         #[arg(long)]
         sha: Option<String>,
+        #[command(flatten)]
+        preview: DryRun,
     },
+}
+
+impl Command {
+    fn dry_run(&self) -> bool {
+        match self {
+            Self::Create(CreateArgs { preview, .. })
+            | Self::Edit { preview, .. }
+            | Self::Upload { preview, .. }
+            | Self::Merge { preview, .. }
+            | Self::AutoMerge { preview, .. } => preview.dry_run,
+            Self::Show { .. } | Self::List { .. } => false,
+        }
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -358,7 +394,7 @@ fn provider<'a>(repo: &'a Repo, cli: &Cli, gates: &'a dyn Gates) -> Result<Box<d
         | Command::Merge { number, .. }
         | Command::AutoMerge { number, .. } => Some(number.as_str()),
         Command::Show { number, .. } => number.as_deref(),
-        Command::List { .. } | Command::Create { .. } | Command::Upload { .. } => None,
+        Command::List { .. } | Command::Create(_) | Command::Upload { .. } => None,
     };
     let pr_ref = given.map(parse_pr).transpose()?;
     let remote = Remote::connect(repo, &config, cli.remote.as_deref(), pr_ref.as_ref())?;
@@ -409,6 +445,12 @@ pub fn run(cli: Cli, gates: &dyn Gates) -> Result<(Output, Option<String>)> {
     if !cli.local {
         Offline::current().forbid("agt pr")?;
     }
+    if cli.command.dry_run() {
+        if cli.local {
+            return usage("--dry-run previews forge requests; --local sends none");
+        }
+        preview::start();
+    }
     let repo = Repo::discover()?;
     let provider = provider(&repo, &cli, gates)?;
     let mut merged_text = None;
@@ -454,51 +496,8 @@ fn execute(
             let rows = found.iter().take(limit as usize).map(Pr::json).collect();
             Ok(Output::Json(shape::list("prs", rows)))
         }
-        Command::Create {
-            title,
-            body,
-            base,
-            draft,
-        } => {
-            provider.allow_write("agt pr create")?;
-            no_text(provider, "create")?;
-            let body = argument_or_stdin(&body, "body")?;
-            let branch = branch_of(repo, None)?;
-            if let Some(open) = provider
-                .list(&Filter {
-                    branch: Some(&branch),
-                    state: State::Open,
-                    mine: false,
-                })?
-                .into_iter()
-                .find(|pr| pr.same_repo)
-            {
-                output::print(Output::Json(open.json()))?;
-                return fail(format!(
-                    "branch {branch} already has {}: {}",
-                    open.forge_number(),
-                    open.url.as_deref().unwrap_or_default()
-                ));
-            }
-            let base = match base {
-                Some(base) => base,
-                None => {
-                    let full = repo.find_default_branch(None)?.ok_or_else(|| {
-                        Error::usage("cannot find the default branch; pass --base <branch>")
-                    })?;
-                    crate::git::branch_name(&full).to_owned()
-                }
-            };
-            let made = provider.create(&NewPr {
-                head: &branch,
-                base: &base,
-                title: &title,
-                body: &body,
-                draft,
-            })?;
-            shown(provider.view(&made)?)
-        }
-        Command::Upload { files } => {
+        Command::Create(args) => create(provider, repo, args),
+        Command::Upload { files, .. } => {
             no_text(provider, "upload")?;
             upload::run(provider, &files)
         }
@@ -510,6 +509,7 @@ fn execute(
             add_label,
             remove_label,
             draft,
+            ..
         } => {
             let changes = Changes {
                 title,
@@ -519,15 +519,16 @@ fn execute(
                 draft,
                 base,
             };
-            shown(update(provider, &given, changes)?)
+            update(provider, &given, changes)
         }
         Command::Merge {
             number: given,
             sha,
             method,
             auto,
+            ..
         } => {
-            provider.allow_write("agt pr merge")?;
+            writable(provider, "agt pr merge")?;
             let at = provider.at(&given)?;
             let current = provider.view(&at)?;
             guard(&current, &sha)?;
@@ -535,10 +536,14 @@ fn execute(
                 return fail(format!("{at} is a draft; mark it ready first"));
             }
             let outcome = if auto {
-                provider.enable_auto(&current, &current.head_sha, method)?
+                provider.enable_auto(&current, &current.head_sha, method)
             } else {
-                provider.merge(&current, &current.head_sha, method)?
+                provider.merge(&current, &current.head_sha, method)
             };
+            if preview::active() {
+                return previewed(outcome);
+            }
+            let outcome = outcome?;
             let after = provider.view(&at)?;
             if after.state == ReviewState::Merged {
                 *merged_text = Some(provider.merged_text(&current, &after));
@@ -549,15 +554,22 @@ fn execute(
             switch,
             number: given,
             sha,
+            ..
         } => {
-            provider.allow_write("agt pr auto-merge")?;
+            writable(provider, "agt pr auto-merge")?;
             let at = provider.at(&given)?;
             let current = provider.view(&at)?;
             not_queued(&current)?;
-            let (changed, outcome) = match switch {
-                Switch::Off => (pause(provider, &current, &at)?, Outcome::Done),
-                Switch::On => restore(provider, &current, &at, sha.as_deref())?,
+            let acted = match switch {
+                Switch::Off => {
+                    pause(provider, &current, &at).map(|changed| (changed, Outcome::Done))
+                }
+                Switch::On => restore(provider, &current, &at, sha.as_deref()),
             };
+            if preview::active() {
+                return previewed(acted);
+            }
+            let (changed, outcome) = acted?;
             let now = provider.view(&at)?;
             let on = now.auto_merge.is_some();
             let readable = now.auto_merge_known;
@@ -584,9 +596,60 @@ fn execute(
     }
 }
 
-/// Applies `changes` to the PR/MR `given` names and returns it as it reads afterwards.
-fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<Pr> {
-    provider.allow_write("agt pr edit")?;
+/// `create`: opens a PR/MR for the current branch, or with `--dry-run` prints the request.
+fn create(provider: &dyn Provider, repo: &Repo, args: CreateArgs) -> Result<Output> {
+    let CreateArgs {
+        title,
+        body,
+        base,
+        draft,
+        ..
+    } = args;
+    writable(provider, "agt pr create")?;
+    no_text(provider, "create")?;
+    let body = argument_or_stdin(&body, "body")?;
+    let branch = branch_of(repo, None)?;
+    if let Some(open) = provider
+        .list(&Filter {
+            branch: Some(&branch),
+            state: State::Open,
+            mine: false,
+        })?
+        .into_iter()
+        .find(|pr| pr.same_repo)
+    {
+        output::print(Output::Json(open.json()))?;
+        return fail(format!(
+            "branch {branch} already has {}: {}",
+            open.forge_number(),
+            open.url.as_deref().unwrap_or_default()
+        ));
+    }
+    let base = match base {
+        Some(base) => base,
+        None => {
+            let full = repo.find_default_branch(None)?.ok_or_else(|| {
+                Error::usage("cannot find the default branch; pass --base <branch>")
+            })?;
+            crate::git::branch_name(&full).to_owned()
+        }
+    };
+    let made = provider.create(&NewPr {
+        head: &branch,
+        base: &base,
+        title: &title,
+        body: &body,
+        draft,
+    });
+    if preview::active() {
+        return previewed(made);
+    }
+    Ok(Output::Json(provider.view(&made?)?.json()))
+}
+
+/// Applies `changes` to the PR/MR `given` names and prints it as it reads afterwards.
+fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<Output> {
+    writable(provider, "agt pr edit")?;
     no_text(provider, "edit")?;
     if changes.is_empty() {
         return usage(
@@ -603,8 +666,25 @@ fn update(provider: &dyn Provider, given: &str, mut changes: Changes) -> Result<
         .body
         .map(|text| argument_or_stdin(&text, "body"))
         .transpose()?;
-    provider.update(&current, &changes)?;
-    provider.view(&at)
+    let written = provider.update(&current, &changes);
+    if preview::active() {
+        return previewed(written);
+    }
+    written?;
+    Ok(Output::Json(provider.view(&at)?.json()))
+}
+
+/// Refuses `what` where writes are switched off. A dry run writes nothing, so it is allowed.
+fn writable(provider: &dyn Provider, what: &str) -> Result<()> {
+    if preview::active() {
+        return Ok(());
+    }
+    provider.allow_write(what)
+}
+
+/// The dry-run report of a write step; see [`preview::report`].
+fn previewed<T>(written: Result<T>) -> Result<Output> {
+    Ok(Output::Json(preview::report(written)?))
 }
 
 /// Fails for a provider with nothing to store a title, body or label in.

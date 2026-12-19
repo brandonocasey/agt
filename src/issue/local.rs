@@ -1,6 +1,8 @@
 //! The commands that change only the local copy: `link`, private notes and every write that waits for
 //! `push`. Nothing here talks to a host.
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::cli::{CreateArgs, EditArgs, LinkArgs, Lists, Reason, State};
@@ -11,6 +13,7 @@ use super::view::summary;
 use crate::core::clock;
 use crate::core::config;
 use crate::core::error::{Result, fail, usage};
+use crate::core::output::{self, Confirm};
 use crate::core::random;
 use crate::core::text::{MAX_TEXT, argument_or_stdin, bounded, within};
 use crate::forge::{self, service};
@@ -412,89 +415,137 @@ pub fn create(
 
 /// Drops every queued, unpushed change of the issue `key` names. A never-pushed issue goes
 /// entirely, with its comments and notes; a pushed one loses only its queued edits and
-/// comments, and keeps its synced copy, links and private notes.
-pub fn discard(store: &Store, filter: Option<&str>, key: &str) -> Result<Value> {
+/// comments, and keeps its synced copy, links and private notes. With [`Confirm::Plan`] it
+/// prints a plan of that loss and changes nothing.
+pub fn discard(store: &Store, filter: Option<&str>, key: &str, confirm: Confirm) -> Result<Value> {
     let (tracker, issue) = trackers::find(store, filter, key)?;
+    match confirm {
+        Confirm::Plan => discard_plan(store, &tracker.dir, &issue),
+        Confirm::Yes => discard_now(store, &tracker.dir, &issue),
+    }
+}
+
+/// The loss a discard of `issue` would cause, refusing what the discard refuses.
+fn discard_plan(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
+    store.check_doc_intact::<Issue>(dir, &issue.doc_name())?;
+    let lost = if issue.number.is_none() {
+        refuse_children(store, issue)?;
+        never_pushed_loss(issue)
+    } else {
+        queued_loss(drop_queued(&mut issue.clone())?)
+    };
+    Ok(output::plan(
+        json!({"key": issue.key, "tracker": issue.tracker, "discard": lost}),
+        "discard it",
+    ))
+}
+
+/// The result of a discard of `issue` that lost `lost`.
+fn discarded(issue: &Issue, lost: Value) -> Value {
+    json!({"key": issue.key, "tracker": issue.tracker, "discarded": lost})
+}
+
+fn discard_now(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
     // Held for the whole discard: with it no push is running, so a `Posting` mark is stale.
-    let Some(_lock) = store.try_publish_lock(&tracker.dir, "push")? else {
+    let Some(_lock) = store.try_publish_lock(dir, "push")? else {
         return fail("another agt is pushing issues; try again when it is done");
     };
     let name = issue.doc_name();
     if issue.number.is_none() {
-        if super::hierarchy::is_referenced(store, &issue.key)? {
-            return fail(
-                "cannot discard an issue with children; reparent or remove its children first",
-            );
-        }
-        let mut possibly_sent = Vec::new();
-        if issue
-            .create
-            .as_ref()
-            .is_some_and(|create| create.post == PostState::Posting)
-        {
-            possibly_sent.push("create".to_owned());
-        }
-        possibly_sent.extend(posting_comments(&issue));
+        refuse_children(store, issue)?;
         let removed =
-            store.try_remove_doc_if(&tracker.dir, &name, |found: &Issue| found.number.is_none())?;
+            store.try_remove_doc_if(dir, &name, |found: &Issue| found.number.is_none())?;
         return match removed {
-            Removal::Removed(_) => {
-                let mut discarded = json!({
-                    "issue": true,
-                    "comments": issue.comments.len(),
-                    "notes": issue.notes.len(),
-                });
-                add_possibly_sent(&mut discarded, possibly_sent);
-                Ok(json!({"key": issue.key, "tracker": issue.tracker, "discarded": discarded}))
-            }
+            Removal::Removed(_) => Ok(discarded(issue, never_pushed_loss(issue))),
             Removal::Busy => fail(format!("{} is locked by another process", issue.key)),
             Removal::Kept => {
                 // A document a newer agt wrote is kept too; an unchanged rewrite reports it.
-                store.update_existing_doc(&tracker.dir, &name, |_: &mut Issue| Ok(()))?;
+                store.update_existing_doc(dir, &name, |_: &mut Issue| Ok(()))?;
                 fail(format!("{} changed while discarding; try again", issue.key))
             }
         };
     }
-    let dropped = store.update_existing_doc(&tracker.dir, &name, |issue: &mut Issue| {
-        let edits = pending_changes(issue);
-        let mut fields = Vec::new();
-        for (name, changed) in [
-            (
-                "parent",
-                issue
-                    .base
-                    .as_ref()
-                    .is_some_and(|base| base.parent != issue.fields.parent),
-            ),
-            ("title", edits.title.is_some()),
-            ("body", edits.body.is_some()),
-            ("state", edits.state.is_some()),
-            ("labels", edits.labels.is_some()),
-            ("assignees", edits.assignees.is_some()),
-        ] {
-            if changed {
-                fields.push(name);
-            }
+    let dropped = store.update_existing_doc(dir, &name, drop_queued)?;
+    Ok(discarded(issue, queued_loss(dropped)))
+}
+
+/// Fails when other issues name the never-pushed `issue` as their parent.
+fn refuse_children(store: &Store, issue: &Issue) -> Result<()> {
+    if super::hierarchy::is_referenced(store, &issue.key)? {
+        return fail(
+            "cannot discard an issue with children; reparent or remove its children first",
+        );
+    }
+    Ok(())
+}
+
+/// What removing a never-pushed issue loses: it, its comments and notes.
+fn never_pushed_loss(issue: &Issue) -> Value {
+    let mut possibly_sent = Vec::new();
+    if issue
+        .create
+        .as_ref()
+        .is_some_and(|create| create.post == PostState::Posting)
+    {
+        possibly_sent.push("create".to_owned());
+    }
+    possibly_sent.extend(posting_comments(issue));
+    let mut lost = json!({
+        "issue": true,
+        "comments": issue.comments.len(),
+        "notes": issue.notes.len(),
+    });
+    add_possibly_sent(&mut lost, possibly_sent);
+    lost
+}
+
+/// What dropping the queued changes of a pushed issue lost: field names, comment count and
+/// the ids a push may have sent.
+type Dropped = (Vec<&'static str>, usize, Vec<String>);
+
+fn queued_loss((fields, comments, possibly_sent): Dropped) -> Value {
+    let mut lost = json!({"issue": false, "edits": fields, "comments": comments});
+    add_possibly_sent(&mut lost, possibly_sent);
+    lost
+}
+
+/// Resets a pushed issue to its synced copy and returns what that dropped.
+fn drop_queued(issue: &mut Issue) -> Result<Dropped> {
+    let edits = pending_changes(issue);
+    let mut fields = Vec::new();
+    for (name, changed) in [
+        (
+            "parent",
+            issue
+                .base
+                .as_ref()
+                .is_some_and(|base| base.parent != issue.fields.parent),
+        ),
+        ("title", edits.title.is_some()),
+        ("body", edits.body.is_some()),
+        ("state", edits.state.is_some()),
+        ("labels", edits.labels.is_some()),
+        ("assignees", edits.assignees.is_some()),
+    ] {
+        if changed {
+            fields.push(name);
         }
-        let comments = unsent_comments(issue).len();
-        if fields.is_empty() && comments == 0 && issue.conflicts.is_empty() {
-            return fail(format!("nothing is queued for {}", issue.key));
-        }
-        let possibly_sent = posting_comments(issue);
-        if let Some(base) = issue.base.clone() {
-            issue.fields = base;
-        }
-        issue
-            .comments
-            .retain(|comment| comment.remote.is_some() || comment.local);
-        issue.conflicts.clear();
-        issue.errors.clear();
-        issue.updated_at = clock::now()?;
-        Ok((fields, comments, possibly_sent))
-    })?;
-    let mut discarded = json!({"issue": false, "edits": dropped.0, "comments": dropped.1});
-    add_possibly_sent(&mut discarded, dropped.2);
-    Ok(json!({"key": issue.key, "tracker": issue.tracker, "discarded": discarded}))
+    }
+    let comments = unsent_comments(issue).len();
+    if fields.is_empty() && comments == 0 && issue.conflicts.is_empty() {
+        return fail(format!("nothing is queued for {}", issue.key));
+    }
+    let possibly_sent = posting_comments(issue);
+    if let Some(base) = issue.base.clone() {
+        issue.fields = base;
+    }
+    issue
+        .comments
+        .retain(|comment| comment.remote.is_some() || comment.local);
+    issue.conflicts.clear();
+    issue.errors.clear();
+    issue.updated_at = clock::now()?;
+    Ok((fields, comments, possibly_sent))
 }
 
 /// Ids of the queued comments marked `Posting`: a push may have sent them before it stopped.

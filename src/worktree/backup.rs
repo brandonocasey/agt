@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::archive;
 use crate::core::error::{Error, Result, ctx, fail};
 use crate::core::local;
-use crate::core::output::Output;
+use crate::core::output::{self, Output};
 use crate::core::shape;
 use crate::git::Repo;
 
@@ -150,11 +150,10 @@ pub fn run(cli: Cli) -> Result<Output> {
             };
             if yes {
                 done["removed"] = json!(id);
-            } else {
-                done["plan"] = json!(true);
-                done["id"] = json!(id);
+                return Ok(Output::Json(done));
             }
-            Ok(Output::Json(done))
+            done["id"] = json!(id);
+            Ok(Output::Json(output::plan(done, "delete it")))
         }
     }
 }

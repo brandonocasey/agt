@@ -7,6 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::cli::Cli;
+use super::preview;
 use super::tea::{TEA_LOGINS_LIST, TeaLogin, parse_tea_logins, tea_login_for, tea_refusal};
 use super::{Response, Transport, TransportError};
 use crate::core::error::ctx;
@@ -140,6 +141,10 @@ static GH_REJECTS_ESCAPES: AtomicBool = AtomicBool::new(false);
 
 impl Transport for CliTransport {
     fn send(&self, request: &Request) -> std::result::Result<Response, TransportError> {
+        if preview::active() && request.is_write() {
+            preview::record(self.render(request), request.body.as_ref());
+            return Ok(Response { body: Value::Null });
+        }
         if let Some(tea) = &self.tea {
             if matches!(request.endpoint, Endpoint::Graphql(_)) {
                 return Err(TransportError::new("tea has no GraphQL endpoint"));

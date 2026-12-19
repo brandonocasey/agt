@@ -751,7 +751,17 @@ fn finding_kill_works_on_a_locked_pass() {
         true,
     );
     let id = format!("{run}.c1p0.r1.f1");
-    let killed = env.run(&["finding", "kill", &id, "--reason", "duplicate of a test"]);
+    let plan = env.run(&["finding", "kill", &id, "--reason", "duplicate of a test"]);
+    assert_eq!(plan["plan"], true, "{plan}");
+    assert_ne!(env.run(&["show", &id])["kind"], "killed");
+    let killed = env.run(&[
+        "finding",
+        "kill",
+        "--yes",
+        &id,
+        "--reason",
+        "duplicate of a test",
+    ]);
     assert_eq!(killed["killed"]["reason"], "duplicate of a test");
     let shown = env.run(&["show", &id]);
     assert_eq!(shown["kind"], "killed");
@@ -761,7 +771,7 @@ fn finding_kill_works_on_a_locked_pass() {
     let listed = env.run(&["list", "--run", &run]);
     assert_eq!(listed["threads"], serde_json::json!([]));
     assert_eq!(listed["killed"][0]["id"], id);
-    let again = env.fail(&["finding", "kill", &id, "--reason", "x"], None);
+    let again = env.fail(&["finding", "kill", "--yes", &id, "--reason", "x"], None);
     assert!(again.contains("not found"), "{again}");
 }
 

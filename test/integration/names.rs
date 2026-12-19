@@ -87,7 +87,7 @@ fn issue_delete_and_its_old_name_discard_both_drop_an_issue() {
     for verb in ["delete", "discard"] {
         let made = json(&env, &["issue", "create", "--title", "t"]);
         let key = made["key"].as_str().unwrap();
-        let gone = json(&env, &["issue", verb, key]);
+        let gone = json(&env, &["issue", verb, key, "--yes"]);
         assert_eq!(gone["discarded"]["issue"], true, "{verb}");
     }
     assert_list(&json(&env, &["issue", "list"]), "issues", 0);
@@ -224,6 +224,7 @@ fn worktree_backups_modes_are_subcommands_and_the_old_forms_work() {
     assert_eq!(old["backups"][0]["id"], id.as_str());
     let plan = json(&env, &["worktree", "backups", "rm", &id]);
     assert_eq!(plan["plan"], true);
+    assert_eq!(plan["next"], "pass --yes to delete it");
     let gone = json(&env, &["worktree", "backups", "delete", &id, "--yes"]);
     assert_eq!(gone["removed"], id.as_str());
 }
@@ -659,7 +660,6 @@ fn format_and_json_are_hidden_where_the_command_always_prints_json() {
         &["issue", "list"][..],
         &["task", "list"],
         &["pr", "list"],
-        &["qa", "list"],
         &["worktree", "list"],
         &["cleanup", "count"],
     ] {
@@ -674,6 +674,7 @@ fn format_and_json_are_hidden_where_the_command_always_prints_json() {
         &["ps"],
         &["review", "list"],
         &["review", "status"],
+        &["qa", "list"],
         &["qa", "status"],
         &["status"],
     ] {

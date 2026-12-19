@@ -33,6 +33,7 @@ matrix!(
     no_token_reaches_a_call_a_file_or_the_output,
     local_and_tracker_issues_share_one_preview,
     a_successful_create_stays_reported_when_its_comment_fails,
+    sync_dry_run_pulls_nothing_and_shows_the_push,
 );
 
 fn issue() -> Spec {
@@ -45,6 +46,17 @@ fn pushable(fake: Fake, specs: &[Spec]) -> Env {
     fake.serve(&env, specs);
     env.issue(&["sync"]);
     env
+}
+
+fn sync_dry_run_pulls_nothing_and_shows_the_push(fake: Fake) {
+    let env = pushable(fake, &[issue()]);
+    env.issue(&["comment", "1", "Thanks"]);
+    let before = env.issue_files();
+    let dry = env.issue(&["sync", "--dry-run"]);
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert_eq!(kinds(&writes(&dry["push"], "writes")), ["comment"], "{dry}");
+    assert_eq!(env.issue_files(), before);
+    assert!(env.forge_writes(fake).is_empty());
 }
 
 fn local_and_tracker_issues_share_one_preview(fake: Fake) {

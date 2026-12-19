@@ -31,7 +31,8 @@ A `v*` tag publishes release archives through the [release workflow](../.github/
 ## Output and errors
 
 Piped output is compact JSON for each command with a JSON form.
-A terminal gets the table where a command has one, and indented JSON otherwise.
+A terminal gets a table or text from `doctor`, `secrets`, `ps`, `sessions report`, `status`, `review status` and `qa status`.
+Other commands print indented JSON, including `review list` and `qa list` unless you pass `--format table` or `text`.
 `wait`, `cleanup count`, `ci log`, `completions` and `worktree port --env` print text even when piped.
 `--format json|table|text` forces the form, and `--json` is the same as `--format json`.
 Both go before or after the subcommand.
@@ -114,6 +115,47 @@ Every leaf command has an example and its exit codes in `--help`.
 A global flag that does nothing for a command is hidden from its help.
 `--format` and `--json` show only on commands with a table or text form.
 `--pick` is hidden on commands with no JSON output, such as `completions`, `ci log` and `cleanup count`.
+
+### Confirm and preview
+
+A destructive command prints a plan and exits 0 until you pass `--yes`.
+The plan is JSON with `"plan": true`, what would go, and a `next` line that names `--yes`.
+Nothing changes without `--yes`.
+This holds for `review delete`, `qa delete`, `review pass abort`, `review finding kill`, `issue delete`, `worktree trust remove`, `worktree delete` and `worktree backups delete`.
+`cleanup` also changes nothing without `--yes`, but its plan differs.
+It sets `"dry_run": true` and lists its categories under `"plan"`.
+`review delete` kept `--force` as a hidden alias of `--yes`.
+
+A command that sends a request to a forge takes `--dry-run`.
+It prints the requests it would send and sends nothing.
+The output is `{"dry_run": true, "writes": [{"call", "input"}]}`, the shape of `review publish --dry-run`.
+`call` is the `gh`, `glab` or `tea` argument list.
+The three sync commands nest their writes instead.
+
+Reads still run, so a dry run needs a login and a network.
+Checks that a send would make still apply, and a refusal exits 6 as it would without the flag.
+A tracker whose `push` is `off` may still be previewed.
+
+The commands are `pr create`, `pr edit`, `pr upload`, `pr merge`, `pr auto-merge`, `ci retry`, `issue sync`, `review sync`, `qa sync` and `review approve`.
+Add `--dry-run` to `review publish`, `qa publish`, `issue push` and `review pass start` as before.
+`pr --local` takes no `--dry-run`; it sends no request.
+`issue create`, `issue edit`, `issue comment` and the publish at the end of a run take none.
+They only queue local changes.
+
+A forge may need a reply to go on, so a dry run lists the requests up to the first one that does.
+`pr auto-merge` records no paused method during a dry run.
+
+`issue sync --dry-run` and `review sync --dry-run` pull nothing and write no local record.
+They print what the push half would send, as `issue push --dry-run` and `review publish --dry-run` do.
+
+`issue sync --dry-run` prints `{"dry_run": true, "push": {"dry_run": true, "trackers": [...]}}`.
+Each tracker holds `tracker` and `writes`, and each write has `issue`, `kind`, `args` and `body`.
+
+`review sync --dry-run` and `qa sync --dry-run` print `{"dry_run": true, "synced": [], "push": {"published": [...], "kept_local": false}}`.
+Each `published` entry is the `review publish --dry-run` output for one target.
+With `--pr` or `--target`, a dry run finds the review as the real sync does.
+It reads the PR or MR from the forge and writes nothing.
+A missing PR or an unknown target fails as it does without the flag.
 
 ### Exit status
 
@@ -299,6 +341,7 @@ Commands in this section use the `agt review` prefix.
 A `full` pass without `--run` starts a run and its first pass. A `full` pass opens a
 new cycle (`c1p0`, `c2p0`); `fix-check` and `reveal` passes continue the current
 cycle (`c1p1`, `c1p2`) and need `--run`.
+`run start` is `pass start --kind full` without `--run`. It takes the same other flags.
 
 ```sh
 agt review pass start --kind full --reviewers - <<'EOF'
@@ -405,7 +448,7 @@ Commands that create or change one record print a top-level `id`, next to their 
 
 A first pass that fails to start leaves no run behind. A pass left open blocks `run end`
 and another `pass start --run` on that run; `pass abort --run <run> [--pass <id>]`
-deletes the open pass (an ended pass is refused, and so is one with findings or replies from its reviewers), and the
+deletes the open pass once you pass `--yes`; without it, a plan prints (an ended pass is refused, and so is one with findings or replies from its reviewers), and the
 run too when that leaves it without passes. An aborted pass counts for nothing.
 
 `pass start` adds `already_reviewed` to its output, information only: the pass still
@@ -422,7 +465,7 @@ leaves its own run's earlier passes out. `pass start --dry-run` prints the same 
 ```sh
 agt review pass end --run rv-7k2m --pass c1p0 --lock
 agt review pass end --run rv-7k2m --pass c1p0 --findings - --reviewer r1 < all.json
-agt review finding kill rv-7k2m.c1p0.r1.f2 --reason "The caller checks it."
+agt review finding kill rv-7k2m.c1p0.r1.f2 --reason "The caller checks it." --yes
 agt review run end --run rv-7k2m
 agt review run end --run rv-7k2m --reveal-agree 2 --reveal-disagree 0
 ```
@@ -434,7 +477,7 @@ takes `--reviewer`; `[]` ends a clean pass. Output lists the new ids under
 `{"findings": [...], "usage": [{"reviewer": "r1", "tokens": 52000,
 "duration_ms": 61000, "tool_uses": 9}]}`, which also stores what each reviewer
 spent (as its harness reports it) on the pass. `pass end --lock` freezes the pass for a blind review:
-adding findings to it then fails. `finding kill` moves a surviving finding to its pass's killed list, also
+adding findings to it then fails. `finding kill` moves a surviving finding to its pass's killed list once you pass `--yes`, also
 on a locked pass; `finding kill` refuses a finding that is posted or being posted to the
 PR/MR, so resolve it with `--stale` instead. `run end` closes the run, records commit patch-ids
 for every pass whose reviewed tree now equals `HEAD`'s tree (see below), records
@@ -452,6 +495,7 @@ its `pass end` name, and either name works in both places. Its output's
 outside them (`fixing_secs`), and the reported reviewer and main-session
 tokens; the summary's steps show each run's time.
 
+`agt review approve` is `publish --approve`, with `--formal`, `--body`, the author flags and the `publish` flags.
 `publish --approve` first records an approval of the head as a general thread,
 refused while a `bug`, `requirement` or `question` is open; approving the same
 head again reuses the same thread, and `--formal` upgrades a comment approval.
@@ -561,7 +605,7 @@ agt review resolve rv-7k2m.c1p0.r1.f1 --not-fixed "still loses data" \
   to a held question: `list --format prompt` shows it and `publish` never posts
   it.
 - `edit <comment-id> --body <text|->` and `delete <comment-id> --yes` change one comment.
-  - `delete` removes nothing without `--yes`; `--force` is a hidden alias of `--yes`.
+  - `delete` prints a plan and removes nothing without `--yes`; `--force` is a hidden alias of `--yes`.
   - The id is the thread id and `/c<n>`, such as `h1/c2` or `rv-7k2m.c1p0.r1.f1/c1`.
   - A comment not posted yet is rewritten by `edit` and removed by `delete`.
     Deleting the comment that opens the thread removes the thread and its replies.
@@ -733,6 +777,18 @@ agt review publish --only rv-7k2m.c1p0.r1.f1,h1
 Cleanup: `agt cleanup --kind reviews` (plan) and `--yes` (delete), for every repository.
 
 ## QA
+
+`agt qa` has the same commands as `agt review` where QA needs them.
+It adds `qa resolve`, `qa sync`, `qa list --open --run` and `qa status --full --sync --pr --remote`.
+`qa resolve` takes the flags of `review resolve`, except that `--reviewer` is refused.
+`qa sync` takes `--pr`, `--remote` and `--dry-run` and does what `review sync` does.
+`qa list --open` shows only open threads.
+`qa list --run RUN` shows the checks and threads of that QA run.
+`qa list --format text` prints the checks and threads as plain text, as `review list --format text` does.
+`qa status --full` adds `commits`, with whether a check covers each, and `qa_runs`, each run in full.
+A merge commit has no `tested` key, as `untested_commits` never lists merges.
+`qa status --sync` imports the PR or MR first, as `review status --sync` does.
+`--pr` and `--remote` then pick it.
 
 `agt qa` records what was tested, where, and what came up. It records tests people or agents
 ran; it does not run them. QA lives in the same target as the review, so it takes the same
@@ -1669,7 +1725,7 @@ agt ci wait TARGET... [--job NAME... | --merged] [--timeout TIME] [--interval TI
 agt ci watch TARGET... [--on KIND,...] [--until WHEN,...] [--timeout TIME] [--interval TIME] [--max-interval TIME] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
 agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
-agt ci retry <TARGET> [--failed | --all-jobs] [--remote NAME|HOST/REPO]
+agt ci retry <TARGET> [--failed | --all-jobs] [--remote NAME|HOST/REPO] [--dry-run]
 ```
 
 `wait` takes one or more targets: GitHub `OWNER/REPO#PR[@SHA]`, GitLab `GROUP/PROJECT!IID[@SHA]`,
@@ -1943,11 +1999,11 @@ automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Outp
 ```sh
 agt pr [--remote R | --local] view [<n>|<url>] [--branch B]
 agt pr list [--mine] [--branch B] [--state open|merged|closed|all] [--limit N]
-agt pr create --title T [--body B|-] [--base BRANCH] [--draft]
-agt pr edit <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]]
-agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto]
-agt pr auto-merge off|on <n> [--sha HEAD]
-agt pr upload <file>...
+agt pr create --title T [--body B|-] [--base BRANCH] [--draft] [--dry-run]
+agt pr edit <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]] [--dry-run]
+agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto] [--dry-run]
+agt pr auto-merge off|on <n> [--sha HEAD] [--dry-run]
+agt pr upload <file>... [--dry-run]
 ```
 
 `--body -` on `create` and `edit` reads the body from stdin.
@@ -2261,7 +2317,7 @@ agt worktree list [--all-repos] [--limit N]  # this repository's linked worktree
 agt worktree delete BRANCH|PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)
 agt cleanup --kind worktrees [--all-repos] [--yes] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]...  # remove landed worktrees, delete landed branches
 agt worktree trust [BRANCH|PATH]        # trust the repository's [worktree.hooks]
-agt worktree trust remove [BRANCH|PATH]  # forget that trust
+agt worktree trust remove [BRANCH|PATH] [--yes]  # forget that trust; a plan without --yes
 agt worktree trust list [--limit N]       # trusted files and whether each still matches
 agt worktree restore ID [--path P]          # recreate the worktree and its uncommitted files
 agt worktree backups list [--limit N]     # list backups
@@ -2756,7 +2812,7 @@ A lost parent-update response is reconciled against the remote relationship befo
 A dry run shows available requests; linking a new child waits for its create response's number.
 Cleanup keeps issues carrying hierarchy and parents referenced by stored children.
 
-`delete <key>` (old name `discard`) drops every queued, unpushed change of one issue and never calls a host. A
+`delete <key>` (old name `discard`) prints a plan, with the same fields under `discard`, until you pass `--yes`. With `--yes` it drops every queued, unpushed change of one issue and never calls a host. A
 `local-` issue that was never pushed is removed with its queued comments and private notes. For
 an issue on a tracker it drops the queued edits (fields reset to the synced copy), the queued
 comments, and any conflicts and send errors for them; the synced copy, links and private notes

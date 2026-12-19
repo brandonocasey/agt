@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use serde_json::Value;
+
 use crate::core::error::{Error, Result, usage};
-use crate::core::output::Output;
+use crate::core::output::{Confirm, Output};
 use crate::core::text::cut;
 use crate::git::Repo;
 use crate::review::cli::{
     AuthorArgs, Cli, Command, FindingAction, PassAction, PublishScope, ReportArgs, RunAction,
-    Selection, StatusArgs, StatusCli, SyncFirst,
+    Selection, StartArgs, StatusArgs, StatusCli, SyncArgs, SyncFirst,
 };
 use crate::store::Store;
 use crate::store::model::{
@@ -83,10 +85,14 @@ pub fn run_status(cli: StatusCli) -> Result<Output> {
 
 /// `--sync` before a read: imports the PR/MR that `--pr`, a NAME that is a PR/MR, or the NAME's
 /// target names, through its own writable repository so the read itself stays read-only.
-fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -> Result<()> {
+fn sync_first_for(
+    selection: &Selection,
+    report: Option<&ReportArgs>,
+    first: &SyncFirst,
+) -> Result<()> {
     let mut writer = Ctx::new(selection.clone(), false, false, false)?;
     let mut pr = first.pr.clone();
-    if let Command::Status(StatusArgs { report: args, .. }) = command {
+    if let Some(args) = report {
         report::check_flags(
             selection.target.is_some() || selection.range.is_some(),
             args,
@@ -126,21 +132,27 @@ fn sync_first_for(selection: &Selection, command: &Command, first: &SyncFirst) -
 }
 
 fn run_with(cli: Cli, section: Section) -> Result<Output> {
+    let cli = Cli {
+        selection: cli.selection,
+        command: cli.command.canonical(),
+    };
     let approving = matches!(
         &cli.command,
         Command::Publish { approval, .. } if approval.approve
     );
     let dry_pass = matches!(
-        cli.command,
+        &cli.command,
         Command::Pass {
-            action: PassAction::Start { dry_run: true, .. }
-        }
+            action: PassAction::Start { start, .. }
+        } if start.dry_run
     );
+    let dry_sync = matches!(&cli.command, Command::Sync(SyncArgs { dry_run: true, .. }));
     let reading = matches!(
         cli.command,
         Command::Status(_) | Command::List(_) | Command::Show { .. }
     );
     let read_only = dry_pass
+        || dry_sync
         || reading
         || matches!(cli.command, Command::Publish { dry_run: true, .. }) && !approving;
     // Publish writes no git objects and needs `merge-tree` for its records' coverage.
@@ -157,10 +169,15 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
     if sync_first.is_some() {
         crate::forge::auto::Offline::current().forbid("review status and list --sync")?;
     }
-    let preview = matches!(cli.command, Command::Publish { dry_run: true, .. }) && !approving;
+    let preview =
+        dry_sync || matches!(cli.command, Command::Publish { dry_run: true, .. }) && !approving;
     // `--sync` writes through its own repository so the read itself stays read-only.
     if let Some(first) = sync_first {
-        sync_first_for(&cli.selection, &cli.command, first)?;
+        let report = match &cli.command {
+            Command::Status(args) => Some(&args.report),
+            _ => None,
+        };
+        sync_first_for(&cli.selection, report, first)?;
     }
     let mut ctx = open_ctx(
         cli.selection,
@@ -212,89 +229,21 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
             ended
         }
         Command::Pass {
-            action:
-                PassAction::Start {
-                    run,
-                    kind,
-                    since,
-                    head,
-                    reviewers,
-                    task_type,
-                    risk,
-                    implementer,
-                    issue,
-                    review,
-                    cover,
-                    dry_run,
-                    ..
-                },
-        } if dry_run => {
-            let meta = PassMeta::new(task_type, risk, implementer)?
-                .with_review(review)?
-                .with_issue(&ctx, issue.as_deref())?
-                .with_cover(&ctx, &cover, head.as_deref())?
-                .with_reviewers(reviewers.as_deref())?;
+            action: PassAction::Start { run, kind, start },
+        } if start.dry_run => {
+            let meta = pass_meta(&ctx, &start)?;
             pass_dry_run(
                 &ctx,
                 run.as_deref(),
                 kind,
-                since.as_deref(),
-                head.as_deref(),
+                start.since.as_deref(),
+                start.head.as_deref(),
                 &meta,
             )?
         }
         Command::Pass {
-            action:
-                PassAction::Start {
-                    run,
-                    kind,
-                    since,
-                    reviewers,
-                    head,
-                    task_type,
-                    risk,
-                    implementer,
-                    issue,
-                    review,
-                    cover,
-                    dry_run: _,
-                },
-        } => {
-            let meta = PassMeta::new(task_type, risk, implementer)?
-                .with_review(review)?
-                .with_issue(&ctx, issue.as_deref())?
-                .with_cover(&ctx, &cover, head.as_deref())?
-                .with_reviewers(reviewers.as_deref())?;
-            match run {
-                Some(run) => {
-                    pass_start(&ctx, &run, kind, since.as_deref(), head.as_deref(), &meta)?
-                }
-                None if kind == PassKind::Full => {
-                    // Checked before the run exists, so a refusal leaves nothing behind.
-                    meta.check_reviewers(&[])?;
-                    let started = run_start(&ctx)?;
-                    let run = started["run"].as_str().unwrap_or_default().to_owned();
-                    let pass =
-                        pass_start(&ctx, &run, kind, since.as_deref(), head.as_deref(), &meta);
-                    // A first pass that fails leaves no empty run behind.
-                    if pass.is_err() {
-                        let scope = ctx.scope()?;
-                        ctx.update(&scope, |target, _| {
-                            target
-                                .runs
-                                .retain(|known| known.id != run || !known.passes.is_empty());
-                            Ok(())
-                        })?;
-                    }
-                    pass?
-                }
-                None => {
-                    return crate::core::error::usage(
-                        "--run is required unless --kind is full, which starts the run",
-                    );
-                }
-            }
-        }
+            action: PassAction::Start { run, kind, start },
+        } => start_pass(&ctx, run, kind, &start)?,
         Command::Pass {
             action:
                 PassAction::End {
@@ -313,16 +262,21 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
             reviewer.as_deref(),
         )?,
         Command::Pass {
-            action: PassAction::Abort { run, pass },
-        } => pass_abort(&ctx, &only_open_run(&ctx, run, false)?, pass.as_deref())?,
+            action: PassAction::Abort { run, pass, yes },
+        } => pass_abort(
+            &ctx,
+            &only_open_run(&ctx, run, false)?,
+            pass.as_deref(),
+            Confirm::new(yes),
+        )?,
         Command::Finding {
-            action: FindingAction::Kill { id, reason },
-        } => finding_kill(&ctx, &id, &reason)?,
+            action: FindingAction::Kill { id, reason, yes },
+        } => finding_kill(&ctx, &id, &reason, Confirm::new(yes))?,
         Command::Comment(args) => comment(&ctx, &args, false, None)?,
         Command::Reply(args) => reply(&ctx, &args, false)?,
         Command::Edit(args) => edit(&ctx, &args)?,
         Command::Delete(args) => delete(&ctx, &args)?,
-        Command::Resolve(args) => resolve(&ctx, &args)?,
+        Command::Resolve(args) => resolve(&ctx, &args, false)?,
         Command::List(args) => return list(&ctx, &args),
         Command::Show { id } => show(&ctx, &id)?,
         Command::Status(StatusArgs {
@@ -343,7 +297,13 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 },
             );
         }
-        Command::Sync { pr, remote } => sync::sync_command(&ctx, pr.as_deref(), remote.as_deref())?,
+        Command::Sync(args) => sync::sync_command(&ctx, &args)?,
+        Command::Approve(_)
+        | Command::Run {
+            action: RunAction::Start(_),
+        } => {
+            unreachable!("canonical() turns approve and run start into other commands")
+        }
         Command::Publish {
             dry_run,
             not_own,
@@ -351,11 +311,13 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
             approval,
         } => {
             let mut approval_id = None;
-            if !approval.approve && (approval.author.is_set()) {
-                return crate::core::error::usage("author flags on publish need --approve");
+            if !approval.approve && approval.details.is_set() {
+                return crate::core::error::usage(
+                    "--formal, --body and the author flags need --approve",
+                );
             }
             if approval.approve {
-                let approved = approve(&ctx, &approval)?;
+                let approved = approve(&ctx, &approval.details)?;
                 approval_id = approved["thread"]["id"].as_str().map(str::to_owned);
             }
             publish::publish(
@@ -365,6 +327,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 &publish::Options {
                     dry_run,
                     not_own,
+                    keep_not_own_local: false,
                     only,
                     approval: approval_id,
                     run: None,
@@ -374,6 +337,43 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         }
     };
     Ok(Output::Json(value))
+}
+
+/// `pass start`: adds a pass to `run`, or for a full pass without `--run` starts the run too.
+fn start_pass(ctx: &Ctx, run: Option<String>, kind: PassKind, start: &StartArgs) -> Result<Value> {
+    let meta = pass_meta(ctx, start)?;
+    let (since, head) = (start.since.as_deref(), start.head.as_deref());
+    let Some(run) = run else {
+        if kind != PassKind::Full {
+            return usage("--run is required unless --kind is full, which starts the run");
+        }
+        // Checked before the run exists, so a refusal leaves nothing behind.
+        meta.check_reviewers(&[])?;
+        let started = run_start(ctx)?;
+        let run = started["run"].as_str().unwrap_or_default().to_owned();
+        let pass = pass_start(ctx, &run, kind, since, head, &meta);
+        // A first pass that fails leaves no empty run behind.
+        if pass.is_err() {
+            let scope = ctx.scope()?;
+            ctx.update(&scope, |target, _| {
+                target
+                    .runs
+                    .retain(|known| known.id != run || !known.passes.is_empty());
+                Ok(())
+            })?;
+        }
+        return pass;
+    };
+    pass_start(ctx, &run, kind, since, head, &meta)
+}
+
+/// What a pass records, read from the flags of `pass start` or `run start`.
+fn pass_meta(ctx: &Ctx, start: &StartArgs) -> Result<PassMeta> {
+    PassMeta::new(start.task_type, start.risk, start.implementer.clone())?
+        .with_review(start.review.clone())?
+        .with_issue(ctx, start.issue.as_deref())?
+        .with_cover(ctx, &start.cover, start.head.as_deref())?
+        .with_reviewers(start.reviewers.as_deref())
 }
 
 /// How a command opens its [`Ctx`].
@@ -442,7 +442,7 @@ fn run_hint(command: &Command) -> Option<String> {
         Command::Resolve(args) => {
             author_run(&args.author).or_else(|| args.ids.first().and_then(|id| from_id(id)))
         }
-        Command::Publish { approval, .. } => author_run(&approval.author),
+        Command::Publish { approval, .. } => author_run(&approval.details.author),
         Command::List(args) => args.run.clone(),
         _ => None,
     }

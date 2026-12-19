@@ -8,6 +8,7 @@ use crate::core::clock;
 use crate::core::error::{Error, Result, fail, usage, usage_ctx};
 use crate::core::harness::Identity;
 use crate::core::local::read_source;
+use crate::core::output::Confirm;
 use crate::git::CommitInfo;
 use crate::store::model::{
     Author, CODE_REVIEW, CommitPatch, Pass, PassKind, Reveal, Reviewer, Risk, RoleUsage, Run,
@@ -713,9 +714,14 @@ pub(super) fn pass_start(
 
 /// `pass abort`: deletes the open pass of a run, and the run when that leaves it without
 /// passes. The pass counts for nothing.
-pub(super) fn pass_abort(ctx: &Ctx, run_id: &str, pass_id: Option<&str>) -> Result<Value> {
+pub(super) fn pass_abort(
+    ctx: &Ctx,
+    run_id: &str,
+    pass_id: Option<&str>,
+    confirm: Confirm,
+) -> Result<Value> {
     let scope = ctx.scope()?;
-    let (pass, run_removed) = ctx.update(&scope, |target, _| {
+    let (pass, run_removed) = ctx.update_or_plan(&scope, confirm, |target, _| {
         let run = find_run_mut(target, run_id)?;
         let index = match pass_id {
             Some(id) => {
@@ -767,13 +773,13 @@ pub(super) fn pass_abort(ctx: &Ctx, run_id: &str, pass_id: Option<&str>) -> Resu
         }
         Ok((pass, empty))
     })?;
-    Ok(json!({
+    let result = json!({
         "target": scope.key,
         "id": pass.id,
         "run": run_id,
-        "aborted": pass.id,
         "run_removed": run_removed,
-    }))
+    });
+    Ok(confirm.report(result, json!({ "aborted": pass.id }), "abort the pass"))
 }
 
 /// A pass without its per-commit patch-ids, which only coverage needs; `show` prints them.

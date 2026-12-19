@@ -134,6 +134,16 @@ impl Request {
         }
     }
 
+    /// Whether the request changes something on the host: anything but a GET and a GraphQL query.
+    pub fn is_write(&self) -> bool {
+        match &self.endpoint {
+            Endpoint::Rest(_) => self.method != Method::Get,
+            Endpoint::Graphql(vars) => vars
+                .iter()
+                .any(|var| var.name == "query" && var.value.trim_start().starts_with("mutation")),
+        }
+    }
+
     pub fn get(path: impl Into<String>) -> Self {
         Self::rest(Method::Get, path, None)
     }

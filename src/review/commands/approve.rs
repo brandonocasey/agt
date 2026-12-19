@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::core::error::{Result, fail, usage};
 use crate::core::text::prefix;
-use crate::review::cli::ApprovalArgs;
+use crate::review::cli::ApprovalDetails;
 use crate::store::model::{Approval, Target, Thread, ThreadType};
 
 use super::Ctx;
@@ -10,7 +10,7 @@ use super::findings::{NewThread, Workflow, author, local_thread};
 use super::input::read_body;
 
 /// Records an approval of the head as a general thread for `publish`.
-pub(super) fn approve(ctx: &Ctx, args: &ApprovalArgs) -> Result<Value> {
+pub(super) fn approve(ctx: &Ctx, args: &ApprovalDetails) -> Result<Value> {
     let scope = ctx.scope()?;
     if !scope.head_known {
         return usage("--approve needs a head: check out the branch or pass --target");

@@ -25,7 +25,11 @@ pub enum Command {
     /// Pull what changed on every issue tracker (each with its `scope`, `involved` by default),
     /// then push queued changes to each tracker whose `push` is `manual` or `auto`. With `push`
     /// `off`, the default, only the pull happens and the changes stay local.
-    Sync,
+    Sync {
+        /// Pull nothing and show the requests the push would send, as `push --dry-run` does.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// List the local issues.
     List(ListArgs),
     /// Show one issue with its comments, links and queued changes.
@@ -61,6 +65,9 @@ pub enum Command {
     Delete {
         /// `owner/repo#12`, `#12`, `12` or `local-xxxx`.
         key: String,
+        /// Confirm the delete. Without it, print what would be dropped and change nothing.
+        #[arg(long)]
+        yes: bool,
     },
     /// Only push: send queued changes to each tracker whose `push` is `manual` or `auto`
     /// (`[issues]`, `[sync]` or the `[[tracker]]`); with `off`, the default, they stay local.

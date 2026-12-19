@@ -41,7 +41,7 @@ fn local_create_reparent_remove_and_filter() {
     );
     assert_eq!(env.issue(&["list", "--state", "all"])["count"], 3);
     assert!(
-        env.issue_fail(&["discard", key(&parent)])
+        env.issue_fail(&["discard", "--yes", key(&parent)])
             .contains("with children")
     );
     env.issue(&["edit", key(&grandchild), "--parent", key(&parent)]);
@@ -51,8 +51,8 @@ fn local_create_reparent_remove_and_filter() {
         env.issue(&["show", key(&parent)])["sub_issues"],
         json!([key(&grandchild)])
     );
-    env.issue(&["discard", key(&grandchild)]);
-    env.issue(&["discard", key(&parent)]);
+    env.issue(&["discard", "--yes", key(&grandchild)]);
+    env.issue(&["discard", "--yes", key(&parent)]);
     assert_eq!(env.issue(&["list", "--state", "all"])["count"], 1);
     assert!(env.forge_calls().is_empty());
 }
@@ -129,7 +129,7 @@ fn gitlab_requires_explicit_conversion_and_rejects_nested_tasks() {
         env.issue(&["show", "3"])["queued"]["parent"],
         json!({"key":null})
     );
-    env.issue(&["discard", "3"]);
+    env.issue(&["discard", "--yes", "3"]);
     assert_eq!(env.issue(&["show", "3"])["parent"], "g/p#1");
 }
 
@@ -243,7 +243,7 @@ fn publish_local_tree(fake: &dyn IssueFake) {
     let parent = env.issue(&["create", "--title", "Parent"]);
     let child = env.issue(&["create", "--title", "Child", "--parent", key(&parent)]);
     let unrelated = env.issue(&["create", "--title", "Unrelated"]);
-    env.issue(&["discard", key(&unrelated)]);
+    env.issue(&["discard", "--yes", key(&unrelated)]);
     let mut parent_remote = Spec::new(1, "Parent");
     parent_remote.body = fake.created_body_placeholder().into();
     let mut child_remote = Spec::new(2, "Child");
@@ -777,7 +777,7 @@ fn interrupted_attachment_cannot_orphan_children_by_discarding_the_parent() {
     fs::write(&source, doc.to_string()).unwrap();
     fs::rename(&source, &destination).unwrap();
     assert!(
-        env.issue_fail(&["discard", key(&parent)])
+        env.issue_fail(&["discard", "--yes", key(&parent)])
             .contains("with children")
     );
     assert_eq!(env.issue(&["show", key(&parent)])["key"], parent["key"]);

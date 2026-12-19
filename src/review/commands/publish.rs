@@ -23,6 +23,8 @@ use plan::skips::Skipped;
 pub(super) struct Options {
     pub dry_run: bool,
     pub not_own: bool,
+    /// A PR/MR by someone else is skipped with a note, not refused: the push half of a sync.
+    pub keep_not_own_local: bool,
     pub only: Vec<String>,
     /// The approval thread `--approve` just recorded: always posted, whatever `only` names.
     pub approval: Option<String>,
@@ -32,15 +34,40 @@ pub(super) struct Options {
     pub what: &'static str,
 }
 
+/// The result for target `key` when its PR/MR is by someone else and the sync leaves it local.
+pub(in crate::review::commands) fn skipped_not_own(key: &str) -> Value {
+    json!({"target": key, "skipped": "not your PR/MR"})
+}
+
+/// A PR/MR by someone else is refused unless `--not-own`; the push half of a sync skips it with
+/// a note instead, which this returns.
+fn refuse_not_own(
+    review: &crate::store::model::Review,
+    connection: &sync::Connection,
+    options: &Options,
+) -> Result<Option<Value>> {
+    let author = review.author.as_deref();
+    if options.not_own || author == Some(connection.login.as_str()) {
+        return Ok(None);
+    }
+    if options.keep_not_own_local {
+        return Ok(Some(skipped_not_own(&connection.key)));
+    }
+    fail(format!(
+        "{} is authored by {}, not {}; pass --not-own to post anyway",
+        review.url,
+        author.unwrap_or("an unknown user"),
+        connection.login
+    ))
+}
+
 pub(super) fn publish(
     ctx: &mut Ctx,
     pr: Option<&str>,
     remote: Option<&str>,
     options: &Options,
 ) -> Result<Value> {
-    let Options {
-        dry_run, not_own, ..
-    } = *options;
+    let dry_run = options.dry_run;
     let config = Config::load_for_repo(&ctx.repo)?;
     let chosen = sync::choose(ctx, &config, pr, remote)?;
     if !dry_run {
@@ -76,14 +103,8 @@ pub(super) fn publish(
         Some(ctx.store.publish_lock(&ctx.dir, &connection.key)?)
     };
     let plan = sync::plan(ctx, &connection)?;
-    let author = plan.review.author.clone();
-    if !not_own && author.as_deref() != Some(connection.login.as_str()) {
-        return fail(format!(
-            "{} is authored by {}, not {}; pass --not-own to post anyway",
-            plan.review.url,
-            author.as_deref().unwrap_or("an unknown user"),
-            connection.login
-        ));
+    if let Some(refused) = refuse_not_own(&plan.review, &connection, options)? {
+        return Ok(refused);
     }
     if dry_run {
         let target = plan.preview(ctx, &connection);

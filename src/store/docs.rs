@@ -63,6 +63,22 @@ impl Store {
             .transpose()
     }
 
+    /// Fails when the document holds a field this build does not know, as a change to it would;
+    /// reads only, and passes when the document is gone.
+    pub fn check_doc_intact<T: Serialize + DeserializeOwned>(
+        &self,
+        dir: &Path,
+        name: &str,
+    ) -> Result<()> {
+        validate_key(name)?;
+        let path = doc_path(dir, name);
+        if let Some(document) = read_json::<Value>(&path)? {
+            let (doc, document): (T, _) = self.parse_doc(&path, document)?;
+            refuse_lost_field(&path, &document, &doc)?;
+        }
+        Ok(())
+    }
+
     /// Every document of `dir` except the ones named in `skip`, in name order.
     pub fn docs<T: DeserializeOwned>(&self, dir: &Path, skip: &[&str]) -> Result<Vec<T>> {
         let mut docs = Vec::new();

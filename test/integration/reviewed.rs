@@ -1199,7 +1199,7 @@ fn pass_abort_deletes_an_open_pass_and_an_emptied_run() {
         .to_owned();
     let blocked = env.fail(&["run", "end", "--run", &run], None);
     assert!(blocked.contains("is still open"), "{blocked}");
-    let aborted = env.run(&["pass", "abort", "--run", &run]);
+    let aborted = env.run(&["pass", "abort", "--yes", "--run", &run]);
     assert_eq!(aborted["aborted"], "c1p0", "{aborted}");
     assert_eq!(aborted["run_removed"], true, "{aborted}");
     let status = env.run(&["status", "--full"]);
@@ -1213,13 +1213,16 @@ fn pass_abort_keeps_the_run_with_ended_passes_and_refuses_ended_ones() {
     env.write("x.txt", "A\n");
     env.commit_all("A");
     let run = pass_without_run_end(&env, &[]);
-    let error = env.fail(&["pass", "abort", "--run", &run], None);
+    let error = env.fail(&["pass", "abort", "--yes", "--run", &run], None);
     assert!(error.contains("no open pass"), "{error}");
     let started = env.run(&["pass", "start", "--run", &run, "--kind", "fix-check"]);
     assert_eq!(started["pass"]["id"], "c1p1");
-    let error = env.fail(&["pass", "abort", "--run", &run, "--pass", "c1p0"], None);
+    let error = env.fail(
+        &["pass", "abort", "--yes", "--run", &run, "--pass", "c1p0"],
+        None,
+    );
     assert!(error.contains("already ended"), "{error}");
-    let aborted = env.run(&["pass", "abort", "--run", &run, "--pass", "c1p1"]);
+    let aborted = env.run(&["pass", "abort", "--yes", "--run", &run, "--pass", "c1p1"]);
     assert_eq!(aborted["run_removed"], false, "{aborted}");
     let target = stored_target(&env);
     assert_eq!(target["runs"][0]["passes"].as_array().unwrap().len(), 1);
@@ -1369,7 +1372,7 @@ fn pass_abort_refuses_a_pass_whose_reviewer_replied() {
         "--reviewer",
         &format!("{run}.c1p1.{checker}"),
     ]);
-    let error = env.fail(&["pass", "abort", "--run", &run], None);
+    let error = env.fail(&["pass", "abort", "--yes", "--run", &run], None);
     assert!(error.contains("has findings or replies"), "{error}");
 }
 
@@ -1737,4 +1740,27 @@ fn recreated_branch_adopts_the_target_when_only_a_covered_commit_matches() {
     let status = env.run(&["status", "--full"]);
     assert_eq!(status["target"], key, "{status}");
     assert!(commit_reviewed(&status, "edit"), "{status}");
+}
+
+#[test]
+fn run_start_is_a_full_pass_start_and_abort_prints_a_plan_first() {
+    let env = Env::with_branch();
+    env.write("x.txt", "A\n");
+    env.commit_all("A");
+    let started = env.run(&["run", "start"]);
+    let run = started["run"].as_str().unwrap().to_owned();
+    assert_eq!(started["pass"]["kind"], "full", "{started}");
+    let plan = env.run(&["pass", "abort", "--run", &run]);
+    assert_eq!(plan["plan"], true, "{plan}");
+    assert_eq!(plan["run_removed"], true, "{plan}");
+    assert!(plan.get("aborted").is_none(), "{plan}");
+    assert_eq!(
+        env.run(&["status", "--full"])["runs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    env.run(&["pass", "abort", "--yes", "--run", &run]);
+    assert_eq!(env.run(&["status", "--full"])["runs"], json!([]));
 }

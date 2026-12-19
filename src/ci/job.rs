@@ -11,7 +11,7 @@ use crate::core::config::{Config, Kind};
 use crate::core::error::{Error, Result, usage};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::select::at_location;
-use crate::forge::transport::TransportError;
+use crate::forge::transport::{TransportError, preview};
 use crate::forge::{forgejo, github, gitlab};
 use crate::git::Repo;
 use crate::store::model::Forge;
@@ -306,7 +306,10 @@ pub fn retry(at: &Located, scope: Scope) -> Result<Value> {
     if scope != Scope::Default && !matches!(at.subject, Subject::Run(_)) {
         return usage("--all-jobs and --failed apply to a run or pipeline, not a job");
     }
-    allow_write("agt ci retry", at)?;
+    // A dry run writes nothing, so a tracker whose `push` is `off` may still preview.
+    if !preview::active() {
+        allow_write("agt ci retry", at)?;
+    }
     let mut done = json!({"forge": at.forge, "host": at.host, "repo": at.repo});
     match (at.forge, at.subject) {
         (Forge::Gitlab, Subject::Job(job)) => {

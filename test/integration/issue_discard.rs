@@ -18,6 +18,7 @@ matrix!(
     a_stale_posting_create_can_be_discarded_and_is_reported,
     a_stale_posting_comment_can_be_discarded_and_is_reported,
     a_document_from_a_newer_agt_says_to_upgrade,
+    the_plan_for_a_document_from_a_newer_agt_says_to_upgrade,
     an_issue_whose_only_queue_is_a_conflict_can_be_discarded,
 );
 
@@ -50,7 +51,18 @@ fn discarding_a_local_create_removes_it_and_push_sends_nothing(fake: Fake) {
         std::slice::from_ref(&key)
     );
     let calls = env.forge_calls().len();
-    let out = env.issue(&["discard", &key]);
+    let plan = env.issue(&["delete", &key]);
+    assert_eq!(plan["plan"], true, "{plan}");
+    assert_eq!(
+        plan["discard"],
+        json!({"issue": true, "comments": 1, "notes": 1})
+    );
+    assert_eq!(
+        keys(&env.issue(&["list", "--pending"])),
+        std::slice::from_ref(&key),
+        "a plan removes nothing"
+    );
+    let out = env.issue(&["discard", "--yes", &key]);
     assert_eq!(env.forge_calls().len(), calls, "discard never calls a host");
     assert_eq!(out["key"], key.as_str());
     assert_eq!(
@@ -75,7 +87,7 @@ fn discarding_queued_edits_keeps_the_remote_copy_and_private_note(fake: Fake) {
     env.issue(&["comment", "1", "queued"]);
     env.issue(&["edit", "1", "--title", "Changed", "--add-label", "p1"]);
     let calls = env.forge_calls().len();
-    let out = env.issue(&["discard", "1"]);
+    let out = env.issue(&["discard", "--yes", "1"]);
     assert_eq!(out["discarded"]["issue"], false);
     assert_eq!(out["discarded"]["comments"], 1);
     assert_eq!(out["discarded"]["edits"], json!(["title", "labels"]));
@@ -95,17 +107,17 @@ fn discarding_queued_edits_keeps_the_remote_copy_and_private_note(fake: Fake) {
 
 fn unknown_key_and_nothing_queued_fail(fake: Fake) {
     let env = pushable(fake, &[Spec::new(1, "Login fails")]);
-    let error = env.issue_fail(&["discard", "9"]);
+    let error = env.issue_fail(&["discard", "--yes", "9"]);
     assert!(
         error_message(&error).starts_with("issue 9 not found"),
         "{error}"
     );
-    let error = env.issue_fail(&["discard", "1"]);
+    let error = env.issue_fail(&["discard", "--yes", "1"]);
     assert!(
         error_message(&error).contains("nothing is queued"),
         "{error}"
     );
-    let error = env.issue_fail(&["discard", "local-nope"]);
+    let error = env.issue_fail(&["discard", "--yes", "local-nope"]);
     assert!(error.contains("not found"), "{error}");
 }
 
@@ -116,7 +128,7 @@ fn another_issues_pending_changes_are_untouched(fake: Fake) {
     env.issue(&["comment", "2", "queued two"]);
     let other = env.issue(&["create", "--title", "Other", "--tracker", fake.tracker()]);
     let other_key = other["key"].as_str().unwrap().to_owned();
-    env.issue(&["discard", "1"]);
+    env.issue(&["discard", "--yes", "1"]);
     let pending = keys(&env.issue(&["list", "--pending", "--state", "all"]));
     assert_eq!(pending.len(), 2, "{pending:?}");
     assert!(pending.contains(&other_key));
@@ -152,14 +164,14 @@ fn discard_is_refused_while_the_push_lock_is_held(fake: Fake) {
         )
         .unwrap();
     lock.lock().unwrap();
-    let error = env.issue_fail(&["discard", "1"]);
+    let error = env.issue_fail(&["discard", "--yes", "1"]);
     assert!(error.contains("another agt is pushing issues"), "{error}");
     assert_eq!(
         env.issue_doc(fake.tracker(), "1")["fields"]["title"],
         "Changed"
     );
     drop(lock);
-    env.issue(&["discard", "1"]);
+    env.issue(&["discard", "--yes", "1"]);
     assert_eq!(
         env.issue_doc(fake.tracker(), "1")["fields"]["title"],
         "Login fails"
@@ -174,7 +186,7 @@ fn a_stale_posting_create_can_be_discarded_and_is_reported(fake: Fake) {
         doc["create"]["post"] = json!("posting");
         doc["create"]["attempt"] = json!("attempt-1");
     });
-    let out = env.issue(&["discard", &key]);
+    let out = env.issue(&["discard", "--yes", &key]);
     assert_eq!(out["discarded"]["issue"], true);
     assert_eq!(
         out["discarded"]["possibly_sent"],
@@ -194,7 +206,7 @@ fn a_stale_posting_comment_can_be_discarded_and_is_reported(fake: Fake) {
         comment["attempt"] = json!("attempt-1");
         id = comment["id"].as_str().unwrap().to_owned();
     });
-    let out = env.issue(&["discard", "1"]);
+    let out = env.issue(&["discard", "--yes", "1"]);
     assert_eq!(out["discarded"]["issue"], false);
     assert_eq!(out["discarded"]["comments"], 1);
     assert_eq!(out["discarded"]["possibly_sent"], json!([id]), "{out}");
@@ -215,11 +227,26 @@ fn a_document_from_a_newer_agt_says_to_upgrade(fake: Fake) {
     write_doc(&env, fake, &key, |doc| {
         doc["from_a_newer_agt"] = json!(true);
     });
-    let error = env.issue_fail(&["discard", &key]);
+    let error = env.issue_fail(&["discard", "--yes", &key]);
     assert!(error.contains("newer agt"), "{error}");
     assert!(error.contains("upgrade agt"), "{error}");
     assert!(!error.contains("try again"), "{error}");
     assert!(env.issue_doc(fake.tracker(), &key)["from_a_newer_agt"] == json!(true));
+}
+
+fn the_plan_for_a_document_from_a_newer_agt_says_to_upgrade(fake: Fake) {
+    let env = pushable(fake, &[Spec::new(1, "Login fails")]);
+    let created = env.issue(&["create", "--title", "Mine", "--tracker", fake.tracker()]);
+    let local = created["key"].as_str().unwrap().to_owned();
+    env.issue(&["edit", "1", "--title", "Changed"]);
+    for key in [local.as_str(), "1"] {
+        write_doc(&env, fake, key, |doc| {
+            doc["from_a_newer_agt"] = json!(true);
+        });
+        let error = env.issue_fail(&["delete", key]);
+        assert!(error.contains("upgrade agt"), "{key}: {error}");
+        assert!(env.issue_doc(fake.tracker(), key)["from_a_newer_agt"] == json!(true));
+    }
 }
 
 fn an_issue_whose_only_queue_is_a_conflict_can_be_discarded(fake: Fake) {
@@ -234,14 +261,14 @@ fn an_issue_whose_only_queue_is_a_conflict_can_be_discarded(fake: Fake) {
     let stored = env.issue_doc(fake.tracker(), "1");
     assert_eq!(stored["conflicts"].as_array().unwrap().len(), 1);
     assert_eq!(env.issue(&["show", "1"])["pending"], false);
-    let out = env.issue(&["discard", "1"]);
+    let out = env.issue(&["discard", "--yes", "1"]);
     assert_eq!(out["discarded"]["edits"], json!([]));
     assert_eq!(out["discarded"]["comments"], 0);
     let stored = env.issue_doc(fake.tracker(), "1");
     assert_eq!(stored["conflicts"], json!([]));
     assert_eq!(stored["fields"]["title"], "Theirs");
     assert!(
-        env.issue_fail(&["discard", "1"])
+        env.issue_fail(&["discard", "--yes", "1"])
             .contains("nothing is queued")
     );
 }

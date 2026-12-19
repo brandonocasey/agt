@@ -11,16 +11,18 @@ use super::edit::{delete, edit};
 use super::findings::{self, Workflow, author, linked_issue};
 use super::input::{implementer_name, limited};
 use super::report::{self, Section};
+use super::view::{Locator, threads_prompt};
 use super::{
     Ctx, Opening, auto, find_in, find_in_mut, fresh_id, only_open_run, open_ctx, publish,
-    run_of_id, usage, view,
+    run_of_id, sync, sync_first_for, usage, view,
 };
 use crate::core::error::{Error, Result, fail};
-use crate::core::output::Output;
+use crate::core::output::{self, Format, Output};
 use crate::core::text::argument_or_stdin;
 use crate::forge::auto::Offline;
 use crate::review::cli::{
-    AuthorArgs, CheckArgs, CommentArgs, PublishScope, QaCli, QaCommand, QaFindingArgs, QaRunAction,
+    AuthorArgs, CheckArgs, CommentArgs, PublishScope, QaCli, QaCommand, QaFindingArgs, QaListArgs,
+    QaRunAction, SyncArgs,
 };
 use crate::store::model::{
     Author, Check, Outcome, QaApproval, QaRun, Target, Thread, ThreadType, last_number,
@@ -34,10 +36,19 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         cli.command,
         QaCommand::List { .. } | QaCommand::Show { .. } | QaCommand::Status { .. }
     );
-    let preview = matches!(cli.command, QaCommand::Publish { dry_run: true, .. });
-    let publishing = matches!(cli.command, QaCommand::Publish { .. });
+    let preview = matches!(
+        cli.command,
+        QaCommand::Publish { dry_run: true, .. } | QaCommand::Sync(SyncArgs { dry_run: true, .. })
+    );
+    let publishing = matches!(cli.command, QaCommand::Publish { .. } | QaCommand::Sync(_));
     if publishing {
-        Offline::current().forbid("qa publish")?;
+        Offline::current().forbid("qa sync and publish")?;
+    }
+    if let QaCommand::Status { sync, report, .. } = &cli.command
+        && sync.sync
+    {
+        Offline::current().forbid("qa status --sync")?;
+        sync_first_for(&cli.selection, Some(report), sync)?;
     }
     let mut ctx = open_ctx(
         cli.selection,
@@ -81,7 +92,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
             let usage = usage::read_role_usage_opt(usage.as_deref())?;
             let mut ended = run_end(&ctx, &run, usage)?;
             auto::publish_ended(&mut ctx, &run, Offline::current());
-            ended["status"] = status(&ctx, None)?;
+            ended["status"] = status(&ctx, None, false)?;
             ended
         }
         QaCommand::Check(args) => check(&ctx, args)?,
@@ -92,19 +103,24 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::Reply(args) => findings::reply(&ctx, &args, true)?,
         QaCommand::Edit(args) => edit(&ctx, &args)?,
         QaCommand::Delete(args) => delete(&ctx, &args)?,
-        QaCommand::List { limit } => list(&ctx, limit)?,
+        QaCommand::Resolve(args) => findings::resolve(&ctx, &args, true)?,
+        QaCommand::List(args) => return list(&ctx, &args),
         QaCommand::Show { id } => view::show(&ctx, &id)?,
-        QaCommand::Status { head, report } => {
+        QaCommand::Status {
+            head, full, report, ..
+        } => {
             return report::run(
                 &mut ctx,
                 &report,
                 Section::Qa,
                 report::Shown {
                     head: head.as_deref(),
+                    full,
                     ..report::Shown::default()
                 },
             );
         }
+        QaCommand::Sync(args) => sync::sync_command(&ctx, &args)?,
         QaCommand::Approve => approve(&ctx)?,
         QaCommand::Publish {
             dry_run,
@@ -117,6 +133,7 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
             &publish::Options {
                 dry_run,
                 not_own,
+                keep_not_own_local: false,
                 only,
                 approval: None,
                 run: None,
@@ -140,6 +157,8 @@ fn run_hint(command: &QaCommand) -> Option<String> {
         QaCommand::Reply(args) => from_id(&args.id),
         QaCommand::Edit(args) => from_id(&args.id),
         QaCommand::Delete(args) => from_id(&args.id),
+        QaCommand::Resolve(args) => args.ids.first().and_then(|id| from_id(id)),
+        QaCommand::List(args) => args.run.clone(),
         QaCommand::Show { id } => from_id(id),
         _ => None,
     }
@@ -560,7 +579,9 @@ fn evaluated(ctx: &Ctx, head: Option<&str>) -> Result<Option<(String, String)>> 
     Ok(Some((scope.head, tree)))
 }
 
-pub(super) fn status(ctx: &Ctx, head: Option<&str>) -> Result<Value> {
+/// The QA status; with `full`, also every commit with whether a check covers it, and every QA
+/// run with its checks.
+pub(super) fn status(ctx: &Ctx, head: Option<&str>, full: bool) -> Result<Value> {
     let scope = ctx.scope()?;
     let evaluated = evaluated(ctx, head)?;
     let (head, tree) = match &evaluated {
@@ -578,27 +599,97 @@ pub(super) fn status(ctx: &Ctx, head: Option<&str>) -> Result<Value> {
         "qa": qa_state(scope.existing.as_ref(), head, tree),
     });
     report::extend(&mut status, ctx, scope.existing.as_ref(), &history);
+    if full {
+        report::add_commits(&mut status, &history);
+        status["qa_runs"] = json!(
+            scope
+                .existing
+                .as_ref()
+                .map_or(&[][..], |target| &target.qa_runs)
+        );
+    }
     Ok(status)
 }
 
-fn list(ctx: &Ctx, limit: Option<u32>) -> Result<Value> {
+fn list(ctx: &Ctx, args: &QaListArgs) -> Result<Output> {
     let scope = ctx.scope()?;
     let tree = evaluated(ctx, None)?.map(|(_, tree)| tree);
-    let Some(target) = scope.existing.as_ref() else {
-        return Ok(json!({ "target": null, "runs": [], "checks": [], "count": 0, "threads": [] }));
+    let target = scope.existing.as_ref();
+    if let (Some(run), Some(target)) = (&args.run, target) {
+        find_in(&target.key, &target.qa_runs, run)?;
+    }
+    let in_run = |id: &str| {
+        args.run
+            .as_deref()
+            .is_none_or(|run| run_of_id(id, is_qa_run_id).as_deref() == Some(run))
     };
-    let runs: Vec<&QaRun> = target.qa_runs.iter().collect();
-    let threads: Vec<Value> = qa_threads(target)
-        .take(crate::core::shape::row_limit(limit))
-        .map(thread_view)
+    let runs: Vec<&QaRun> = target
+        .into_iter()
+        .flat_map(|target| &target.qa_runs)
+        .filter(|run| in_run(&run.id))
         .collect();
-    Ok(json!({
-        "target": scope.key,
+    let threads: Vec<&Thread> = target
+        .into_iter()
+        .flat_map(qa_threads)
+        .filter(|thread| !args.open || is_open(thread))
+        .filter(|thread| thread.check.as_deref().is_none_or(in_run))
+        .take(crate::core::shape::row_limit(args.limit))
+        .collect();
+    let checks = latest(&runs, tree.as_deref());
+    // Only an explicit `--format text` or `--format table` prints text, as `review list` does.
+    if matches!(
+        output::explicit_format(),
+        Some(Format::Text | Format::Table)
+    ) {
+        let mut locator = Locator {
+            repo: &ctx.repo,
+            head: scope.head_known.then(|| scope.head.clone()),
+            diffs: Default::default(),
+        };
+        return Ok(Output::Text(list_text(
+            &scope.key,
+            &checks,
+            &threads,
+            &mut locator,
+        )));
+    }
+    Ok(Output::Json(json!({
+        "target": target.map(|_| &scope.key),
         "runs": runs.iter().map(|run| run_summary(run)).collect::<Vec<_>>(),
-        "checks": latest(&runs, tree.as_deref()).iter().map(check_view).collect::<Vec<_>>(),
+        "checks": checks.iter().map(check_view).collect::<Vec<_>>(),
         "count": threads.len(),
-        "threads": threads,
-    }))
+        "threads": threads.iter().map(|thread| thread_view(thread)).collect::<Vec<_>>(),
+    })))
+}
+
+/// `qa list` as plain text: the latest check of each name, then the QA threads.
+fn list_text(
+    key: &str,
+    checks: &[CheckState],
+    threads: &[&Thread],
+    locator: &mut Locator,
+) -> String {
+    let mut out = format!("QA checks for {key} ({}):\n", checks.len());
+    if checks.is_empty() {
+        out.push_str("- none\n");
+    }
+    for state in checks {
+        let check = state.check;
+        let age = if state.current { "current" } else { "stale" };
+        out.push_str(&format!(
+            "- {} [{}] {} ({age})\n",
+            check.id,
+            check.outcome.as_str(),
+            check.name
+        ));
+    }
+    out.push('\n');
+    out.push_str(&threads_prompt(
+        &format!("QA threads for {key}"),
+        threads,
+        locator,
+    ));
+    out
 }
 
 fn approve(ctx: &Ctx) -> Result<Value> {
