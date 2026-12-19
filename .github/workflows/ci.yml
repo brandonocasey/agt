@@ -61,6 +61,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v5
       - uses: ./.github/actions/rust-cache
+      # The ubuntu image has no zsh, which the completion tests run; macOS ships it.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
       # The macOS runner has 3 cores and slow process starts. Twice the threads keep the cores
       # busy while tests wait on the processes they start.
       - run: >-

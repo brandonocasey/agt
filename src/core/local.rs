@@ -233,6 +233,30 @@ pub fn lock_file(path: &Path) -> Result<File> {
     }
 }
 
+/// Like [`lock_file`], but never creates the file: `None` when it is missing or unreadable, so a
+/// reader with nothing to wait for does not write beside a document it only reads.
+pub fn lock_existing_file(path: &Path) -> Result<Option<File>> {
+    loop {
+        let file = match OpenOptions::new().read(true).open(path) {
+            Ok(file) => file,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return fail(format!("open {}: {error}", path.display())),
+        };
+        file.lock()
+            .map_err(ctx(format!("lock {}", path.display())))?;
+        if is_current(&file, path)? {
+            return Ok(Some(file));
+        }
+    }
+}
+
 /// Tries the exclusive lock on the open `file` without waiting; `false` when another process
 /// holds it. `path` names the file in the error.
 pub fn try_lock(file: &File, path: &Path) -> Result<bool> {
