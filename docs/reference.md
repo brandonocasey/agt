@@ -121,7 +121,9 @@ A global flag that does nothing for a command is hidden from its help.
 A destructive command prints a plan and exits 0 until you pass `--yes`.
 The plan is JSON with `"plan": true`, what would go, and a `next` line that names `--yes`.
 Nothing changes without `--yes`.
-This holds for `review delete`, `qa delete`, `review pass abort`, `review finding kill`, `issue delete`, `worktree trust remove`, `worktree delete`, `worktree backups delete` and `cleanup`.
+This holds for `review delete`, `qa delete`, `review pass abort`, `review finding kill`, `issue delete`, `worktree trust remove`, `worktree delete` and `worktree backups delete`.
+`cleanup` also changes nothing without `--yes`, but its plan differs.
+It sets `"dry_run": true` and lists its categories under `"plan"`.
 `review delete` kept `--force` as a hidden alias of `--yes`.
 
 A command that sends a request to a forge takes `--dry-run`.
@@ -134,7 +136,7 @@ Reads still run, so a dry run needs a login and a network.
 Checks that a send would make still apply, and a refusal exits 6 as it would without the flag.
 A tracker whose `push` is `off` may still be previewed.
 
-The commands are `pr create`, `pr edit`, `pr upload`, `pr merge`, `pr auto-merge`, `ci retry`, `issue sync`, `review sync` and `qa sync`.
+The commands are `pr create`, `pr edit`, `pr upload`, `pr merge`, `pr auto-merge`, `ci retry`, `issue sync`, `review sync`, `qa sync` and `review approve`.
 Add `--dry-run` to `review publish`, `qa publish`, `issue push` and `review pass start` as before.
 `pr --local` takes no `--dry-run`; it sends no request.
 `issue create`, `issue edit`, `issue comment` and the publish at the end of a run take none.
@@ -781,6 +783,7 @@ It adds `qa resolve`, `qa sync`, `qa list --open --run` and `qa status --full --
 `qa list --run RUN` shows the checks and threads of that QA run.
 `qa list --format text` prints the checks and threads as plain text, as `review list --format text` does.
 `qa status --full` adds `commits`, with whether a check covers each, and `qa_runs`, each run in full.
+A merge commit has no `tested` key, as `untested_commits` never lists merges.
 `qa status --sync` imports the PR or MR first, as `review status --sync` does.
 `--pr` and `--remote` then pick it.
 
