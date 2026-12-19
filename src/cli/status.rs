@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use crate::ci;
+use crate::core::error::ErrorKind;
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
 use crate::git::Repo;
@@ -48,7 +49,8 @@ fn current_branch() -> Option<String> {
 
 /// What the host says about a branch.
 struct Forge {
-    online: bool,
+    /// What the text report prints when `pr` is null.
+    missing_pr: &'static str,
     pr: Option<Value>,
     ci: Option<Value>,
     pushed: Option<Value>,
@@ -59,9 +61,16 @@ impl Forge {
     fn read(branch: &str) -> Self {
         // `landable` needs no host; the rest do.
         let online = !Offline::current().is_set();
-        let pr = online
-            .then(|| run(&["pr", "show", "--branch", branch]))
-            .flatten();
+        // "none" only when the host answered that there is no PR, or no host is configured.
+        let (pr, missing_pr) = if online {
+            match run(&["pr", "show", "--branch", branch]) {
+                Ok(pr) => (Some(pr), "-"),
+                Err(ErrorKind::NotFound) => (None, "none"),
+                Err(_) => (None, "-"),
+            }
+        } else {
+            (None, "-")
+        };
         let ci = pr
             .as_ref()
             .and_then(|pr| pr["number"].as_u64())
@@ -71,10 +80,10 @@ impl Forge {
         } else {
             "landable"
         };
-        let reports = run(&["branch", "check", branch, "--checks", checks]);
+        let reports = run(&["branch", "check", branch, "--checks", checks]).ok();
         let report = |name: &str| reports.as_ref().map(|all| all["checks"][name].clone());
         Self {
-            online,
+            missing_pr,
             pr,
             ci,
             pushed: report("pushed").filter(|value| !value.is_null()),
@@ -94,10 +103,8 @@ impl Forge {
     }
 
     fn lines(self) -> String {
-        // Offline the lookup was skipped, so "none" would claim there is no PR.
-        let missing_pr = if self.online { "none" } else { "-" };
         let pr = self.pr.map_or_else(
-            || missing_pr.to_owned(),
+            || self.missing_pr.to_owned(),
             |pr| format!("#{} {}", pr["number"], pr["state"].as_str().unwrap_or("-")),
         );
         let ci = self.ci.map_or_else(
@@ -125,16 +132,16 @@ impl Forge {
     }
 }
 
-/// The JSON a command of this program prints, or `None` when it fails.
-fn run(args: &[&str]) -> Option<Value> {
+/// The JSON a command of this program prints, or the kind of error it stops on.
+fn run(args: &[&str]) -> std::result::Result<Value, ErrorKind> {
     let line = std::iter::once("agt").chain(args.iter().copied());
-    let cli = super::try_parse(line).ok()?;
-    let mut output = super::dispatch(cli.command).ok()?;
+    let cli = super::try_parse(line).map_err(|_| ErrorKind::Usage)?;
+    let mut output = super::dispatch(cli.command).map_err(|error| error.kind)?;
     while let Output::Report(inner, _) = output {
         output = *inner;
     }
     match output {
-        Output::Json(value) => Some(value),
-        _ => None,
+        Output::Json(value) => Ok(value),
+        _ => Err(ErrorKind::Other),
     }
 }

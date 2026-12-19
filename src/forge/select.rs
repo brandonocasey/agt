@@ -1,7 +1,7 @@
 //! Choosing the tracker a command acting on one PR/MR talks to, and what its modes allow.
 
 use crate::core::config::{Config, Kind, Mode, RemoteSet, Tracker, forge_of};
-use crate::core::error::{Error, Result, usage};
+use crate::core::error::{Error, ErrorKind, Result, usage};
 use crate::forge::service;
 use crate::forge::{PrRef, hosts};
 use crate::git::{RemoteLocation, Repo};
@@ -179,7 +179,7 @@ pub fn require_tracker(
         } else {
             ""
         };
-        Error::new(format!(
+        Error::of(ErrorKind::NotFound, format!(
             "no tracker for {}: add a GitHub, GitLab or Forgejo origin remote, a [[tracker]], or pass a PR/MR URL{hint}",
             kind_name(kind)
         ))

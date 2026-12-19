@@ -577,9 +577,9 @@ fn execute(
             }
             let branch = branch_of(repo, branch)?;
             let Some(found) = provider.of_branch(&branch)? else {
-                return fail(format!(
-                    "no PR/MR for branch {branch} in {}",
-                    provider.place()
+                return Err(Error::of(
+                    ErrorKind::NotFound,
+                    format!("no PR/MR for branch {branch} in {}", provider.place()),
                 ));
             };
             shown(provider.view(&found.at())?)

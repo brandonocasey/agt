@@ -93,3 +93,48 @@ fn the_host_fields_follow_the_listing_with_all() {
     let shown = status(&env, &["--offline", "--all"]);
     assert!(shown.get("pr").is_none());
 }
+
+fn text_with_pr_lookup(env: &Env, lookup: Option<&str>) -> String {
+    env.git(&["remote", "add", "origin", "https://github.com/o/r.git"]);
+    let args = [
+        "api",
+        "graphql",
+        "-f",
+        "query=PrList",
+        "-f",
+        "owner=o",
+        "-f",
+        "name=r",
+        "-f",
+        "branch=feat",
+    ];
+    match lookup {
+        Some(error) => env.fail_call_with(&args, error),
+        None => env.respond(
+            &args,
+            r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequests":{"nodes":[]}}}}"#,
+        ),
+    }
+    let output = env
+        .bin(&env.repo)
+        .args(["status", "--format", "text"])
+        .output()
+        .unwrap();
+    output.stdout_text()
+}
+
+#[test]
+fn a_failed_pr_lookup_is_not_reported_as_no_pr() {
+    let env = on_a_branch();
+    let text = text_with_pr_lookup(&env, Some("gh: HTTP 401 Unauthorized"));
+    assert!(text.contains("pr: -\n"), "{text}");
+    let shown = status(&env, &[]);
+    assert_eq!(shown["pr"], Value::Null);
+}
+
+#[test]
+fn a_lookup_that_finds_no_pr_says_none() {
+    let env = on_a_branch();
+    let text = text_with_pr_lookup(&env, None);
+    assert!(text.contains("pr: none\n"), "{text}");
+}
