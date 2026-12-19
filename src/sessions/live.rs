@@ -287,31 +287,20 @@ fn watch(cli: &Cli) -> Result<u8> {
         let now = clock::now_secs()?;
         let rows = claude_rows(now, None);
         let events = poll(&mut seen, rows, now, agents::exists);
-        let first = polls == 0;
-        if first && !emit(&snapshot_event("initial", &seen, now))? {
-            return Ok(0);
+        let mut lines = Vec::new();
+        if polls == 0 {
+            lines.push(snapshot_event("initial", &seen, now));
         }
-        for event in &events {
-            if !emit(&event.to_json())? {
+        lines.extend(events.iter().map(Event::to_json));
+        for line in &lines {
+            if !emit(line)? {
                 return Ok(0);
             }
         }
         polls += 1;
-        let matched = events
-            .iter()
-            .any(|event| cli.until.iter().any(|want| want.name() == event.kind));
         let elapsed = Duration::from_secs(u64::try_from(now - started).unwrap_or(0));
         let timed_out = limit.is_some_and(|limit| elapsed >= limit);
-        let reason = if matched {
-            Some(("matched", 0))
-        } else if timed_out {
-            Some(("timeout", TIMED_OUT))
-        } else if cli.max_polls.is_some_and(|max| polls >= max) {
-            Some(("max_polls", 0))
-        } else {
-            None
-        };
-        if let Some((reason, code)) = reason {
+        if let Some((reason, code)) = stop(cli, &events, timed_out, polls) {
             let mut last = snapshot_event("final", &seen, now);
             last["reason"] = json!(reason);
             emit(&last)?;
@@ -319,6 +308,22 @@ fn watch(cli: &Cli) -> Result<u8> {
         }
         let left = limit.map_or(wait.interval, |limit| wait.interval.min(limit - elapsed));
         clock::sleep(left);
+    }
+}
+
+/// Why `--watch` ends after this poll, with its exit status; `None` to poll again.
+fn stop(cli: &Cli, events: &[Event], timed_out: bool, polls: u64) -> Option<(&'static str, u8)> {
+    let matched = events
+        .iter()
+        .any(|event| cli.until.iter().any(|want| want.name() == event.kind));
+    if matched {
+        Some(("matched", 0))
+    } else if timed_out {
+        Some(("timeout", TIMED_OUT))
+    } else if cli.max_polls.is_some_and(|max| polls >= max) {
+        Some(("max_polls", 0))
+    } else {
+        None
     }
 }
 
