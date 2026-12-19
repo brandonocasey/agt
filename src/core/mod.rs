@@ -22,3 +22,4 @@ pub mod table;
 pub(crate) mod testing;
 pub mod text;
 pub mod transcripts;
+pub mod waiting;

@@ -14,6 +14,7 @@ use super::remote::Remote;
 use super::{How, Native, Pr, State};
 use crate::core::error::{Error, Result, fail, usage};
 use crate::core::shell::quote;
+use crate::core::waiting::Wait;
 use crate::git::Repo;
 use crate::git::fast_forward::{Update, fast_forward};
 use crate::store::model::ReviewState;
@@ -32,17 +33,20 @@ struct Row {
 pub struct Local<'a> {
     repo: &'a Repo,
     gates: &'a dyn Gates,
+    /// How long and how often an auto-merge looks at the gates.
+    wait: Wait,
     /// The git common directory, which tells repositories apart in the records.
     common: String,
 }
 
 impl<'a> Local<'a> {
-    pub fn new(repo: &'a Repo, gates: &'a dyn Gates) -> Result<Self> {
+    pub fn new(repo: &'a Repo, gates: &'a dyn Gates, wait: Wait) -> Result<Self> {
         let common = fs::canonicalize(repo.common_dir()?)
             .map_err(|error| Error::new(format!("resolve the git directory: {error}")))?;
         Ok(Self {
             repo,
             gates,
+            wait,
             common: common.display().to_string(),
         })
     }

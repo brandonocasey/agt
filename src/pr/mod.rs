@@ -29,6 +29,7 @@ use crate::core::error::{Error, ErrorKind, Result, fail, usage};
 use crate::core::output::{self, Output, TIMED_OUT};
 use crate::core::shape;
 use crate::core::text::argument_or_stdin;
+use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
 use crate::forge::parse_pr;
 use crate::forge::transport::preview;
@@ -205,7 +206,7 @@ enum Command {
     /// through auto-merge, so it needs --method too. GitLab cannot rebase on merge.
     ///
     /// With --local, <NUMBER> is the branch name. Without --auto it merges at once. With --auto
-    /// it records an intent and polls every 5 seconds, up to 270 seconds. It merges when four
+    /// it records an intent and polls every --interval (5 seconds), up to --timeout (270 seconds). It merges when four
     /// gates pass at the head. Checks: an `agt check run` pass for the tree. Review: no
     /// unreviewed commit and no open blocking finding. Approval: one at exactly the head. Lands:
     /// the branch can land. A gate that still fails exits 3, naming it. The intent is kept.
@@ -226,6 +227,9 @@ enum Command {
         /// Merge when checks pass instead of now.
         #[arg(long)]
         auto: bool,
+        /// With `--local`, how long and how often the wait for the gates looks.
+        #[command(flatten)]
+        waiting: Options,
         #[command(flatten)]
         preview: DryRun,
     },
@@ -245,12 +249,23 @@ enum Command {
         /// For `on`: the head to merge; default: the current head.
         #[arg(long)]
         sha: Option<String>,
+        /// With `--local` and `on`, how long and how often the wait for the gates looks.
+        #[command(flatten)]
+        waiting: Options,
         #[command(flatten)]
         preview: DryRun,
     },
 }
 
 impl Command {
+    /// The `--timeout` and `--interval` given; only the local auto-merge waits.
+    fn waiting(&self) -> Options {
+        match self {
+            Self::Merge { waiting, .. } | Self::AutoMerge { waiting, .. } => *waiting,
+            _ => Options::default(),
+        }
+    }
+
     fn dry_run(&self) -> bool {
         match self {
             Self::Create(CreateArgs { preview, .. })
@@ -386,7 +401,11 @@ impl Pr {
 /// The local provider for `--local`, else the provider for the selected tracker's forge.
 fn provider<'a>(repo: &'a Repo, cli: &Cli, gates: &'a dyn Gates) -> Result<Box<dyn Provider + 'a>> {
     if cli.local {
-        return Ok(Box::new(Local::new(repo, gates)?));
+        return Ok(Box::new(Local::new(
+            repo,
+            gates,
+            cli.command.waiting().or(Wait::local_merge()),
+        )?));
     }
     let config = Config::load_for_repo(repo)?;
     let given = match &cli.command {
@@ -450,6 +469,9 @@ pub fn run(cli: Cli, gates: &dyn Gates) -> Result<(Output, Option<String>)> {
             return usage("--dry-run previews forge requests; --local sends none");
         }
         preview::start();
+    }
+    if cli.command.waiting().given() && !cli.local {
+        return usage("--timeout and --interval wait on a local auto-merge; use them with --local");
     }
     let repo = Repo::discover()?;
     let provider = provider(&repo, &cli, gates)?;

@@ -10,10 +10,10 @@ use clap::Args;
 use regex::{Regex, RegexBuilder};
 
 use crate::core::agents::{self, Proc};
-use crate::core::duration;
 use crate::core::error::{Error, Result};
 use crate::core::output::{Output, TIMED_OUT};
 use crate::core::process::{self, Polled};
+use crate::core::waiting::{Options, Wait};
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("condition").multiple(false)))]
@@ -24,13 +24,9 @@ Examples:
   agt wait --gone 4242                # until process 4242 ends
   agt wait -- test -d dist            # until the command succeeds")]
 pub struct Cli {
-    /// Give up after this long (`90s`, `5m`, `1h` or plain seconds).
-    /// Stop any check still running, with its children.
-    #[arg(long, default_value = "270s", value_parser = duration::parse_positive)]
-    timeout: Duration,
-    /// Time between checks.
-    #[arg(long, default_value = "5s", value_parser = duration::parse_positive)]
-    interval: Duration,
+    /// With `--timeout`, a check still running is stopped, with its children.
+    #[command(flatten)]
+    waiting: Options,
     /// Done once this path exists.
     #[arg(long, value_name = "PATH", group = "condition")]
     exists: Option<PathBuf>,
@@ -96,7 +92,8 @@ impl Cli {
         } else {
             Condition::Sleep
         };
-        (condition, self.timeout, self.interval)
+        let wait = self.waiting.or(Wait::COMMAND);
+        (condition, wait.timeout, wait.interval)
     }
 }
 

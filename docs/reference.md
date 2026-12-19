@@ -202,9 +202,8 @@ Long arguments are cut.
 
 These flags take a duration:
 
-- `wait --timeout` and `--interval`
-- `ci wait` and `ci watch --timeout`, `--interval` and `--max-interval`
-- `worktree prepare --timeout`
+- `--timeout` and `--interval` of the waiting commands, below
+- `ci wait` and `ci watch --max-interval`
 - `ps --interval`
 - `sessions report --gap`, the idle gap that counts as a cache gap
 
@@ -212,6 +211,23 @@ A duration is `90s`, `5m`, `1h` or plain seconds.
 Fractions are allowed (`0.5`, `1.5m`).
 A plain number is seconds, except for `sessions report --gap`, where it is minutes.
 A duration over one year is refused.
+A `--timeout` or `--interval` of zero is refused (exit 2).
+
+### Waiting commands
+
+Every command that waits takes `--timeout` and `--interval`, with the same names and the same duration form.
+A wait that passes its `--timeout` exits 3.
+These are the defaults:
+
+| Command | `--timeout` | `--interval` |
+| --- | --- | --- |
+| `wait` | 270s | 5s |
+| `ci wait`, `ci watch` | 1h | 15s, doubling up to `--max-interval` (120s) |
+| `worktree prepare --wait` | 270s | 1s |
+| `pr merge --auto --local`, `pr auto-merge on --local` | 270s | 5s |
+
+The two flags on `pr` are refused without `--local`, as only a local auto-merge waits.
+The code keeps these defaults in `src/core/waiting.rs`.
 
 A reader that closes stdout early, such as `head`, ends the command quietly.
 It prints no error.
@@ -1876,7 +1892,7 @@ first poll too. With several targets each must meet it, and a target that did st
 Exit status: 0 every target met `--until` (or a reader closed stdout), 1 a PR or MR closed or merged before
 it met `--until` (the `final` reason is `closed` or `merged`), 6 query error (the reason is
 `query_error`; a failed read is retried like those of `wait`, 5 in a row), 3 timeout, 130 or 143 after SIGINT
-or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are those of `wait`.
+or SIGTERM. The `--timeout` and `--interval` defaults are in [Waiting commands](#waiting-commands); `--max-interval` is 120 seconds.
 
 `push` carries `forced`: `true` when the host says the head was force-pushed, `false` when it says it was
 not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a force-push with a push before
@@ -2114,7 +2130,7 @@ The `number` and `url` fields are `null`. `state` is `open` until the branch is 
   Closing keywords (`Fixes local-ab12cd`) are read from every commit message of the branch.
 - `merge --auto` and `auto-merge on` record an intent in `$XDG_STATE_HOME/agents/pr/local-auto-merge.json`. The intent holds the branch, head sha, method and waiter id. It is keyed by the git common directory and the branch.
 
-  Both poll every 5 seconds, up to 270 seconds. They wait until all gates pass at the head. Then the branch lands. The gates are:
+  Both poll every `--interval` (5 seconds), up to `--timeout` (270 seconds). They wait until all gates pass at the head. Then the branch lands. The gates are:
   1. checks: an `agt check run` pass is recorded for the head's tree. Its log is still there;
   2. review: the branch has a review at the head. No commit since the base is unreviewed. No blocking finding is open;
   3. approval: an approval is recorded at exactly the head (`agt review publish --approve`).
@@ -2325,7 +2341,7 @@ agt worktree create BRANCH [--from C] [--path P] [--prepare] [--no-hooks] [--bac
 agt worktree create NAME --detach C [--path P] [--prepare] [--no-hooks] [--background]  # no branch, e.g. a review
 agt worktree prepare [BRANCH|PATH] [--clone-deps]  # install dependencies from the lockfiles
 agt worktree prepare --hooks [BRANCH|PATH]  # rerun only the create hooks, no installs (after a failed one)
-agt worktree prepare --wait [BRANCH|PATH] [--timeout TIME]  # wait for the background setup `create --background` started
+agt worktree prepare --wait [BRANCH|PATH] [--timeout TIME] [--interval TIME]  # wait for the background setup `create --background` started
 agt worktree port [BRANCH|PATH] [--env]    # a stable dev-server port
 agt worktree list [--all-repos] [--limit N]  # this repository's linked worktrees, or every repository under the roots
 agt worktree delete BRANCH|PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)

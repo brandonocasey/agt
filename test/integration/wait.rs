@@ -325,3 +325,34 @@ fn only_one_condition_is_allowed() {
         assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
     }
 }
+
+/// Every waiting command takes the same two options, read the same way.
+#[test]
+fn every_waiting_command_shares_the_timeout_and_interval_options() {
+    let env = Env::new();
+    let commands: [&[&str]; 5] = [
+        &["wait"],
+        &["ci", "wait", "#1"],
+        &["ci", "watch", "#1"],
+        &["worktree", "prepare", "--wait"],
+        &["pr", "--local", "merge", "x", "--sha", "abc", "--auto"],
+    ];
+    for command in commands {
+        for flag in ["--timeout", "--interval"] {
+            for bad in ["0", "soon"] {
+                let output = env
+                    .bin(&env.repo)
+                    .args(command)
+                    .args([flag, bad])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{command:?} {flag} {bad}: {}",
+                    output.stderr_text()
+                );
+            }
+        }
+    }
+}

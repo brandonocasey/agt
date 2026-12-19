@@ -7,21 +7,11 @@ use std::time::{Duration, Instant};
 
 use super::{Local, method_of};
 use crate::core::clock;
-use crate::core::env;
 use crate::core::error::{Result, fail};
 use crate::pr::intent::{self, Intent};
 use crate::pr::provider::{Outcome, Provider};
 use crate::pr::{How, Pr, gates};
 use crate::store::model::ReviewState;
-
-/// Seconds between two looks at the gates.
-const POLL_SECS: u64 = 5;
-
-/// Seconds of polling before a call gives up; the merge itself is never cut short.
-const WAIT_SECS: u64 = 270;
-
-/// Test-only override of [`WAIT_SECS`], in seconds.
-const WAIT_OVERRIDE: &str = "AGT_AUTO_MERGE_WAIT_SECS";
 
 /// What one look at an intent found.
 enum Attempt {
@@ -51,8 +41,9 @@ impl Local<'_> {
             )?;
         }
         let started = Instant::now();
-        let wait_secs = env::number(WAIT_OVERRIDE).unwrap_or(WAIT_SECS);
-        let mut waited = 0;
+        let poll = self.wait.interval;
+        let wait = self.wait.timeout;
+        let mut waited = Duration::ZERO;
         loop {
             let failing = {
                 let _lock = intent::lock(&key)?;
@@ -63,12 +54,12 @@ impl Local<'_> {
             };
             // Polls count under `AGT_NOW`, where `sleep` returns at once. The clock stops a poll
             // that would start late.
-            let left = Duration::from_secs(wait_secs).saturating_sub(started.elapsed());
-            if waited >= wait_secs || left < Duration::from_secs(POLL_SECS) {
+            let left = wait.saturating_sub(started.elapsed());
+            if waited >= wait || left < poll {
                 return Ok(Outcome::Pending(failing));
             }
-            clock::sleep(Duration::from_secs(POLL_SECS));
-            waited += POLL_SECS;
+            clock::sleep(poll);
+            waited += poll;
         }
     }
 
