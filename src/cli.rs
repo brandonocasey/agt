@@ -15,6 +15,7 @@ use crate::doctor;
 use crate::issue;
 use crate::pr;
 use crate::review;
+use crate::schema;
 use crate::secrets;
 use crate::sessions;
 use crate::task;
@@ -82,6 +83,8 @@ enum Command {
     /// per hit (`--json`: `{count, findings}` with path, line, rule), never the matched text. Exit 0 when clean,
     /// 1 on any match, 6 on an error. A line containing `agt-secrets: allow` is skipped.
     Secrets(secrets::Cli),
+    /// The JSON shape a command prints: each field's path and type.
+    Schema(schema::Cli),
     /// Check that this host and repository are set up for agt. Read-only; exit 0 ok or warnings only, 1 a check failed.
     Doctor(doctor::Cli),
     /// Wait for a path, file text, process or check, up to `--timeout` seconds (exit 3). With no condition, sleep `--timeout` seconds.
@@ -186,6 +189,7 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Worktree(args) => worktree::run(args),
         Command::Secrets(args) => secrets::run(args),
         Command::Doctor(args) => doctor::run(args),
+        Command::Schema(args) => schema::run(args),
         Command::Wait(args) => wait::run(args),
         Command::Completions { shell } => completions(shell),
     }

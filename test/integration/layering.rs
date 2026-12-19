@@ -11,9 +11,9 @@ use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
 /// Modules that must not import a domain module.
 const FOUNDATIONS: [&str; 4] = ["core", "store", "git", "forge"];
 /// Modules that must not import each other and that foundations must not import.
-const DOMAINS: [&str; 12] = [
+const DOMAINS: [&str; 13] = [
     "review", "issue", "ci", "task", "sessions", "worktree", "secrets", "pr", "branch", "doctor",
-    "check", "wait",
+    "check", "wait", "schema",
 ];
 /// Modules outside both rules. `cleanup` imports every domain's `prune`. `cli` and `main` wire the
 /// commands together.

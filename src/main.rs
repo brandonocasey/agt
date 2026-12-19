@@ -10,6 +10,7 @@ mod git;
 mod issue;
 mod pr;
 mod review;
+mod schema;
 mod secrets;
 mod sessions;
 mod store;

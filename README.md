@@ -97,6 +97,7 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 - `agt pr` shows, creates, edits, and merges pull requests and merge requests, and uploads images for their descriptions. With `--local`, `show`, `list`, `merge` and `merge --auto` work on local branches with no forge. `merge` fast-forwards, or rebases first with `--method rebase`. `merge --auto` waits up to 270 seconds, then exits 3 if a gate still fails.
 - `agt ci` waits for checks, or for a PR or MR to merge or close. `agt ci watch` prints an event for each change of a PR or MR (comments, reviews, checks, pushes, rebases, close or merge). Its failure report lists the failed checks of a GitHub or Forgejo PR (with failing steps on Forgejo). For a GitLab MR it also compares failures against default-branch history. `ci log` prints one job's log (GitLab, GitHub or Forgejo). `ci retry` reruns a job, or the failed jobs of a GitLab pipeline or GitHub run. It also reruns a whole Forgejo/Gitea run.
 - `agt secrets` scans repository files for credential patterns without printing matched values.
+- `agt schema <command>` prints the JSON fields and types a command prints.
 - `agt doctor` checks host tools and repository setup, with hints for problems it finds.
 - `agt check run` skips a test or lint command that already passed on the same git tree, recording a pass only if the code did not change during the run.
 - `agt completions <bash|zsh|fish|elvish|powershell>` prints a shell completion script for every command and flag.
@@ -105,7 +106,7 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
   - a process is gone, or no running process of this user matches a command-line regex
   - a check succeeds
 
-[Pull and merge requests](docs/reference.md#pr) · [CI](docs/reference.md#ci) · [Secrets](docs/reference.md#secrets) · [Doctor](docs/reference.md#doctor) · [Check](docs/reference.md#check) · [Wait](docs/reference.md#wait)
+[Pull and merge requests](docs/reference.md#pr) · [CI](docs/reference.md#ci) · [Secrets](docs/reference.md#secrets) · [Doctor](docs/reference.md#doctor) · [Check](docs/reference.md#check) · [Wait](docs/reference.md#wait) · [Schema](docs/reference.md#schema)
 
 ## How it fits into your workflow
 

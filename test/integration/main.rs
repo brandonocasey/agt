@@ -41,6 +41,7 @@ mod review_issue;
 mod review_report;
 mod reviewed;
 mod run_metadata;
+mod schema;
 mod secrets;
 mod session_index;
 mod sessions;

@@ -110,6 +110,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("issue push", "agt issue push --dry-run"),
     ("cleanup", "agt cleanup --kind reviews,issues"),
     ("cleanup count", "agt cleanup count"),
+    ("schema", "agt schema pr list"),
     ("pr show", "agt pr show 123"),
     ("pr list", "agt pr list --state closed --limit 20"),
     ("pr create", "agt pr create --title 'Fix login' --draft"),

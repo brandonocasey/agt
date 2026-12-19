@@ -14,7 +14,7 @@ For installation and a local example, follow [Getting started](getting-started.m
 - [Pull and merge requests](#pr) and [CI](#ci) (`wait`, `failures`, `log` and `retry`)
 - [Offline](#offline) and [Forgejo and Gitea](#forgejo-and-gitea)
 - [Sessions](#sessions) and [running agents](#ps)
-- [Secrets](#secrets), [check](#check), [wait](#wait), [doctor](#doctor), and [cleanup](#cleanup)
+- [Secrets](#secrets), [check](#check), [wait](#wait), [schema](#schema), [doctor](#doctor), and [cleanup](#cleanup)
 - [Compatibility](#compatibility) and [testing](#testing)
 
 ## Compatibility
@@ -2587,6 +2587,22 @@ every command, subcommand and flag of the installed version. It needs no reposit
 network. An unknown shell exits 2 with the accepted names. Load it from the shell's startup file,
 for example `source <(agt completions zsh)` in zsh. Or write it where the shell looks for
 completions. Regenerate it after upgrading agt.
+
+## Schema
+
+`agt schema [COMMAND]` prints the JSON shape that a command prints, so a script need not guess `--pick` paths.
+`agt schema pr list` prints `{command, output, fields}`.
+Each field has a `path` and a `type`.
+A path joins keys with dots, and `*` maps an array, as in `prs.*.number`.
+A type is `string`, `number`, `boolean`, `array` or `object`, and `string|null` allows several.
+A path ending in `?` is left out in some cases, such as `plan?`, which only a run without `--yes` prints.
+`output` is `json` for one document, `lines` for one document per line (`ci wait` and `ci watch`) and `text` for text.
+A list command has `count` and its plural key, with the fields of each row below it.
+`agt schema` alone lists every command.
+An unknown command exits 2.
+It needs no repository and no network.
+The table lives in `src/schema.rs`, and a test compares it with the real output of the main commands.
+Fields that vary by case, such as the nested objects of a review thread, list only the keys that are always there.
 
 ## Doctor
 
