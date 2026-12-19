@@ -80,10 +80,10 @@ impl Scenario {
     }
 }
 
-struct Outcome {
+pub(crate) struct Outcome {
     status: i32,
     stderr: String,
-    events: Vec<Value>,
+    pub(crate) events: Vec<Value>,
 }
 
 fn events(stdout: &[u8]) -> Vec<Value> {
@@ -122,12 +122,12 @@ fn run_with(steps: &[Step], target: &str, extra: &[&str], env: &[(&str, &str)]) 
     run_args(steps, &[target], extra, env)
 }
 
-fn run(steps: &[Step]) -> Outcome {
+pub(crate) fn run(steps: &[Step]) -> Outcome {
     run_with(steps, GITHUB_TARGET, &[], &[])
 }
 
 /// The reply to the one GraphQL read of a PR: its fields and its status check rollup.
-fn pull(fields: Value, contexts: &[Value]) -> String {
+pub(crate) fn pull(fields: Value, contexts: &[Value]) -> String {
     let pull = overlay(
         json!({
         "number": 42,
@@ -146,7 +146,7 @@ fn pull(fields: Value, contexts: &[Value]) -> String {
     json!({"data": {"repository": {"pullRequest": pull}}}).to_string()
 }
 
-fn run_node(name: &str, status: &str, conclusion: Option<&str>) -> Value {
+pub(crate) fn run_node(name: &str, status: &str, conclusion: Option<&str>) -> Value {
     json!({
         "__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
         "title": "", "detailsUrl": "https://github.com/owner/repo/actions/runs/1",
@@ -155,7 +155,7 @@ fn run_node(name: &str, status: &str, conclusion: Option<&str>) -> Value {
     })
 }
 
-fn open(contexts: &[Value]) -> String {
+pub(crate) fn open(contexts: &[Value]) -> String {
     pull(json!({}), contexts)
 }
 
@@ -1947,7 +1947,11 @@ fn gitlab_jobs(jobs: &[(&str, &str)]) -> String {
     json!(jobs).to_string()
 }
 
-fn gitlab_job_wait(pipeline_status: &str, jobs: &[(&str, &str)], names: &[&str]) -> Outcome {
+pub(crate) fn gitlab_job_wait(
+    pipeline_status: &str,
+    jobs: &[(&str, &str)],
+    names: &[&str],
+) -> Outcome {
     let mr = mr_path("merge_requests/7");
     let mr_reply = merge_request(json!({
         "head_pipeline": {"id": 99, "status": pipeline_status, "web_url": "u"},

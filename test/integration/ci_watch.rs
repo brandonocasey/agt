@@ -10,7 +10,7 @@ use crate::support::steps::{Step, step};
 use crate::support::{Env, OutputText};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/fake-steps.sh");
-const GITHUB_TARGET: &str = "owner/repo#42";
+pub(crate) const GITHUB_TARGET: &str = "owner/repo#42";
 const GITLAB_TARGET: &str = "group/sub/project!7";
 const GITLAB_PROJECT: &str = "projects/group%2Fsub%2Fproject";
 const FORGEJO_TARGET: &str = "https://codeberg.org/o/r/pulls/5";
@@ -33,10 +33,10 @@ fn failing(includes: &str, stderr: &str) -> Step {
     }
 }
 
-struct Outcome {
+pub(crate) struct Outcome {
     status: i32,
     stderr: String,
-    events: Vec<Value>,
+    pub(crate) events: Vec<Value>,
 }
 
 impl Outcome {
@@ -62,7 +62,7 @@ impl Outcome {
     }
 }
 
-fn watch(steps: &[Step], target: &str, extra: &[&str], env: &[(&str, &str)]) -> Outcome {
+pub(crate) fn watch(steps: &[Step], target: &str, extra: &[&str], env: &[(&str, &str)]) -> Outcome {
     let scenario = Env::new();
     let dir = scenario.path("steps");
     fs::create_dir_all(&dir).unwrap();
@@ -204,7 +204,7 @@ fn github_poll(fields: &Value, contexts: &[Value], talk: &Talk) -> Vec<Step> {
 }
 
 /// The first poll of the kinds test: an open draft with one label, no reviewer and a running check.
-fn github_before() -> Vec<Step> {
+pub(crate) fn github_before() -> Vec<Step> {
     github_poll(
         &json!({"isDraft": true, "labels": {"nodes": [{"name": "bug"}]}}),
         &pending(),
@@ -213,7 +213,7 @@ fn github_before() -> Vec<Step> {
 }
 
 /// The second poll: every field the first has changed, and the PR merged.
-fn github_after() -> Vec<Step> {
+pub(crate) fn github_after() -> Vec<Step> {
     let fields = json!({
         "title": "New", "body": "new", "isDraft": false, "mergeable": "CONFLICTING",
         "baseRefName": "release", "baseRefOid": "b2", "headRefOid": "def456",

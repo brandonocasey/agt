@@ -2,9 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::support::steps::{Step, step};
 use crate::support::{Env, OutputText};
+use crate::{ci_wait, ci_watch};
 
 fn agt(env: &Env, args: &[&str]) -> Value {
     let output = env.bin(&env.repo).args(args).output().unwrap();
@@ -258,4 +260,109 @@ fn no_argument_lists_every_command() {
         .collect();
     assert!(names.contains(&"pr list") && names.contains(&"schema"));
     assert_eq!(listed["count"], names.len());
+}
+
+#[test]
+fn the_table_matches_check_clear_and_doctor_fix() {
+    let env = repo();
+    let ran = env
+        .bin(&env.repo)
+        .args(["check", "run", "--name", "t", "--", "true"])
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(0));
+    let plan = agt(&env, &["check", "clear"]);
+    assert_eq!(plan["plan"], true, "{plan}");
+    assert_eq!(plan["count"], 1);
+    conforms("check clear", &plan);
+    let cleared = agt(&env, &["check", "clear", "--yes"]);
+    assert_eq!(cleared["removed"], 1, "{cleared}");
+    conforms("check clear", &cleared);
+
+    let fixes = agt(&env, &["doctor", "--fix"]);
+    assert_eq!(fixes["plan"], true, "{fixes}");
+    assert!(!fixes["fixes"].as_array().unwrap().is_empty(), "{fixes}");
+    conforms("doctor", &fixes);
+}
+
+#[test]
+fn the_table_matches_ci_wait_lines() {
+    let mut lines = Vec::new();
+    lines.extend(
+        ci_wait::run(&[
+            step(
+                "PullChecks",
+                &ci_wait::open(&[ci_wait::run_node("test", "IN_PROGRESS", None)]),
+            ),
+            step(
+                "PullChecks",
+                &ci_wait::open(&[ci_wait::run_node("test", "COMPLETED", Some("SUCCESS"))]),
+            ),
+        ])
+        .events,
+    );
+    lines.extend(
+        ci_wait::run(&[
+            step(
+                "PullChecks",
+                &ci_wait::open(&[ci_wait::run_node("t", "IN_PROGRESS", None)]),
+            ),
+            step(
+                "PullChecks",
+                &ci_wait::pull(json!({"headRefOid": "def456"}), &[]),
+            ),
+        ])
+        .events,
+    );
+    lines.extend(
+        ci_wait::gitlab_job_wait("running", &[("build", "success")], &["build", "e2e"]).events,
+    );
+    for line in &lines {
+        conforms("ci wait", line);
+    }
+    let printed: BTreeSet<String> = lines.iter().fold(BTreeSet::new(), |mut all, line| {
+        printed_paths(line, "", &mut all);
+        all
+    });
+    for path in [
+        "expectedHead",
+        "observedHead",
+        "checks.*.workflow",
+        "pipeline.id",
+        "missingChecks",
+    ] {
+        assert!(
+            printed.contains(path),
+            "no line printed {path}: {printed:?}"
+        );
+    }
+}
+
+#[test]
+fn the_table_matches_ci_watch_lines() {
+    let steps: Vec<Step> = ci_watch::github_before()
+        .into_iter()
+        .chain(ci_watch::github_after())
+        .collect();
+    let outcome = ci_watch::watch(&steps, ci_watch::GITHUB_TARGET, &[], &[]);
+    assert_eq!(outcome.events.len(), 15, "{:?}", outcome.events);
+    for line in &outcome.events {
+        conforms("ci watch", line);
+    }
+    let printed: BTreeSet<String> = outcome
+        .events
+        .iter()
+        .fold(BTreeSet::new(), |mut all, line| {
+            printed_paths(line, "", &mut all);
+            all
+        });
+    for path in [
+        "checks", "from", "to", "forced", "change", "added", "removed", "id", "thread", "url",
+        "author", "body", "path", "edited",
+    ] {
+        assert!(
+            printed.contains(path),
+            "no line printed {path}: {printed:?}"
+        );
+    }
 }

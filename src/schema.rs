@@ -51,6 +51,7 @@ pub struct Shape {
     /// Fields added to `fields`, or to each row of a list, that other commands share.
     pub also: &'static [Field],
     /// Field lists that sit below a path of the output: `("pr", PR)` lists `pr.number`, and so on.
+    /// An empty path adds the list at the top.
     pub mounts: &'static [(&'static str, &'static [Field])],
 }
 
@@ -210,6 +211,86 @@ const CHECK_ROW: &[Field] = &[
 
 /// The state of a PR/MR's checks, as `agt status` adds it.
 const CI_STATE: &[Field] = &[("status", "string"), ("reason", "string|null")];
+
+/// The keys of a checks state that `ci wait` and `ci watch` merge into an event line. Which ones
+/// appear depends on the forge and on why the state is not final.
+const CI_STATE_KEYS: &[Field] = &[
+    ("expectedHead?", "string"),
+    ("observedHead?", "string|null"),
+    ("expectedPipeline?", "number|null"),
+    ("observedPipeline?", "number|null"),
+    ("url?", "string|null"),
+    ("view?", "object"),
+    ("view.**", "object"),
+    ("state?", "string|null"),
+    ("pipeline?", "object"),
+    ("pipeline.id", "number|null"),
+    ("pipeline.status", "string|null"),
+    ("pipeline.link", "string|null"),
+    ("mergeStatus?", "string|null"),
+    ("missingChecks?", "array"),
+    ("idle?", "boolean"),
+    ("requiredContexts?", "string"),
+    ("checks.*.name?", "string|null"),
+    ("checks.*.state?", "string|null"),
+    ("checks.*.bucket?", "string|null"),
+    ("checks.*.description?", "string|null"),
+    ("checks.*.link?", "string|null"),
+    ("checks.*.workflow?", "string|null"),
+    ("checks.*.event?", "string|null"),
+    ("checks.*.stage?", "string|null"),
+    ("checks.*.allowFailure?", "boolean|null"),
+];
+
+/// One change `doctor --fix` made or would make; `done` and `error` only after `--yes`.
+const DOCTOR_FIX: &[Field] = &[
+    ("check", "string"),
+    ("action", "string"),
+    ("path", "string"),
+    ("done?", "boolean"),
+    ("error?", "string"),
+];
+
+/// The fields only a `ci watch` change line carries, by the kind of change.
+const WATCH_CHANGE: &[Field] = &[
+    ("from?", "string|object|null"),
+    ("to?", "string|object|null"),
+    ("from.branch?", "string|null"),
+    ("from.sha?", "string|null"),
+    ("to.branch?", "string|null"),
+    ("to.sha?", "string|null"),
+    ("forced?", "boolean"),
+    ("change?", "string"),
+    ("added?", "array"),
+    ("removed?", "array"),
+    ("id?", "string|number|null"),
+    ("thread?", "string|null"),
+    ("author?", "string|null"),
+    ("body?", "string|null"),
+    ("path?", "string|null"),
+    ("edited?", "boolean"),
+];
+
+/// One target of the final `ci wait` line, with the failed checks.
+const WAIT_RESULT: &[Field] = &[
+    ("target?", "string"),
+    ("status?", "string"),
+    ("reason?", "string"),
+    ("checks?", "array"),
+    ("detail?", "string"),
+    ("failed?", "array"),
+];
+
+/// One target of the final `ci watch` line.
+const WATCH_RESULT: &[Field] = &[
+    ("target?", "string"),
+    ("state?", "string"),
+    ("head?", "string"),
+    ("checks?", "object"),
+    ("checks.status?", "string"),
+    ("checks.reason?", "string|null"),
+    ("detail?", "string"),
+];
 
 /// What `branch check` reports for `landable`.
 const LANDABLE: &[Field] = &[
@@ -733,7 +814,8 @@ pub const SHAPES: &[Shape] = &[
             ("removed?", "number"),
             ("busy?", "array"),
         ],
-    ),
+    )
+    .with(CHECK_ROW),
     lines(
         &["ci wait"],
         &[
@@ -745,13 +827,10 @@ pub const SHAPES: &[Shape] = &[
             ("checks?", "array"),
             ("detail?", "string"),
             ("results?", "array"),
-            ("results.*.target?", "string"),
-            ("results.*.status?", "string"),
-            ("results.*.reason?", "string"),
-            ("results.*.checks?", "array"),
-            ("results.*.failed?", "array"),
         ],
-    ),
+    )
+    .with(CI_STATE_KEYS)
+    .mount(&[("results.*", CI_STATE_KEYS), ("results.*", WAIT_RESULT)]),
     lines(
         &["ci watch"],
         &[
@@ -759,7 +838,7 @@ pub const SHAPES: &[Shape] = &[
             ("occurred_at", "string"),
             ("target?", "string"),
             ("kind?", "string"),
-            ("state?", "string"),
+            ("status?", "string"),
             ("draft?", "boolean"),
             ("head?", "string"),
             ("base?", "object"),
@@ -771,18 +850,16 @@ pub const SHAPES: &[Shape] = &[
             ("conflicting?", "boolean|null"),
             ("comments?", "number"),
             ("reviews?", "number"),
-            ("checks?", "object"),
+            ("checks?", "object|array"),
             ("checks.status?", "string"),
             ("checks.reason?", "string|null"),
             ("reason?", "string"),
+            ("detail?", "string"),
             ("results?", "array"),
-            ("results.*.target?", "string"),
-            ("results.*.state?", "string"),
-            ("results.*.head?", "string"),
-            ("results.*.checks?", "object"),
-            ("results.*.detail?", "string"),
         ],
-    ),
+    )
+    .with(CI_STATE_KEYS)
+    .mount(&[("", WATCH_CHANGE), ("results.*", WATCH_RESULT)]),
     text(&[
         "ci failures",
         "ci log",
@@ -817,7 +894,8 @@ pub const SHAPES: &[Shape] = &[
             ("plan?", "boolean"),
             ("next?", "string"),
         ],
-    ),
+    )
+    .mount(&[("fixes.*", DOCTOR_FIX)]),
     list(
         &["ps"],
         "agents",
@@ -1035,7 +1113,11 @@ impl Shape {
             None => add("", self.also),
         }
         for (at, fields) in self.mounts {
-            add(&format!("{at}."), fields);
+            if at.is_empty() {
+                add("", fields);
+            } else {
+                add(&format!("{at}."), fields);
+            }
         }
         paths
     }
