@@ -1660,9 +1660,11 @@ for uncommitted work. The output lists the new ids under `added` and
 
 ## Tasks
 
-`agt task` takes `create`, `list`, `show` and `edit`; `agt task --help` lists them. The id is
+`agt task` takes `create`, `list`, `show`, `edit` and `delete`; `agt task --help` lists them. The id is
 the one positional argument: `agt task create <id> --objective ...`, `agt task edit <id> --revision N ...`.
-`update` is the old name of `edit`. `list` prints `{count, tasks}` and takes `--limit`.
+`update` is the old name of `edit`. `list` prints `{count, tasks}` and takes `--limit` and `--status` (`active`, `paused`, `blocked`, `complete`; comma separated or repeated).
+`delete ID` prints a plan without `--yes` and changes nothing.
+With `--yes` it removes the record and adds `deleted`; the lock file goes with the next `agt cleanup`.
 Times print as `created_at`, `updated_at` and, on each check and correction, `recorded_at`.
 `edit` also records a completed check with `--check-name` and `--check-result` (both required
 together), optionally `--check-code-revision` (default: the task's HEAD as this update records it),

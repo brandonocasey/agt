@@ -404,6 +404,18 @@ pub const SHAPES: &[Shape] = &[
     ),
     list(&["task list"], "tasks", &[]),
     json(
+        &["task delete"],
+        &[
+            ("plan?", "boolean"),
+            ("next?", "string"),
+            ("deleted?", "string"),
+            ("id", "string"),
+            ("revision", "number"),
+            ("status", "string"),
+            ("objective", "string"),
+        ],
+    ),
+    json(
         &[
             "issue create",
             "issue edit",

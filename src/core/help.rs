@@ -79,7 +79,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "task create",
         "agt task create fix-login --objective 'Fix the expired-password login'",
     ),
-    ("task list", "agt task list --limit 10"),
+    (
+        "task list",
+        "agt task list --status active,blocked --limit 10",
+    ),
+    ("task delete", "agt task delete fix-login --yes"),
     ("task show", "agt task show fix-login"),
     (
         "task edit",

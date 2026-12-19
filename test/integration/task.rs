@@ -474,3 +474,39 @@ fn input_errors_fail_with_a_reason() {
     // The index commands live under `agt sessions`.
     usage(&["search"], "unrecognized subcommand 'search'");
 }
+
+#[test]
+fn list_filters_by_status_and_delete_plans_before_removing() {
+    let task = Task::new();
+    for id in ["a", "b", "c"] {
+        task.run(&["create", id, "--objective", "o"]);
+    }
+    task.run(&["edit", "b", "--revision", "1", "--status", "blocked"]);
+    task.run(&["edit", "c", "--revision", "1", "--status", "complete"]);
+    let ids = |args: &[&str]| -> Vec<String> {
+        let mut found: Vec<String> = task
+            .run(args)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(ids(&["list", "--status", "active"]), ["a"]);
+    assert_eq!(ids(&["list", "--status", "blocked,complete"]), ["b", "c"]);
+    assert_eq!(ids(&["list", "--status", "paused"]), Vec::<String>::new());
+
+    let plan = task.run(&["delete", "b"]);
+    assert_eq!((&plan["plan"], &plan["id"]), (&json!(true), &json!("b")));
+    assert_eq!(ids(&["list"]), ["a", "b", "c"]);
+    let done = task.run(&["delete", "b", "--yes"]);
+    assert_eq!(done["deleted"], "b");
+    assert_eq!(ids(&["list"]), ["a", "c"]);
+    assert!(task.fail(&["delete", "b", "--yes"]).contains("task b"));
+    assert!(
+        task.fail(&["delete", "../x", "--yes"])
+            .contains("id must match")
+    );
+}
