@@ -713,7 +713,10 @@ fn old_verb_names_are_gone_from_restore_help_and_pr_edit_errors() {
 #[test]
 fn an_empty_item_in_a_comma_list_is_a_usage_error() {
     let env = Env::new();
-    let cases: [&[&str]; 6] = [
+    let cases: [&[&str]; 7] = [
+        &[
+            "review", "pass", "start", "--kind", "full", "--cover", "a, ,b",
+        ],
         &["issue", "list", "--label", "bug,,ui"],
         &["issue", "list", "--assignee", "x,"],
         &["issue", "list", "--label", ""],

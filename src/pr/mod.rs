@@ -156,10 +156,10 @@ enum Command {
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         base: Option<String>,
         /// A label to add; comma separated or repeated.
-        #[arg(long = "add-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::item)]
+        #[arg(long = "add-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         add_label: Vec<String>,
         /// A label to remove; comma separated or repeated.
-        #[arg(long = "remove-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::item)]
+        #[arg(long = "remove-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         remove_label: Vec<String>,
         /// Convert to a draft; `--draft=false` marks it ready for review.
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", value_name = "BOOL")]

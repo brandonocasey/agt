@@ -45,7 +45,7 @@ pub fn times(value: Value) -> Value {
 }
 
 /// Value parser of a comma-split list flag: an empty item (`a,,b`, `a,` or `''`) is a usage error.
-pub fn item(raw: &str) -> Result<String, String> {
+pub fn non_blank_item(raw: &str) -> Result<String, String> {
     if raw.trim().is_empty() {
         return Err("empty item; give a value between commas".to_owned());
     }
@@ -64,9 +64,9 @@ mod tests {
 
     #[test]
     fn an_empty_item_is_refused() {
-        assert_eq!(item(" a ").as_deref(), Ok("a"));
-        assert!(item("").is_err());
-        assert!(item("  ").is_err());
+        assert_eq!(non_blank_item(" a ").as_deref(), Ok("a"));
+        assert!(non_blank_item("").is_err());
+        assert!(non_blank_item("  ").is_err());
     }
 
     #[test]

@@ -110,7 +110,7 @@ pub enum Command {
 #[derive(Args)]
 pub struct PublishScope {
     /// Post only these thread ids (comma-separated) and their replies and resolves.
-    #[arg(long, value_delimiter = ',', value_parser = crate::core::shape::item)]
+    #[arg(long, value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
     pub only: Vec<String>,
     /// PR/MR number or URL [default: the PR/MR whose head is the current branch].
     #[arg(long)]
@@ -251,7 +251,7 @@ pub enum PassAction {
         #[arg(long, value_name = "NAME")]
         review: Option<String>,
         /// A commit of the target's range this pass counts as reviewed; comma separated or repeated.
-        #[arg(long, value_name = "SHA", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long, value_name = "SHA", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         cover: Vec<String>,
         /// Print which of the requested commits earlier passes already reviewed, and start
         /// nothing.

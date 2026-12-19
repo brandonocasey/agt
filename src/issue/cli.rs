@@ -80,10 +80,10 @@ pub struct ListArgs {
     #[arg(long, value_enum)]
     pub state: Option<StateFilter>,
     /// Only issues with every label given; comma separated or repeated.
-    #[arg(long, value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::item)]
+    #[arg(long, value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
     pub label: Vec<String>,
     /// Only issues assigned to every login given; comma separated or repeated.
-    #[arg(long, value_name = "LOGIN", value_delimiter = ',', value_parser = crate::core::shape::item)]
+    #[arg(long, value_name = "LOGIN", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
     pub assignee: Vec<String>,
     /// Only issues opened by this login.
     #[arg(long)]
@@ -179,7 +179,7 @@ pub struct Lists {
         alias = "label",
         value_name = "LABEL",
         value_delimiter = ',',
-        value_parser = crate::core::shape::item
+        value_parser = crate::core::shape::non_blank_item
     )]
     pub add_labels: Vec<String>,
     /// A login to assign; comma separated or repeated.
@@ -188,7 +188,7 @@ pub struct Lists {
         alias = "assignee",
         value_name = "LOGIN",
         value_delimiter = ',',
-        value_parser = crate::core::shape::item
+        value_parser = crate::core::shape::non_blank_item
     )]
     pub add_assignees: Vec<String>,
 }
@@ -218,10 +218,10 @@ pub struct EditArgs {
     #[command(flatten)]
     pub lists: Lists,
     /// A label to remove; comma separated or repeated.
-    #[arg(long = "remove-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::item)]
+    #[arg(long = "remove-label", value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
     pub remove_labels: Vec<String>,
     /// A login to unassign; comma separated or repeated. Removals apply first, so one call can
     /// swap a single assignee.
-    #[arg(long = "remove-assignee", value_name = "LOGIN", value_delimiter = ',', value_parser = crate::core::shape::item)]
+    #[arg(long = "remove-assignee", value_name = "LOGIN", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
     pub remove_assignees: Vec<String>,
 }
