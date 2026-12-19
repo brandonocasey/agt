@@ -34,6 +34,11 @@ pub(super) struct Options {
     pub what: &'static str,
 }
 
+/// The result for target `key` when its PR/MR is by someone else and the sync leaves it local.
+pub(in crate::review::commands) fn skipped_not_own(key: &str) -> Value {
+    json!({"target": key, "skipped": "not your PR/MR"})
+}
+
 /// A PR/MR by someone else is refused unless `--not-own`; the push half of a sync skips it with
 /// a note instead, which this returns.
 fn refuse_not_own(
@@ -46,9 +51,7 @@ fn refuse_not_own(
         return Ok(None);
     }
     if options.keep_not_own_local {
-        return Ok(Some(
-            json!({"target": connection.key, "skipped": "not your PR/MR"}),
-        ));
+        return Ok(Some(skipped_not_own(&connection.key)));
     }
     fail(format!(
         "{} is authored by {}, not {}; pass --not-own to post anyway",

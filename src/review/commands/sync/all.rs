@@ -39,7 +39,7 @@ fn stored_reviews(ctx: &Ctx, remote: Option<&str>) -> Result<Vec<(String, Review
     Ok(reviews)
 }
 
-/// Whether a dry run names its one review with `--pr` or `--target`.
+/// Whether the sync names its one review with `--pr` or `--target`.
 fn names_one(ctx: &Ctx, args: &SyncArgs) -> bool {
     args.pr.is_some() || ctx.selection.target.is_some()
 }
@@ -57,6 +57,7 @@ fn dry_run_named(ctx: &Ctx, args: &SyncArgs) -> Result<Value> {
     let mut sub = sub_ctx(
         ctx,
         ctx.selection.target.as_deref(),
+        ctx.selection.range.as_deref(),
         SubCtx::Push { dry_run: true },
     )?;
     publish::publish(
@@ -79,7 +80,7 @@ pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Val
                 .map(|(key, _)| key)
                 .collect();
         }
-    } else if pr.is_some() || ctx.selection.target.is_some() {
+    } else if names_one(ctx, args) {
         let value = sync(ctx, pr, remote)?;
         if let Some(key) = value["target"].as_str() {
             keys.push(key.to_owned());
@@ -139,14 +140,14 @@ pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Val
 
 /// Pulls the stored review of target `key`.
 fn refresh(ctx: &Ctx, key: &str, review: &crate::store::model::Review) -> Result<Value> {
-    let sub = sub_ctx(ctx, Some(key), SubCtx::Pull)?;
+    let sub = sub_ctx(ctx, Some(key), None, SubCtx::Pull)?;
     sync_with(&sub, &connection_of(review)?)
 }
 
 /// Publishes target `key` when its tracker sends; a review of someone else's PR/MR stays local.
 /// With `dry_run` it prints the payloads and writes nothing.
 fn push(ctx: &Ctx, key: &str, dry_run: bool) -> Result<Value> {
-    let mut sub = sub_ctx(ctx, Some(key), SubCtx::Push { dry_run })?;
+    let mut sub = sub_ctx(ctx, Some(key), None, SubCtx::Push { dry_run })?;
     let review = sub
         .store
         .load(&sub.dir, key)?
@@ -154,10 +155,7 @@ fn push(ctx: &Ctx, key: &str, dry_run: bool) -> Result<Value> {
     if let Some(review) = review
         && review.author.as_deref() != Some(review.login.as_str())
     {
-        return Ok(json!({
-            "target": key,
-            "skipped": "not your PR/MR",
-        }));
+        return Ok(publish::skipped_not_own(key));
     }
     publish::publish(&mut sub, None, None, &push_options(dry_run))
 }
@@ -185,7 +183,7 @@ enum SubCtx {
     },
 }
 
-fn sub_ctx(ctx: &Ctx, key: Option<&str>, opening: SubCtx) -> Result<Ctx> {
+fn sub_ctx(ctx: &Ctx, key: Option<&str>, range: Option<&str>, opening: SubCtx) -> Result<Ctx> {
     let (read_only, scratch_git) = match opening {
         SubCtx::Pull => (false, false),
         SubCtx::Push { dry_run } => (dry_run, true),
@@ -193,7 +191,7 @@ fn sub_ctx(ctx: &Ctx, key: Option<&str>, opening: SubCtx) -> Result<Ctx> {
     Ctx::new(
         Selection {
             target: key.map(str::to_owned),
-            range: None,
+            range: range.map(str::to_owned),
             default_branch: ctx.selection.default_branch.clone(),
         },
         read_only,

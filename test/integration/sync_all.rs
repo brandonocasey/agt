@@ -4,7 +4,7 @@
 use crate::support::OutputText;
 use crate::support::forge::assert_read_only;
 use crate::support::forge::github::{self, Github};
-use crate::support::forge::{Call, FakeService};
+use crate::support::forge::{Call, FakeService, Remote};
 use crate::support::scenario::{Setup, kinds};
 
 #[test]
@@ -190,4 +190,43 @@ fn review_sync_dry_run_of_an_unknown_target_fails_like_the_real_run() {
     let dry = failure(env, &["--target", "X", "sync", "--dry-run"]);
     assert!(dry.1.contains("target X not found"), "{dry:?}");
     assert_eq!(dry, real);
+}
+
+#[test]
+fn review_sync_dry_run_with_a_range_takes_the_path_of_the_real_run() {
+    let setup = Setup::synced_branch(github::ORIGIN);
+    github::sync_fixtures(&setup);
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"manual\"\n");
+    let dry = env.run(&["--range", "main..HEAD", "sync", "--dry-run", "--pr", "42"]);
+    // A range skips the own-branch path, so the real run imports a fresh `gh-42`.
+    let real = env.run(&["--range", "main..HEAD", "sync", "--pr", "42"]);
+    let (dry, real) = (&dry["push"]["published"][0], &real["push"]["published"][0]);
+    assert_eq!(real["target"], "gh-42", "{real}");
+    assert!(real["sync"]["renamed_from"].is_null(), "{real}");
+    assert_eq!(dry["target"], real["target"], "{dry}");
+    assert_eq!(dry["writes"], real["posted"], "{dry} {real}");
+}
+
+#[test]
+fn review_sync_dry_run_of_a_pr_by_someone_else_skips_it_like_the_real_run() {
+    let svc = Github::new();
+    let setup = Setup::reviewed(svc.origin());
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"manual\"\n");
+    svc.sync(&setup, &Remote::by("alice"));
+    let dry = env.run(&["sync", "--dry-run", "--pr", "42"]);
+    let real = env.run(&["sync", "--pr", "42"]);
+    let skipped = |report: &serde_json::Value| report["push"]["published"].clone();
+    assert_eq!(skipped(&dry)[0]["skipped"], "not your PR/MR", "{dry}");
+    assert_eq!(skipped(&dry), skipped(&real), "{dry} {real}");
+    let writes: Vec<String> = env
+        .forge_calls()
+        .into_iter()
+        .filter(|call| call.contains("--method") && !call.contains("--method GET"))
+        .collect();
+    assert!(
+        writes.is_empty(),
+        "a skipped review sends nothing: {writes:?}"
+    );
 }
