@@ -56,9 +56,35 @@ fn a_text_report_ends_with_the_host_lines() {
         .unwrap();
     let text = output.stdout_text();
     assert!(
-        text.contains("pr: none\nci: -\npushed: -\nlandable: yes\n"),
+        text.contains("pr: -\nci: -\npushed: -\nlandable: yes\n"),
         "{text}"
     );
+}
+
+#[test]
+fn online_without_a_tracker_a_text_report_says_the_pr_is_none() {
+    let env = on_a_branch();
+    let output = env
+        .bin(&env.repo)
+        .args(["status", "--format", "text"])
+        .output()
+        .unwrap();
+    let text = output.stdout_text();
+    assert!(text.contains("pr: none\n"), "{text}");
+}
+
+#[test]
+fn a_text_report_of_all_targets_has_no_host_lines() {
+    let env = on_a_branch();
+    let output = env
+        .bin(&env.repo)
+        .args(["status", "--all", "--format", "text"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let text = output.stdout_text();
+    assert!(!text.contains("landable:"), "{text}");
+    assert!(!text.contains("pr: "), "{text}");
 }
 
 #[test]

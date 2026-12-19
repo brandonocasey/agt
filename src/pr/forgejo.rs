@@ -93,8 +93,7 @@ pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
         .iter()
         .map(pr)
         .filter(|found| branch.is_none_or(|branch| found.head_branch == branch))
-        .filter(|found| author.is_none_or(|author| found.author.eq_ignore_ascii_case(author)))
-        .filter(|found| labels.iter().all(|label| found.labels.contains(label)))
+        .filter(|found| found.matches(author, labels))
         .filter(|found| match state {
             State::Merged => found.state == ReviewState::Merged,
             State::Closed => found.state != ReviewState::Merged,

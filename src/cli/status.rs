@@ -48,6 +48,7 @@ fn current_branch() -> Option<String> {
 
 /// What the host says about a branch.
 struct Forge {
+    online: bool,
     pr: Option<Value>,
     ci: Option<Value>,
     pushed: Option<Value>,
@@ -73,6 +74,7 @@ impl Forge {
         let reports = run(&["branch", "check", branch, "--checks", checks]);
         let report = |name: &str| reports.as_ref().map(|all| all["checks"][name].clone());
         Self {
+            online,
             pr,
             ci,
             pushed: report("pushed").filter(|value| !value.is_null()),
@@ -92,8 +94,10 @@ impl Forge {
     }
 
     fn lines(self) -> String {
+        // Offline the lookup was skipped, so "none" would claim there is no PR.
+        let missing_pr = if self.online { "none" } else { "-" };
         let pr = self.pr.map_or_else(
-            || "none".to_owned(),
+            || missing_pr.to_owned(),
             |pr| format!("#{} {}", pr["number"], pr["state"].as_str().unwrap_or("-")),
         );
         let ci = self.ci.map_or_else(

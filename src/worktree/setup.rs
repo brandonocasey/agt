@@ -16,9 +16,9 @@ use super::info::{dir_or_cwd, toplevel};
 use super::{emit, hooks, prepare, steps};
 use crate::core::error::{Error, Result, ctx, fail};
 use crate::core::local::{read_json, write_json};
-use crate::core::output::{Output, TIMED_OUT};
+use crate::core::output::Output;
 use crate::core::process::{self, Polled};
-use crate::core::waiting::Wait;
+use crate::core::waiting::{Wait, timed_out};
 use crate::core::{agents, clock};
 use crate::forge::auto::Offline;
 use crate::git::Repo;
@@ -219,10 +219,9 @@ pub(super) fn wait(dir: &Path, wait: Wait) -> Result<Output> {
     })?;
     Ok(match polled {
         Polled::Done(output) => output,
-        Polled::TimedOut => Output::Text(format!(
-            "agt worktree prepare --wait: setup still running after {}s; wait again\n",
+        Polled::TimedOut => timed_out(&format!(
+            "agt worktree prepare --wait: setup still running after {}s; wait again",
             wait.timeout.as_secs_f64()
-        ))
-        .exiting(TIMED_OUT),
+        )),
     })
 }

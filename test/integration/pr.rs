@@ -1805,6 +1805,10 @@ fn forgejo_pr_writes_are_refused_when_push_is_off_and_no_call_is_made() {
         vec!["update", "7", "--title", "T"],
         vec!["merge", "7", "--sha", SHA],
         vec!["auto-merge", "off", "7"],
+        vec!["close", "7"],
+        vec!["reopen", "7"],
+        vec!["comment", "7", "--body", "x"],
+        vec!["ready", "7"],
     ] {
         let message = err(&env, &args);
         assert!(
@@ -1972,6 +1976,10 @@ fn a_pull_requests_push_of_off_blocks_every_write_and_no_call_is_made() {
         vec!["update", "7", "--title", "T"],
         vec!["merge", "7", "--sha", SHA],
         vec!["auto-merge", "off", "7"],
+        vec!["close", "7"],
+        vec!["reopen", "7"],
+        vec!["comment", "7", "--body", "x"],
+        vec!["ready", "7"],
         vec!["upload", "a.png"],
     ] {
         let message = err(&env, &args);
@@ -2617,6 +2625,20 @@ fn numbers_of(rows: &Value) -> Vec<u64> {
 }
 
 #[test]
+fn an_author_with_whitespace_is_a_usage_error_on_every_forge() {
+    for env in [github(), gitlab(), forgejo()] {
+        let output = env
+            .bin(&env.repo)
+            .args(["pr", "list", "--author", "alice is:closed"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr_text().contains("whitespace"));
+        assert!(env.forge_calls().is_empty());
+    }
+}
+
+#[test]
 fn github_list_sends_the_author_and_every_label_to_the_search() {
     let env = github();
     env.respond(
@@ -2708,6 +2730,9 @@ fn forgejo_list_filters_every_page_before_keeping_the_newest_100() {
     assert_eq!(numbers_of(&by_author), [150]);
     let by_label = ok(&env, &["list", "--label", "ui"]);
     assert_eq!(numbers_of(&by_label), [150]);
+    // A host that matches labels without case keeps the row.
+    let by_case = ok(&env, &["list", "--label", "UI"]);
+    assert_eq!(numbers_of(&by_case), [150]);
     let none = ok(&env, &["list", "--label", "bug,ui", "--author", "nobody"]);
     assert!(numbers_of(&none).is_empty());
 }

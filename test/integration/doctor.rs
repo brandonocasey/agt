@@ -642,6 +642,37 @@ fn fix_yes_adds_the_ignore_lines_and_writes_the_fish_script_once() {
 }
 
 #[test]
+fn a_fix_plan_exits_0_even_while_a_check_fails() {
+    // Without a login the auth row fails, which alone exits 1.
+    let env = setup("0.0.1");
+    let (code, report) = fix(&env, "/usr/bin/fish", &["--fix"]);
+    assert_eq!(
+        row(&report, "auth github.com")["status"],
+        "fail",
+        "{report}"
+    );
+    assert_eq!(report["plan"], true, "{report}");
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn a_fix_that_cannot_write_exits_6() {
+    let env = setup("0.0.1");
+    // A file where the fish directory should be makes the completion script unwritable.
+    std::fs::create_dir_all(env.path("config")).unwrap();
+    std::fs::write(env.path("config/fish"), "").unwrap();
+    let (code, report) = fix(&env, "/usr/bin/fish", &["--fix", "--yes"]);
+    let done: Vec<&Value> = report["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fix| &fix["done"])
+        .collect();
+    assert!(done.contains(&&Value::Bool(false)), "{report}");
+    assert_eq!(code, Some(6), "{report}");
+}
+
+#[test]
 fn a_completion_script_the_user_wrote_is_not_replaced_and_zsh_gets_a_hint_only() {
     let env = setup("0.0.1");
     let fish = env.path("config/fish/completions/agt.fish");

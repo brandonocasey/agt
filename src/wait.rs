@@ -11,9 +11,9 @@ use regex::{Regex, RegexBuilder};
 
 use crate::core::agents::{self, Proc};
 use crate::core::error::{Error, Result};
-use crate::core::output::{Output, TIMED_OUT};
+use crate::core::output::Output;
 use crate::core::process::{self, Polled};
-use crate::core::waiting::{Options, Wait};
+use crate::core::waiting::{Options, Wait, timed_out};
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("condition").multiple(false)))]
@@ -209,11 +209,10 @@ pub fn run(cli: Cli) -> Result<Output> {
             "agt wait: done after {}s\n",
             start.elapsed().as_secs()
         )),
-        Polled::TimedOut => Output::Text(format!(
-            "agt wait: condition not met after {}s\n",
+        Polled::TimedOut => timed_out(&format!(
+            "agt wait: condition not met after {}s",
             timeout.as_secs_f64()
-        ))
-        .exiting(TIMED_OUT),
+        )),
     })
 }
 

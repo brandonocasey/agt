@@ -88,6 +88,20 @@ fn check_names_the_file_and_key_of_a_problem() {
 }
 
 #[test]
+fn check_names_the_key_of_a_value_of_the_wrong_type() {
+    let env = Env::new();
+    env.write_repo_config("[[tracker]]\nforge = 5\n");
+    let output = config(&env, &["check"]);
+    assert_eq!(output.status.code(), Some(1));
+    let checked = json(&output);
+    let error = checked["files"][1]["error"].as_str().unwrap();
+    assert!(
+        error.contains("agt.toml") && error.contains("forge = 5"),
+        "{error}"
+    );
+}
+
+#[test]
 fn check_refuses_a_removed_key_in_the_global_file() {
     let env = Env::new();
     env.write_config("[sync]\nauto_push = true\n");

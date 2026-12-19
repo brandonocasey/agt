@@ -12,7 +12,7 @@ use super::emit;
 use super::info::{dir_or_cwd, main_checkout, toplevel};
 use super::setup::{self, Step};
 use super::steps::run_step;
-use crate::core::error::{Result, ctx, fail};
+use crate::core::error::{Result, ctx, fail, usage};
 use crate::core::output::Output;
 use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
@@ -41,6 +41,9 @@ pub struct Cli {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
+    if cli.waiting.given() && !cli.wait {
+        return usage("--timeout and --interval need --wait");
+    }
     let dir = dir_or_cwd(cli.path)?;
     if cli.wait {
         let wait = cli.waiting.or(Wait::PREPARE);

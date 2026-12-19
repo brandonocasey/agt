@@ -195,6 +195,7 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Qa(args) => review::commands::run_qa(*args),
         Command::Status(args) => {
             let current = args.status.report.name.is_none()
+                && !args.status.report.all
                 && args.selection.target.is_none()
                 && args.selection.range.is_none();
             Ok(status::with_forge(

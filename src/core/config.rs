@@ -735,11 +735,26 @@ fn read_value(path: &Path) -> Result<toml::Value> {
         .map_err(|error| Error::new(format!("parse {}: {error}", path.display())))?;
     check_removed_keys(&value, path)?;
     check_choices(&value, path)?;
-    let config: Config = value.clone().try_into().map_err(|error: toml::de::Error| {
-        Error::new(format!("parse {}: {}", path.display(), error.message()))
-    })?;
+    let config: Config = toml::from_str(&text)
+        .map_err(|error| Error::new(describe_type_error(path, &text, &error)))?;
     config.validate(path)?;
     Ok(value)
+}
+
+/// The message of a value of the wrong type, with the line that holds it: serde's own message
+/// leaves out the key.
+fn describe_type_error(path: &Path, text: &str, error: &toml::de::Error) -> String {
+    let at = error.span().map(|span| {
+        let line = text[..span.start].matches('\n').count();
+        let source = text.lines().nth(line).unwrap_or_default().trim();
+        format!("line {} (`{source}`): ", line + 1)
+    });
+    format!(
+        "parse {}: {}{}",
+        path.display(),
+        at.unwrap_or_default(),
+        error.message()
+    )
 }
 
 /// Names the key and the choices when a `pull`, `push` or `remotes` value is not one of them,

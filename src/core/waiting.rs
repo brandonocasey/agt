@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use clap::Args;
 
+use super::error::{Error, ErrorKind};
+use super::output::{self, Output, TIMED_OUT};
 use super::{duration, env};
 
 /// The defaults of one waiting command.
@@ -39,6 +41,15 @@ impl Wait {
             interval: Duration::from_secs(interval),
         }
     }
+}
+
+/// The result of a wait that passed its timeout: a text line, or in JSON mode the error line on
+/// stderr with kind `timeout`. Exits 3 either way.
+pub fn timed_out(message: &str) -> Output {
+    if output::json_mode() {
+        return Output::Failure(Error::of(ErrorKind::Timeout, message), TIMED_OUT);
+    }
+    Output::Text(format!("{message}\n")).exiting(TIMED_OUT)
 }
 
 /// `--timeout` and `--interval` as given; [`Options::or`] fills in what a command leaves out.

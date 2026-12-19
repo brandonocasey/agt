@@ -148,7 +148,7 @@ enum Command {
         #[arg(long, conflicts_with = "author")]
         mine: bool,
         /// Only those this user opened, by login (case does not matter).
-        #[arg(long, value_name = "USER", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        #[arg(long, value_name = "USER", value_parser = login)]
         author: Option<String>,
         /// Only those with this label; comma separated or repeated, and each must be on it.
         #[arg(long, value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
@@ -414,15 +414,29 @@ pub struct Pr {
     pub native: Native,
 }
 
+/// Value parser of `--author`: a login has no whitespace, which a host search would read as
+/// another term.
+fn login(raw: &str) -> std::result::Result<String, String> {
+    if raw.is_empty() || raw.contains(char::is_whitespace) {
+        return Err("a login is not empty and has no whitespace".to_owned());
+    }
+    Ok(raw.to_owned())
+}
+
 impl Pr {
-    /// The number a forge request names; a forge PR/MR always has one.
     /// Whether `author` is none or the login that opened this PR/MR, and every one of `labels`
-    /// is on it.
+    /// is on it. Case does not matter for either.
     fn matches(&self, author: Option<&str>, labels: &[String]) -> bool {
         let by = author.is_none_or(|login| self.author.eq_ignore_ascii_case(login));
-        by && labels.iter().all(|label| self.labels.contains(label))
+        let has = |label: &String| {
+            self.labels
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(label))
+        };
+        by && labels.iter().all(has)
     }
 
+    /// The number a forge request names; a forge PR/MR always has one.
     fn forge_number(&self) -> u64 {
         self.number.unwrap_or_default()
     }

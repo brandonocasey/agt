@@ -15,7 +15,7 @@ use serde_json::json;
 
 use self::fixes::Fix;
 use crate::core::error::Result;
-use crate::core::output::{self, Output};
+use crate::core::output::{self, Output, RUNTIME_ERROR};
 use crate::forge::transport::{clear_deadline, set_deadline};
 
 /// All checks together may take this long; later subprocesses then report as unavailable.
@@ -114,13 +114,33 @@ fn table(rows: &[Row]) -> String {
     text
 }
 
-/// The report of the checks, and of the fixes when `--fix` was given.
-fn report(rows: &[Row], fixes: Option<&[FixReport]>) -> Output {
-    let worst = rows
-        .iter()
+fn worst(rows: &[Row]) -> Status {
+    rows.iter()
         .map(|row| row.status)
         .max()
-        .unwrap_or(Status::Ok);
+        .unwrap_or(Status::Ok)
+}
+
+/// The exit status of the checks: 1 when one fails.
+fn check_exit(rows: &[Row]) -> u8 {
+    match worst(rows) {
+        Status::Ok | Status::Warn => 0,
+        Status::Fail => 1,
+    }
+}
+
+/// The exit status once fixes were tried: 6 when a write failed, else the checks' status.
+fn applied_exit(rows: &[Row], fixes: &[FixReport]) -> u8 {
+    if fixes.iter().any(|fix| matches!(fix.done, Some(Err(_)))) {
+        RUNTIME_ERROR
+    } else {
+        check_exit(rows)
+    }
+}
+
+/// The report of the checks, and of the fixes when `--fix` was given, ending with `exit`.
+fn report(rows: &[Row], fixes: Option<&[FixReport]>, exit: u8) -> Output {
+    let worst = worst(rows);
     let output = if output::json_mode() {
         let rows: Vec<_> = rows
             .iter()
@@ -145,10 +165,7 @@ fn report(rows: &[Row], fixes: Option<&[FixReport]>) -> Output {
         }
         Output::Text(text)
     };
-    output.exiting(match worst {
-        Status::Ok | Status::Warn => 0,
-        Status::Fail => 1,
-    })
+    output.exiting(exit)
 }
 
 /// One fix, planned or applied.
@@ -194,7 +211,7 @@ fn checked() -> Vec<Row> {
 pub fn run(cli: Cli, script: &dyn Fn(Shell) -> Result<String>) -> Result<Output> {
     let mut rows = checked();
     if !cli.fix {
-        return Ok(report(&rows, None));
+        return Ok(report(&rows, None, check_exit(&rows)));
     }
     let mut fixes: Vec<FixReport> = rows
         .iter()
@@ -215,10 +232,10 @@ pub fn run(cli: Cli, script: &dyn Fn(Shell) -> Result<String>) -> Result<Output>
             done.done = Some(fix.apply(script).map_err(|error| error.message));
         }
         rows = checked();
-        return Ok(report(&rows, Some(&fixes)));
+        let exit = applied_exit(&rows, &fixes);
+        return Ok(report(&rows, Some(&fixes), exit));
     }
-    let output = report(&rows, Some(&fixes));
-    Ok(plan_of(output))
+    Ok(plan_of(report(&rows, Some(&fixes), 0)))
 }
 
 /// Marks a doctor report as a plan: nothing was changed, and `--yes` would apply the fixes.
