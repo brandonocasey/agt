@@ -168,8 +168,46 @@ fn bash_completion_never_runs_a_branch_name() {
     let hostile = "a$(touch${IFS}PWNED)b";
     env.git(&["branch", hostile]);
     let offered = bash_offers(&env, "bash", &["agt", "branch", "check", "a"]);
-    assert_eq!(offered, [hostile]);
+    assert_eq!(offered, [r"a\$\(touch\$\{IFS\}PWNED\)b"]);
     assert!(!env.repo.join("PWNED").exists(), "TAB ran the branch name");
+    let evaluated = env
+        .command("bash", &env.repo)
+        .args(["-c", &format!("printf '%s\\n' {}", offered[0])])
+        .output()
+        .unwrap();
+    assert_eq!(evaluated.stdout_text(), format!("{hostile}\n"));
+    assert!(
+        !env.repo.join("PWNED").exists(),
+        "Enter ran the branch name"
+    );
+
+    let separator = "x;touch${IFS}PWNED";
+    env.git(&["branch", separator]);
+    let offered = bash_offers(&env, "bash", &["agt", "branch", "check", "x"]);
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    let evaluated = env
+        .command("bash", &env.repo)
+        .args(["-c", &format!("printf '%s\\n' {}", offered[0])])
+        .output()
+        .unwrap();
+    assert_eq!(evaluated.stdout_text(), format!("{separator}\n"));
+    assert!(
+        !env.repo.join("PWNED").exists(),
+        "Enter ran a second command"
+    );
+}
+
+#[test]
+fn bash_completion_matches_a_partly_typed_quoted_name() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("init");
+    env.git(&["branch", "a'b"]);
+    env.git(&["branch", "feat/x-1"]);
+    let offered = bash_offers(&env, "bash", &["agt", "branch", "check", r"a\'"]);
+    assert_eq!(offered, [r"a\'b"]);
+    let offered = bash_offers(&env, "bash", &["agt", "branch", "check", "feat/"]);
+    assert_eq!(offered, ["feat/x-1"]);
 }
 
 #[test]

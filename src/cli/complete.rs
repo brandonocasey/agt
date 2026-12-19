@@ -208,8 +208,11 @@ _agt_live() {{
     fi
     if [[ -n $kind ]]; then
         COMPREPLY=()
+        local quoted
         while IFS= read -r word; do
-            [[ -n $word && $word == "$cur"* ]] && COMPREPLY+=("$word")
+            [[ -n $word ]] || continue
+            quoted=$(printf '%q' "$word")
+            [[ $word == "$cur"* || $quoted == "$cur"* ]] && COMPREPLY+=("$quoted")
         done < <(printf '%s\n' $subcommands; agt completions --list "$kind" 2>/dev/null)
         return 0
     fi
