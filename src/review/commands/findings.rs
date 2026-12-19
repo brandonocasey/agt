@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::core::error::{Error, Result, fail, usage};
 use crate::core::harness::Identity;
-use crate::core::output;
+use crate::core::output::Confirm;
 use crate::core::text::{cut, short};
 use crate::forge;
 use crate::review::cli::{AuthorArgs, CommentArgs, ReplyArgs, ResolveArgs};
@@ -267,13 +267,13 @@ pub(super) fn author(
 
 /// Moves a surviving finding to its pass's killed list. A locked pass allows this: the lock
 /// freezes what reviewers reported, not the verdict.
-pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str, confirmed: bool) -> Result<Value> {
+pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str, confirm: Confirm) -> Result<Value> {
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
         return Err(Error::not_found(format!("finding {id}")));
     }
     let reason = limited(reason.to_owned(), "--reason")?;
-    let killed = ctx.update_or_plan(&scope, confirmed, |target, now| {
+    let killed = ctx.update_or_plan(&scope, confirm, |target, now| {
         let index = target
             .threads
             .iter()
@@ -320,10 +320,7 @@ pub(super) fn finding_kill(ctx: &Ctx, id: &str, reason: &str, confirmed: bool) -
         Ok(killed)
     })?;
     let result = json!({ "target": scope.key, "id": id, "killed": killed });
-    if !confirmed {
-        return Ok(output::plan(result, "kill the finding"));
-    }
-    Ok(result)
+    Ok(confirm.report(result, json!({}), "kill the finding"))
 }
 
 /// One reviewer finding as `pass end --findings` reads it; see README "Finding input".

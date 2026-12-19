@@ -1,6 +1,8 @@
 //! The commands that change only the local copy: `link`, private notes and every write that waits for
 //! `push`. Nothing here talks to a host.
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::cli::{CreateArgs, EditArgs, LinkArgs, Lists, Reason, State};
@@ -11,7 +13,7 @@ use super::view::summary;
 use crate::core::clock;
 use crate::core::config;
 use crate::core::error::{Result, fail, usage};
-use crate::core::output;
+use crate::core::output::{self, Confirm};
 use crate::core::random;
 use crate::core::text::{MAX_TEXT, argument_or_stdin, bounded, within};
 use crate::forge::{self, service};
@@ -413,45 +415,62 @@ pub fn create(
 
 /// Drops every queued, unpushed change of the issue `key` names. A never-pushed issue goes
 /// entirely, with its comments and notes; a pushed one loses only its queued edits and
-/// comments, and keeps its synced copy, links and private notes. Without `confirmed` it prints
-/// a plan of that loss and changes nothing.
-pub fn discard(store: &Store, filter: Option<&str>, key: &str, confirmed: bool) -> Result<Value> {
+/// comments, and keeps its synced copy, links and private notes. With [`Confirm::Plan`] it
+/// prints a plan of that loss and changes nothing.
+pub fn discard(store: &Store, filter: Option<&str>, key: &str, confirm: Confirm) -> Result<Value> {
     let (tracker, issue) = trackers::find(store, filter, key)?;
-    if !confirmed {
-        let lost = if issue.number.is_none() {
-            refuse_children(store, &issue)?;
-            never_pushed_loss(&issue)
-        } else {
-            queued_loss(drop_queued(&mut issue.clone())?)
-        };
-        return Ok(output::plan(
-            json!({"key": issue.key, "tracker": issue.tracker, "discard": lost}),
-            "discard it",
-        ));
+    match confirm {
+        Confirm::Plan => discard_plan(store, &tracker.dir, &issue),
+        Confirm::Yes => discard_now(store, &tracker.dir, &issue),
     }
+}
+
+/// The loss a discard of `issue` would cause, refusing what the discard refuses.
+fn discard_plan(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
+    store.check_doc_intact::<Issue>(dir, &issue.doc_name())?;
+    let lost = if issue.number.is_none() {
+        refuse_children(store, issue)?;
+        never_pushed_loss(issue)
+    } else {
+        queued_loss(drop_queued(&mut issue.clone())?)
+    };
+    Ok(discard_report(issue, Confirm::Plan, lost))
+}
+
+fn discard_report(issue: &Issue, confirm: Confirm, lost: Value) -> Value {
+    let body = json!({"key": issue.key, "tracker": issue.tracker, "discard": lost});
+    match confirm {
+        Confirm::Plan => output::plan(body, "discard it"),
+        Confirm::Yes => json!({"key": issue.key, "tracker": issue.tracker, "discarded": lost}),
+    }
+}
+
+fn discard_now(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
     // Held for the whole discard: with it no push is running, so a `Posting` mark is stale.
-    let Some(_lock) = store.try_publish_lock(&tracker.dir, "push")? else {
+    let Some(_lock) = store.try_publish_lock(dir, "push")? else {
         return fail("another agt is pushing issues; try again when it is done");
     };
     let name = issue.doc_name();
     if issue.number.is_none() {
-        refuse_children(store, &issue)?;
+        refuse_children(store, issue)?;
         let removed =
-            store.try_remove_doc_if(&tracker.dir, &name, |found: &Issue| found.number.is_none())?;
+            store.try_remove_doc_if(dir, &name, |found: &Issue| found.number.is_none())?;
         return match removed {
-            Removal::Removed(_) => Ok(
-                json!({"key": issue.key, "tracker": issue.tracker, "discarded": never_pushed_loss(&issue)}),
-            ),
+            Removal::Removed(_) => Ok(discard_report(
+                issue,
+                Confirm::Yes,
+                never_pushed_loss(issue),
+            )),
             Removal::Busy => fail(format!("{} is locked by another process", issue.key)),
             Removal::Kept => {
                 // A document a newer agt wrote is kept too; an unchanged rewrite reports it.
-                store.update_existing_doc(&tracker.dir, &name, |_: &mut Issue| Ok(()))?;
+                store.update_existing_doc(dir, &name, |_: &mut Issue| Ok(()))?;
                 fail(format!("{} changed while discarding; try again", issue.key))
             }
         };
     }
-    let dropped = store.update_existing_doc(&tracker.dir, &name, drop_queued)?;
-    Ok(json!({"key": issue.key, "tracker": issue.tracker, "discarded": queued_loss(dropped)}))
+    let dropped = store.update_existing_doc(dir, &name, drop_queued)?;
+    Ok(discard_report(issue, Confirm::Yes, queued_loss(dropped)))
 }
 
 /// Fails when other issues name the never-pushed `issue` as their parent.

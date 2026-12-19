@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::core::error::{Error, Result, usage};
-use crate::core::output::Output;
+use crate::core::output::{Confirm, Output};
 use crate::core::text::cut;
 use crate::git::Repo;
 use crate::review::cli::{
@@ -267,11 +267,11 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
             &ctx,
             &only_open_run(&ctx, run, false)?,
             pass.as_deref(),
-            yes,
+            Confirm::new(yes),
         )?,
         Command::Finding {
             action: FindingAction::Kill { id, reason, yes },
-        } => finding_kill(&ctx, &id, &reason, yes)?,
+        } => finding_kill(&ctx, &id, &reason, Confirm::new(yes))?,
         Command::Comment(args) => comment(&ctx, &args, false, None)?,
         Command::Reply(args) => reply(&ctx, &args, false)?,
         Command::Edit(args) => edit(&ctx, &args)?,

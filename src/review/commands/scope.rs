@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::core::clock;
 use crate::core::error::{Error, Result, fail, usage};
+use crate::core::output::Confirm;
 use crate::core::text::prefix;
 use crate::git::{CommitInfo, Repo};
 use crate::store::model::{Author, CommitPatch, Target, TargetKind, VERSION};
@@ -486,18 +487,26 @@ impl Ctx {
         )
     }
 
-    /// [`Ctx::update`] when `confirmed`. Otherwise `change` runs on a copy of the target and
-    /// nothing is stored, so a plan names what the confirmed run would do and refuses what it
-    /// would refuse.
+    /// [`Ctx::update`] for [`Confirm::Yes`], else [`Ctx::plan_update`].
     pub(super) fn update_or_plan<R>(
         &self,
         scope: &Scope,
-        confirmed: bool,
+        confirm: Confirm,
         change: impl FnOnce(&mut Target, &str) -> Result<R>,
     ) -> Result<R> {
-        if confirmed {
-            return self.update(scope, change);
+        match confirm {
+            Confirm::Yes => self.update(scope, change),
+            Confirm::Plan => self.plan_update(scope, change),
         }
+    }
+
+    /// Runs `change` on a copy of the target and stores nothing, so a plan names what the
+    /// confirmed run would do and refuses what it would refuse.
+    fn plan_update<R>(
+        &self,
+        scope: &Scope,
+        change: impl FnOnce(&mut Target, &str) -> Result<R>,
+    ) -> Result<R> {
         let now = clock::now()?;
         self.check_first(scope, |target| change(&mut target.clone(), &now))
     }

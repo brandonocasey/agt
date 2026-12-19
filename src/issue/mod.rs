@@ -22,7 +22,7 @@ use cli::Command;
 
 use crate::core::config::{Config, Mode};
 use crate::core::error::{Error, Result};
-use crate::core::output::{self, Output, RUNTIME_ERROR};
+use crate::core::output::{self, Confirm, Output, RUNTIME_ERROR};
 use crate::git::Repo;
 use crate::store::{Namespace, Store};
 
@@ -224,7 +224,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             local::create(&store, &destinations, filter, args)?
         }
         Command::Edit(args) => local::edit(&store, filter, args)?,
-        Command::Delete { key, yes } => local::discard(&store, filter, key, *yes)?,
+        Command::Delete { key, yes } => local::discard(&store, filter, key, Confirm::new(*yes))?,
         Command::Push { dry_run, force } => push_queued(
             &store,
             &repo,

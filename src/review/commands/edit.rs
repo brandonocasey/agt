@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::Ctx;
 use super::input::read_body;
 use crate::core::error::{Error, Result, fail};
-use crate::core::output;
+use crate::core::output::Confirm;
 use crate::review::cli::{DeleteArgs, EditArgs};
 use crate::store::model::{Comment, PostState, Target};
 
@@ -66,12 +66,12 @@ pub(super) fn edit(ctx: &Ctx, args: &EditArgs) -> Result<Value> {
 }
 
 pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
-    let confirmed = args.yes || args.force;
+    let confirm = Confirm::new(args.yes || args.force);
     let scope = ctx.scope()?;
     if scope.existing.is_none() {
         return Err(Error::not_found(format!("comment {}", args.id)));
     }
-    let (posted, thread_removed) = ctx.update_or_plan(&scope, confirmed, |target, now| {
+    let (posted, thread_removed) = ctx.update_or_plan(&scope, confirm, |target, now| {
         let (at, index) = locate(target, &args.id)?;
         let thread = &mut target.threads[at];
         let posted = is_posted(&thread.comments[index])?;
@@ -89,15 +89,11 @@ pub(super) fn delete(ctx: &Ctx, args: &DeleteArgs) -> Result<Value> {
         target.threads.remove(at);
         Ok((false, true))
     })?;
-    let mut result = json!({
+    let result = json!({
         "target": scope.key,
         "id": args.id,
         "pending": posted,
         "thread_removed": thread_removed,
     });
-    if !confirmed {
-        return Ok(output::plan(result, "delete the comment"));
-    }
-    result["deleted"] = json!(args.id);
-    Ok(result)
+    Ok(confirm.report(result, json!({ "deleted": args.id }), "delete the comment"))
 }

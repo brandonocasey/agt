@@ -40,19 +40,20 @@ fn stored_reviews(ctx: &Ctx, remote: Option<&str>) -> Result<Vec<(String, Review
 }
 
 /// The target keys a dry run publishes: the one `--pr` or `--target` names, else every stored
-/// review's.
+/// review's. A key with no stored target is left out, since a dry run imports nothing.
 fn dry_run_keys(ctx: &Ctx, args: &SyncArgs) -> Result<Vec<String>> {
-    if let Some(pr) = args.pr.as_deref() {
+    let named = if let Some(pr) = args.pr.as_deref() {
         let config = Config::load_for_repo(&ctx.repo)?;
-        return Ok(vec![
-            connect(ctx, &config, Some(pr), args.remote.as_deref())?.key,
-        ]);
-    }
-    if let Some(target) = &ctx.selection.target {
-        return Ok(vec![target.clone()]);
-    }
-    let reviews = stored_reviews(ctx, args.remote.as_deref())?;
-    Ok(reviews.into_iter().map(|(key, _)| key).collect())
+        Some(connect(ctx, &config, Some(pr), args.remote.as_deref())?.key)
+    } else {
+        ctx.selection.target.clone()
+    };
+    let Some(key) = named else {
+        let reviews = stored_reviews(ctx, args.remote.as_deref())?;
+        return Ok(reviews.into_iter().map(|(key, _)| key).collect());
+    };
+    let stored = ctx.store.load(&ctx.dir, &key)?.is_some();
+    Ok(if stored { vec![key] } else { Vec::new() })
 }
 
 pub(in crate::review::commands) fn run(ctx: &Ctx, args: &SyncArgs) -> Result<Value> {

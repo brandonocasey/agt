@@ -18,6 +18,7 @@ matrix!(
     a_stale_posting_create_can_be_discarded_and_is_reported,
     a_stale_posting_comment_can_be_discarded_and_is_reported,
     a_document_from_a_newer_agt_says_to_upgrade,
+    the_plan_for_a_document_from_a_newer_agt_says_to_upgrade,
     an_issue_whose_only_queue_is_a_conflict_can_be_discarded,
 );
 
@@ -231,6 +232,21 @@ fn a_document_from_a_newer_agt_says_to_upgrade(fake: Fake) {
     assert!(error.contains("upgrade agt"), "{error}");
     assert!(!error.contains("try again"), "{error}");
     assert!(env.issue_doc(fake.tracker(), &key)["from_a_newer_agt"] == json!(true));
+}
+
+fn the_plan_for_a_document_from_a_newer_agt_says_to_upgrade(fake: Fake) {
+    let env = pushable(fake, &[Spec::new(1, "Login fails")]);
+    let created = env.issue(&["create", "--title", "Mine", "--tracker", fake.tracker()]);
+    let local = created["key"].as_str().unwrap().to_owned();
+    env.issue(&["edit", "1", "--title", "Changed"]);
+    for key in [local.as_str(), "1"] {
+        write_doc(&env, fake, key, |doc| {
+            doc["from_a_newer_agt"] = json!(true);
+        });
+        let error = env.issue_fail(&["delete", key]);
+        assert!(error.contains("upgrade agt"), "{key}: {error}");
+        assert!(env.issue_doc(fake.tracker(), key)["from_a_newer_agt"] == json!(true));
+    }
 }
 
 fn an_issue_whose_only_queue_is_a_conflict_can_be_discarded(fake: Fake) {

@@ -1137,3 +1137,13 @@ fn qa_sync_dry_run_pulls_nothing_and_writes_nothing() {
     assert_eq!(out["dry_run"], true, "{out}");
     assert_eq!(out["push"]["published"], serde_json::json!([]), "{out}");
 }
+
+#[test]
+fn qa_list_without_a_target_honors_an_explicit_text_format() {
+    let env = Env::with_branch();
+    let out = exec(&env, &["--format", "text", "list"]);
+    assert!(out.status.success(), "{}", out.stderr_text());
+    let text = out.stdout_text();
+    assert!(text.starts_with("QA checks for "), "{text}");
+    assert!(text.contains("- none"), "{text}");
+}

@@ -659,7 +659,6 @@ fn format_and_json_are_hidden_where_the_command_always_prints_json() {
         &["issue", "list"][..],
         &["task", "list"],
         &["pr", "list"],
-        &["qa", "list"],
         &["worktree", "list"],
         &["cleanup", "count"],
     ] {
@@ -674,6 +673,7 @@ fn format_and_json_are_hidden_where_the_command_always_prints_json() {
         &["ps"],
         &["review", "list"],
         &["review", "status"],
+        &["qa", "list"],
         &["qa", "status"],
         &["status"],
     ] {

@@ -50,6 +50,31 @@ pub fn pretty(value: &Value) -> Result<String> {
     Ok(text)
 }
 
+/// Whether a destructive command acts (`--yes`) or only prints its plan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    Yes,
+    Plan,
+}
+
+impl Confirm {
+    pub fn new(yes: bool) -> Self {
+        if yes { Self::Yes } else { Self::Plan }
+    }
+
+    /// The report of a destructive command: `result` plus the `done` fields once it acted, else
+    /// `result` as a plan whose `next` names `action`.
+    pub fn report(self, mut result: Value, done: Value, action: &str) -> Value {
+        if self == Self::Plan {
+            return plan(result, action);
+        }
+        if let (Some(fields), Value::Object(found)) = (result.as_object_mut(), done) {
+            fields.extend(found);
+        }
+        result
+    }
+}
+
 /// The plan a destructive command prints without `--yes`: `plan: true`, what `body` lists as
 /// going, and `next`, which names what `--yes` does. The command changes nothing and exits 0.
 pub fn plan(body: Value, action: &str) -> Value {

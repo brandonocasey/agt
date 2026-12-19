@@ -261,7 +261,8 @@ pub(super) fn extend(status: &mut Value, ctx: &Ctx, target: Option<&Target>, his
     status["fixed"] = fixed(ctx, target);
 }
 
-/// Adds `commits`: every commit of `history` with whether a check covers it.
+/// Adds `commits`: every commit of `history` with whether a check covers it. A merge has no
+/// `tested` key, as `untested_commits` never lists merges.
 pub(super) fn add_commits(status: &mut Value, history: &[LogEntry]) {
     let untested: HashSet<&str> = status["untested_commits"]
         .as_array()
@@ -272,11 +273,11 @@ pub(super) fn add_commits(status: &mut Value, history: &[LogEntry]) {
     status["commits"] = history
         .iter()
         .map(|entry| {
-            json!({
-                "sha": entry.sha,
-                "subject": entry.subject,
-                "tested": !untested.contains(entry.sha.as_str()),
-            })
+            let mut commit = json!({ "sha": entry.sha, "subject": entry.subject });
+            if entry.parents.len() < 2 {
+                commit["tested"] = json!(!untested.contains(entry.sha.as_str()));
+            }
+            commit
         })
         .collect();
 }
@@ -989,6 +990,20 @@ mod tests {
         let history = [entry("a", "ta", &["z"]), entry("m", "tm", &["a", "o"])];
         let target = tested(Some("a"), "x");
         assert!(untested(&history, Some(&target)).0.is_empty());
+    }
+
+    #[test]
+    fn commits_omit_tested_for_a_merge() {
+        let history = [
+            entry("a", "ta", &["z"]),
+            entry("b", "tb", &["a"]),
+            entry("m", "tm", &["b", "o"]),
+        ];
+        let mut status = json!({ "untested_commits": [{ "sha": "b", "subject": "b" }] });
+        add_commits(&mut status, &history);
+        assert_eq!(status["commits"][0]["tested"], true);
+        assert_eq!(status["commits"][1]["tested"], false);
+        assert!(status["commits"][2].get("tested").is_none());
     }
 
     #[test]

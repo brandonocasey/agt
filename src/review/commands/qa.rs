@@ -613,12 +613,8 @@ pub(super) fn status(ctx: &Ctx, head: Option<&str>, full: bool) -> Result<Value>
 fn list(ctx: &Ctx, args: &QaListArgs) -> Result<Output> {
     let scope = ctx.scope()?;
     let tree = evaluated(ctx, None)?.map(|(_, tree)| tree);
-    let Some(target) = scope.existing.as_ref() else {
-        return Ok(Output::Json(
-            json!({ "target": null, "runs": [], "checks": [], "count": 0, "threads": [] }),
-        ));
-    };
-    if let Some(run) = &args.run {
+    let target = scope.existing.as_ref();
+    if let (Some(run), Some(target)) = (&args.run, target) {
         find_in(&target.key, &target.qa_runs, run)?;
     }
     let in_run = |id: &str| {
@@ -627,11 +623,13 @@ fn list(ctx: &Ctx, args: &QaListArgs) -> Result<Output> {
             .is_none_or(|run| run_of_id(id, is_qa_run_id).as_deref() == Some(run))
     };
     let runs: Vec<&QaRun> = target
-        .qa_runs
-        .iter()
+        .into_iter()
+        .flat_map(|target| &target.qa_runs)
         .filter(|run| in_run(&run.id))
         .collect();
-    let threads: Vec<&Thread> = qa_threads(target)
+    let threads: Vec<&Thread> = target
+        .into_iter()
+        .flat_map(qa_threads)
         .filter(|thread| !args.open || is_open(thread))
         .filter(|thread| thread.check.as_deref().is_none_or(in_run))
         .take(crate::core::shape::row_limit(args.limit))
@@ -655,7 +653,7 @@ fn list(ctx: &Ctx, args: &QaListArgs) -> Result<Output> {
         )));
     }
     Ok(Output::Json(json!({
-        "target": scope.key,
+        "target": target.map(|_| &scope.key),
         "runs": runs.iter().map(|run| run_summary(run)).collect::<Vec<_>>(),
         "checks": checks.iter().map(check_view).collect::<Vec<_>>(),
         "count": threads.len(),

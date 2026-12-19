@@ -121,3 +121,20 @@ fn review_sync_dry_run_pulls_nothing_and_prints_the_publish() {
         .collect();
     assert!(writes.is_empty(), "a dry run sends nothing: {writes:?}");
 }
+
+#[test]
+fn review_sync_dry_run_of_an_unstored_pr_previews_nothing() {
+    let svc = Github::new();
+    let setup = Setup::reviewed(svc.origin());
+    let env = &setup.env;
+    env.write_config("[sync]\npush = \"off\"\n");
+    svc.link(&setup);
+    env.write_config("[sync]\npush = \"manual\"\n");
+    github::sync_fixtures(&setup);
+    let report = env.run(&["sync", "--dry-run", "--pr", "43"]);
+    assert_eq!(
+        report["push"]["published"],
+        serde_json::json!([]),
+        "{report}"
+    );
+}
