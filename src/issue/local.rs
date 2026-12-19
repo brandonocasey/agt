@@ -434,15 +434,15 @@ fn discard_plan(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
     } else {
         queued_loss(drop_queued(&mut issue.clone())?)
     };
-    Ok(discard_report(issue, Confirm::Plan, lost))
+    Ok(output::plan(
+        json!({"key": issue.key, "tracker": issue.tracker, "discard": lost}),
+        "discard it",
+    ))
 }
 
-fn discard_report(issue: &Issue, confirm: Confirm, lost: Value) -> Value {
-    let body = json!({"key": issue.key, "tracker": issue.tracker, "discard": lost});
-    match confirm {
-        Confirm::Plan => output::plan(body, "discard it"),
-        Confirm::Yes => json!({"key": issue.key, "tracker": issue.tracker, "discarded": lost}),
-    }
+/// The result of a discard of `issue` that lost `lost`.
+fn discarded(issue: &Issue, lost: Value) -> Value {
+    json!({"key": issue.key, "tracker": issue.tracker, "discarded": lost})
 }
 
 fn discard_now(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
@@ -456,11 +456,7 @@ fn discard_now(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
         let removed =
             store.try_remove_doc_if(dir, &name, |found: &Issue| found.number.is_none())?;
         return match removed {
-            Removal::Removed(_) => Ok(discard_report(
-                issue,
-                Confirm::Yes,
-                never_pushed_loss(issue),
-            )),
+            Removal::Removed(_) => Ok(discarded(issue, never_pushed_loss(issue))),
             Removal::Busy => fail(format!("{} is locked by another process", issue.key)),
             Removal::Kept => {
                 // A document a newer agt wrote is kept too; an unchanged rewrite reports it.
@@ -470,7 +466,7 @@ fn discard_now(store: &Store, dir: &Path, issue: &Issue) -> Result<Value> {
         };
     }
     let dropped = store.update_existing_doc(dir, &name, drop_queued)?;
-    Ok(discard_report(issue, Confirm::Yes, queued_loss(dropped)))
+    Ok(discarded(issue, queued_loss(dropped)))
 }
 
 /// Fails when other issues name the never-pushed `issue` as their parent.
