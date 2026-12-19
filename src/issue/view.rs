@@ -14,7 +14,7 @@ use crate::store::Store;
 use crate::store::issues::{Category, Issue, TRACKER_FILE};
 use crate::store::model::Author;
 
-fn all(store: &Store, filter: Option<&str>) -> Result<Vec<(Tracker, Vec<Issue>)>> {
+pub(super) fn all(store: &Store, filter: Option<&str>) -> Result<Vec<(Tracker, Vec<Issue>)>> {
     let mut found = Vec::new();
     for tracker in trackers::stored(store, filter)? {
         let issues = store.docs::<Issue>(&tracker.dir, &[TRACKER_FILE])?;

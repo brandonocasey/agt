@@ -14,7 +14,7 @@ For installation and a local example, follow [Getting started](getting-started.m
 - [Pull and merge requests](#pr) and [CI](#ci) (`wait`, `failures`, `log` and `retry`)
 - [Offline](#offline) and [Forgejo and Gitea](#forgejo-and-gitea)
 - [Sessions](#sessions) and [running agents](#ps)
-- [Secrets](#secrets), [check](#check), [wait](#wait), [doctor](#doctor), and [cleanup](#cleanup)
+- [Secrets](#secrets), [check](#check), [wait](#wait), [schema](#schema), [doctor](#doctor), and [cleanup](#cleanup)
 - [Compatibility](#compatibility) and [testing](#testing)
 
 ## Compatibility
@@ -163,13 +163,13 @@ One table for every command:
 
 | Status | Meaning |
 | --- | --- |
-| 0 | ok (`doctor` with only warnings is 0) |
+| 0 | ok (`doctor` with only warnings, or a `doctor --fix` plan, is 0) |
 | 1 | a negative result: `ci` needs action, `secrets` found something, `doctor` has a failed check |
 | 2 | usage: an argument error clap rejects, or any command line agt finds wrong itself (a missing or conflicting flag, a value of the wrong form, nothing to change, tracker selection); errors about state exit 6 |
-| 3 | timeout: `wait`, `ci`, `pr --auto` or `worktree prepare --wait` ran past its limit |
+| 3 | timeout: `wait`, `ci`, `ps --watch`, `pr --auto` or `worktree prepare --wait` ran past its limit |
 | 4 | `branch check`: the branch is not pushed |
 | 5 | `branch check`: merging the branch conflicts |
-| 6 | a runtime error: a failed call, a missing thing, a refusal; also a failed `--pick` and a failed `worktree` step |
+| 6 | a runtime error: a failed call, a missing thing, a refusal; also a failed `--pick`, a failed `worktree` step and a `doctor --fix` write that failed |
 | 130, 143 | `ci wait` and `ci watch` after SIGINT or SIGTERM |
 
 `agt check run` exits with the status of the command it ran.
@@ -202,9 +202,8 @@ Long arguments are cut.
 
 These flags take a duration:
 
-- `wait --timeout` and `--interval`
-- `ci wait` and `ci watch --timeout`, `--interval` and `--max-interval`
-- `worktree prepare --timeout`
+- `--timeout` and `--interval` of the waiting commands, below
+- `ci wait` and `ci watch --max-interval`
 - `ps --interval`
 - `sessions report --gap`, the idle gap that counts as a cache gap
 
@@ -212,6 +211,29 @@ A duration is `90s`, `5m`, `1h` or plain seconds.
 Fractions are allowed (`0.5`, `1.5m`).
 A plain number is seconds, except for `sessions report --gap`, where it is minutes.
 A duration over one year is refused.
+
+A `--timeout` or `--interval` of zero is refused (exit 2).
+
+### Waiting commands
+
+Every command that waits takes `--timeout` and `--interval`.
+Both use the same duration form.
+A wait that passes its `--timeout` exits 3.
+In JSON mode it prints one error line on stderr with kind `timeout`.
+
+These are the defaults:
+
+| Command | `--timeout` | `--interval` |
+| --- | --- | --- |
+| `wait` | 270s | 5s |
+| `ci wait`, `ci watch` | 1h | 15s, doubling up to `--max-interval` (120s) |
+| `worktree prepare --wait` | 270s | 1s |
+| `ps --watch` | none; 270s with `--until` | 5s |
+| `pr merge --auto --local`, `pr auto-merge on --local` | 270s | 5s |
+
+The two flags on `pr` are refused without `--local`, as only a local auto-merge waits.
+`worktree prepare` refuses them without `--wait`.
+The code keeps these defaults in `src/core/waiting.rs`.
 
 A reader that closes stdout early, such as `head`, ends the command quietly.
 It prints no error.
@@ -277,6 +299,25 @@ Configuration files live under `$XDG_CONFIG_HOME/agt/` (`~/.config/agt/` when
 | `$XDG_CONFIG_HOME/agt/model-prices.json` | Optional; a `models` object of rates that replace the built-in ones per model | [Sessions](#sessions) |
 
 Unknown keys and invalid values in the TOML files are errors that name the file and the key.
+
+`agt config show` prints every value that either TOML file sets, as commands see it.
+It prints `{count, settings, files}`, and a setting has `key`, `value` and `file`.
+A key such as `tracker[0].host` names an entry of an array of tables.
+A key that neither file sets has its default and is left out.
+
+A `push` that the repository file sets below the global one shows the global file.
+A terminal gets one `key = value  (file)` line per setting.
+`--format json` forces JSON.
+
+`agt config check` validates the global file and the repository file, then the two together.
+It prints `{ok, files}`, and a file has `name`, `path`, `exists`, `ok` and `error`.
+A missing file is valid.
+
+The `error` names the file and the key or line.
+It covers an unknown field, a removed key or a wrong type.
+
+It exits 1 on a problem and 0 when every file is valid.
+Neither command reads a forge or the network.
 
 Environment variables agt reads, or sets for programs it runs:
 
@@ -685,6 +726,25 @@ findings and held questions, the commits untested since the newest commit a chec
 ran on (a rebase with the same tree counts as tested), and what was fixed with each
 fix commit. New JSON keys: `opened_at`, `untested_commits`, `tested_head` and
 `fixed` (`threads`, `checks`).
+
+`agt status` also shows what the host says about the branch.
+Its JSON adds `pr`, `ci`, `pushed` and `landable`.
+`pr` has the fields of `agt pr show`.
+`ci` has the `status` and `reason` of the PR/MR's checks, as `ci wait` reads them.
+
+`pushed` and `landable` are checks of `agt branch check`, with `status` and `report` or `error`.
+
+A field is `null` when it cannot be read.
+That is so offline, without a tracker, or with no PR/MR for the branch.
+Offline, only `landable` is read.
+
+The calls are those of `pr show`, `ci wait` and `branch check`.
+So a slow host slows `agt status`.
+
+A terminal report ends with `pr:`, `ci:`, `pushed:` and `landable:` lines.
+It does so only for the current branch.
+Offline, the `pr:` line is `-`, as the lookup was skipped.
+`--all` adds none of this.
 
 `--all` prints `MR | BRANCH | OPENED | UNREVIEWED | UNTESTED | OPEN | FIXED | QA`:
 open PRs/MRs of the pull request tracker chosen as `agt pr` does, oldest first, then
@@ -1622,9 +1682,11 @@ for uncommitted work. The output lists the new ids under `added` and
 
 ## Tasks
 
-`agt task` takes `create`, `list`, `show` and `edit`; `agt task --help` lists them. The id is
+`agt task` takes `create`, `list`, `show`, `edit` and `delete`; `agt task --help` lists them. The id is
 the one positional argument: `agt task create <id> --objective ...`, `agt task edit <id> --revision N ...`.
-`update` is the old name of `edit`. `list` prints `{count, tasks}` and takes `--limit`.
+`update` is the old name of `edit`. `list` prints `{count, tasks}` and takes `--limit` and `--status` (`active`, `paused`, `blocked`, `complete`; comma separated or repeated).
+`delete ID` prints a plan without `--yes` and changes nothing.
+With `--yes` it removes the record and adds `deleted`; the lock file goes with the next `agt cleanup`.
 Times print as `created_at`, `updated_at` and, on each check and correction, `recorded_at`.
 `edit` also records a completed check with `--check-name` and `--check-result` (both required
 together), optionally `--check-code-revision` (default: the task's HEAD as this update records it),
@@ -1862,7 +1924,7 @@ first poll too. With several targets each must meet it, and a target that did st
 Exit status: 0 every target met `--until` (or a reader closed stdout), 1 a PR or MR closed or merged before
 it met `--until` (the `final` reason is `closed` or `merged`), 6 query error (the reason is
 `query_error`; a failed read is retried like those of `wait`, 5 in a row), 3 timeout, 130 or 143 after SIGINT
-or SIGTERM. Defaults for `--timeout`, `--interval` and `--max-interval` are those of `wait`.
+or SIGTERM. The `--timeout` and `--interval` defaults are in [Waiting commands](#waiting-commands); `--max-interval` is 120 seconds.
 
 `push` carries `forced`: `true` when the host says the head was force-pushed, `false` when it says it was
 not, and `null` when it cannot tell. GitHub reads the PR's force-push events (a force-push with a push before
@@ -1990,31 +2052,77 @@ and the Forgejo API description. No test ran a real `tea` or Forgejo host; the t
 
 ## PR
 
-`agt pr` is one GitHub/GitLab/Forgejo-neutral command for the PR/MR of the current repository; the forge
-comes from the tracker of the `origin` remote (or the tracker `--remote <name|host/repo>`, or a PR/MR URL, names; see
-[Issues](#issues)), and `gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in. A forge call that fails with HTTP 401 or a missing login ends with the exact login command: `gh auth login --hostname HOST`, `glab auth login --hostname HOST` or `tea login add --url https://HOST`. A call whose tool is missing says where to install it. `agt issue`, `agt review` and `agt ci` do the same. `create`, `update`,
-`merge`, `auto-merge` and `upload` are refused when `push` was set to `off` for the tracker. `--local` works on local branches with no forge. It is global, never
-automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs). Output is JSON.
+`agt pr` is one GitHub/GitLab/Forgejo-neutral command for the PR/MR of the current repository.
+The forge comes from the tracker of the `origin` remote.
+`--remote <name|host/repo>` or a PR/MR URL names another tracker; see [Issues](#issues).
+`gh`, `glab` or `tea` (`AGT_GH_BIN`, `AGT_GLAB_BIN`, `AGT_TEA_BIN`) must be installed and logged in.
+
+A forge call that fails with HTTP 401 or a missing login ends with the exact login command.
+That is `gh auth login --hostname HOST`, `glab auth login --hostname HOST` or `tea login add --url https://HOST`.
+A call whose tool is missing says where to install it.
+`agt issue`, `agt review` and `agt ci` do the same.
+
+These are refused when `push` was set to `off` for the tracker:
+`create`, `update`, `close`, `reopen`, `comment`, `ready`, `merge`, `auto-merge` and `upload`.
+`--local` works on local branches with no forge.
+It is global, never automatic, and cannot combine with `--remote`; see [Local PRs](#local-prs).
+Output is JSON.
 
 ```sh
 agt pr [--remote R | --local] view [<n>|<url>] [--branch B]
-agt pr list [--mine] [--branch B] [--state open|merged|closed|all] [--limit N]
+agt pr list [--mine | --author USER] [--label L] [--branch B] [--state open|merged|closed|all] [--limit N]
 agt pr create --title T [--body B|-] [--base BRANCH] [--draft] [--dry-run]
 agt pr edit <n> [--title T] [--body B|-] [--base BRANCH] [--add-label L] [--remove-label L] [--draft[=false]] [--dry-run]
+agt pr close <n> [--dry-run]
+agt pr reopen <n> [--dry-run]
+agt pr comment <n> --body TEXT|- [--dry-run]
+agt pr ready <n> [--dry-run]
 agt pr merge <n> --sha HEAD [--method merge|squash|rebase] [--auto] [--dry-run]
 agt pr auto-merge off|on <n> [--sha HEAD] [--dry-run]
 agt pr upload <file>... [--dry-run]
 ```
 
 `--body -` on `create` and `edit` reads the body from stdin.
-`list` prints `{count, prs}`. `--state closed` lists PRs/MRs closed without a merge.
+
+`list` prints `{count, prs}`.
+`--state closed` lists PRs/MRs closed without a merge.
+`--author USER` keeps the PRs/MRs that login opened, and `--mine` is the signed-in user.
+A login has no whitespace, so a value with a space exits 2.
+
+`--label L` keeps those that carry every label named, comma separated or repeated.
+Matching ignores ASCII case for logins and labels.
+
+Both filters go to the host.
+So `list` returns up to `--limit` (default 100) PRs/MRs that match.
+They are the newest that match, however old.
+GitHub uses its search (`author:` and `label:`).
+GitLab uses the `author_username` and `labels` query parameters.
+
+Forgejo has no such query, so agt reads every page and keeps the matches.
+`--limit` then counts the rows kept.
+
+`close` closes a PR/MR without merging it, and `reopen` opens it again.
+Each prints the PR/MR afterwards and leaves one already in that state as it is.
+Each refuses a merged one (exit 6).
+
+`comment` posts `--body` (`-` reads stdin) and prints `{number, url, commented}`.
+A blank body exits 2.
+
+`ready` marks a draft as ready for review, as `edit --draft=false` does.
+It leaves a PR/MR that is no draft as it is.
+All four take `--dry-run` and are refused when `push` is `off`, like `edit`.
+
+They use GitHub's pulls and issues routes, and GitLab's `state_event` and notes.
+Forgejo uses its pulls and issues routes.
+With `--local` they are refused.
+A local PR is the branch, and nothing stores a state or comment for it.
 
 `show` without a number reads the PR/MR of `--branch` or the current branch (an open one first,
 else the newest) and prints `number`, `url`, `title`, `state` (`open`, `merged`, `closed`),
 `draft`, `head_branch`, `base_branch`, `head_sha`, `author`, `labels`, `auto_merge` (`on`, `off`, or `unknown` where the forge does not say, as on Forgejo)
 with `auto_merge_method`, `queue` (the merge queue or train state, `null` when not
 queued), `mergeable` (`mergeable`, `conflicting`, `blocked` or `unknown` while the forge computes it), the forge's own `merge_state` and `conflicts`. `list` prints an array of the same rows
-(newest first, at most 100). `create` fails, printing the existing one, when the branch has an
+(newest first, at most `--limit`). `create` fails, printing the existing one, when the branch has an
 open PR/MR. `merge` fails unless the PR/MR is open, not a draft and its head starts with `--sha`
 (at least 7 characters), then sends the full head to the forge's own guard (GitHub `sha`, GitLab
 `sha`); `--auto` merges when checks pass (GitHub needs `--method` unless auto-merge was on, and merges a
@@ -2100,7 +2208,7 @@ The `number` and `url` fields are `null`. `state` is `open` until the branch is 
   Closing keywords (`Fixes local-ab12cd`) are read from every commit message of the branch.
 - `merge --auto` and `auto-merge on` record an intent in `$XDG_STATE_HOME/agents/pr/local-auto-merge.json`. The intent holds the branch, head sha, method and waiter id. It is keyed by the git common directory and the branch.
 
-  Both poll every 5 seconds, up to 270 seconds. They wait until all gates pass at the head. Then the branch lands. The gates are:
+  Both poll every `--interval` (5 seconds), up to `--timeout` (270 seconds). They wait until all gates pass at the head. Then the branch lands. The gates are:
   1. checks: an `agt check run` pass is recorded for the head's tree. Its log is still there;
   2. review: the branch has a review at the head. No commit since the base is unreviewed. No blocking finding is open;
   3. approval: an approval is recorded at exactly the head (`agt review publish --approve`).
@@ -2292,13 +2400,27 @@ share the directory, or the platform cannot read the process's directory, `sessi
 rollout has no later `task_complete` or `turn_aborted`, else `idle`; `status_secs` counts from
 that event's timestamp (only the file's last 256 KiB is read).
 
-`agt ps --watch [--interval TIME]` polls every `--interval` (default 5s) until
-interrupted and prints one JSON line per event for Claude Code sessions: `blocked` (the session
-has been `waiting` for 60 seconds; once per waiting stretch, with `waiting_for`), `cleared` (a
-blocked session left `waiting`, with `reason` `answered`, or a new waiting stretch replaced the
-blocked one, with `reason` `new_prompt`) and `ended` (its process is gone). Each line holds the
-row's fields plus `event` and `occurred_at`. A session whose process still runs but is missing from one
-poll keeps its state and is not reported `ended`.
+`agt ps --watch [--until CHANGE] [--timeout TIME] [--interval TIME]` polls every `--interval` (default 5s).
+It prints one JSON line per event for Claude Code sessions.
+It has no time limit unless `--until` or `--timeout` is given.
+Then it stops after `--timeout` (270s unless given) and exits 3.
+
+The first line is `{"event": "initial", "occurred_at", "count", "agents"}`.
+A `change` line is `{"event": "change", "kind", "occurred_at", "pid", "agent"}`, with `agent` the row.
+`kind` is `blocked`, `cleared` or `ended`.
+`blocked` means the session has been `waiting` for 60 seconds, once per waiting stretch.
+
+`cleared` means a blocked session left `waiting`, with `reason` `answered`.
+It also means a new waiting stretch replaced it, with `reason` `new_prompt`.
+`ended` means its process is gone.
+
+`--until` takes those kinds, comma separated or repeated.
+It stops with exit 0 at the first change that matches.
+
+The last line is `{"event": "final", "reason", "occurred_at", "count", "agents"}`.
+Its `reason` is `matched` or `timeout`.
+A session still running but missing from one poll keeps its state.
+It is not reported `ended`.
 
 ## Worktrees
 
@@ -2311,9 +2433,9 @@ agt worktree create BRANCH [--from C] [--path P] [--prepare] [--no-hooks] [--bac
 agt worktree create NAME --detach C [--path P] [--prepare] [--no-hooks] [--background]  # no branch, e.g. a review
 agt worktree prepare [BRANCH|PATH] [--clone-deps]  # install dependencies from the lockfiles
 agt worktree prepare --hooks [BRANCH|PATH]  # rerun only the create hooks, no installs (after a failed one)
-agt worktree prepare --wait [BRANCH|PATH] [--timeout TIME]  # wait for the background setup `create --background` started
+agt worktree prepare --wait [BRANCH|PATH] [--timeout TIME] [--interval TIME]  # wait for the background setup `create --background` started
 agt worktree port [BRANCH|PATH] [--env]    # a stable dev-server port
-agt worktree list [--all-repos] [--limit N]  # this repository's linked worktrees, or every repository under the roots
+agt worktree list [--all-repos] [--merged] [--dirty] [--limit N]  # this repository's linked worktrees, or every repository under the roots; --merged keeps those whose HEAD is in the default branch, --dirty those with modified or untracked files
 agt worktree delete BRANCH|PATH [--yes] [--no-hooks] [--force] [--stop-daemons]  # without --yes: print the plan, change nothing; untracked files or a HEAD on no branch (outside an ignored path) block it unless --force, which drops them (no backup keeps them)
 agt cleanup --kind worktrees [--all-repos] [--yes] [--offline] [--dirty] [--recent] [--stop-daemons] [--worktree NAME-OR-PATH]...  # remove landed worktrees, delete landed branches
 agt worktree trust [BRANCH|PATH]        # trust the repository's [worktree.hooks]
@@ -2546,6 +2668,16 @@ background process that keeps the pipes open cannot hang it; after that agt stop
 `agt cleanup --kind checks` removes entries, and their lock files, that ran 7 days or more ago,
 the retention of the output logs. A hit whose log file no longer exists (for example after `agt cleanup --kind files`) is a miss and the command reruns. A cache entry that cannot be read (also with `--force`) is deleted, so the run records a fresh pass in its place; one written by a newer agt (a higher `version`) is kept and the run is not recorded. Neither an entry that cannot be read or deleted nor a store that cannot be written fails the command: the entry counts as a miss or `recorded` is false, and `warnings` says why.
 
+`agt check list [--name NAME] [--limit N]` prints `{count, checks, warnings}`, newest pass first.
+Each check has `key`, `name`, `tree`, `dir`, `command`, `ran_at`, `duration_ms`, `log` and `log_exists`.
+`agt check status [--name NAME]` prints the `HEAD` `tree`, `dirty`, `passed`, `count` and `checks`.
+`passed` is true when a pass for that tree is recorded.
+Its log must still exist.
+`agt check clear [--name NAME] [--head]` prints a plan and changes nothing without `--yes`.
+`--head` limits it to the passes of the current `HEAD` tree.
+With `--yes` it deletes the listed passes.
+It adds `removed`, and `busy` for keys whose lock another agt held.
+
 ## Wait
 
 `agt wait [--timeout TIME] [--interval TIME] CONDITION` checks `CONDITION` every `--interval` (5s).
@@ -2588,11 +2720,56 @@ network. An unknown shell exits 2 with the accepted names. Load it from the shel
 for example `source <(agt completions zsh)` in zsh. Or write it where the shell looks for
 completions. Regenerate it after upgrading agt.
 
+The `bash`, `zsh` and `fish` scripts also complete live values.
+`agt completions --list KIND` prints them, one per line: `branches`, `worktrees` (linked worktree branches), `issues`, `tasks`, `backups` or `targets` (stored review targets).
+It reads local state only and makes no forge call.
+
+The scripts use it for the first argument of these commands:
+
+- `branch check`
+- `worktree prepare|port|delete|trust|restore`
+- `worktree backups show|delete`
+- `issue show|edit|close|reopen|comment|link|delete`
+- `task show|edit|delete`
+
+They also use it for the value of `--target` on `review`, `qa` and `status`.
+`worktree trust` offers its subcommands beside the branches.
+A flag or its value typed before that argument counts as a word.
+So complete the argument first.
+
+## Schema
+
+`agt schema [COMMAND]` prints the JSON shape of a command.
+A script need not guess `--pick` paths.
+`agt schema pr list` prints `{command, output, fields}`.
+Each field has a `path` and a `type`.
+
+A path joins keys with dots, and `*` maps an array, as in `prs.*.number`.
+
+A type is `string`, `number`, `boolean`, `array` or `object`.
+`string|null` allows several types.
+A path ending in `?` is left out in some cases, such as `plan?`.
+That key is only in a run without `--yes`.
+
+`output` is `json` for one document, and `text` for text.
+It is `lines` for one document per line, as `ci wait` and `ci watch` print.
+A list command has `count` and its plural key.
+The fields of each row are below that key.
+
+A path ending in `.**` says the keys below its parent are a stored record.
+Those keys are not listed.
+Review comments, remotes and authors are such records.
+`agt schema` alone lists every command, and an unknown command exits 2.
+
+It needs no repository and no network.
+The table lives in `src/schema.rs`.
+A test compares every key path of the main commands with it.
+
 ## Doctor
 
 `agt doctor [--format json|table]` reports whether this host and repository are set up for agt, one row per
 check (name, `ok`/`warn`/`fail`, detail, fix hint), as a table at a terminal or, piped and with `--json`,
-`{"status", "checks": [...]}`. It is read-only: it writes nothing, reads no credentials (a forge
+`{"status", "checks": [...]}`. It writes nothing without `--fix --yes`, reads no credentials (a forge
 login is only the exit status and account name of `gh auth status` / `glab auth status`, or the account `tea logins list` names) and
 makes no forge write. Checks: `git` (>= 2.38), `gh`, `glab`, `tea` (>= 0.13.0, the first with `tea api -d`, which agt needs for request bodies; older is a warning), `mise` and their versions; the
 login for the origin forge (a fail when missing) and for the other installed forge CLIs (a
@@ -2607,10 +2784,40 @@ Patterns are compared literally, with no globs.
 A line with no slash but a trailing one matches a name at any depth.
 A line with another slash matches from the root.
 A trailing slash limits a line to directories.
+
+A `shell completion` row warns when the login shell (`$SHELL`) loads no completions.
+The row is ok when a bash or fish completion file exists.
+It is also ok when a bash or zsh startup file contains `agt completions`.
+
+An `old keys in global config` or `repo config` row warns and lists every removed key.
+The config row beside it fails and names only the first.
+
 The scratch-ignore and mise-pin checks are agt conventions, not requirements of git or
 mise: a missing `/.cache/agents/scratch/` ignore is a warning, and the version is compared only
 when mise pins `github:brandonocasey/agt` (no pin is ok). All subprocesses share a
 30-second budget. Exit status: 0 all ok or only warnings, 1 any fail.
+
+`agt doctor --fix` prints what it would change and changes nothing.
+`--fix --dry-run` says the same, and `--dry-run` alone is a usage error.
+`--fix --yes` makes the changes, then runs the checks again.
+
+It changes only two things.
+It appends the missing lines to the global git ignore.
+That file is `core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`.
+
+It writes the completion script for the shell in `$SHELL`.
+The bash path is `$XDG_DATA_HOME/bash-completion/completions/agt`.
+The fish path is `$XDG_CONFIG_HOME/fish/completions/agt.fish`.
+
+An existing completion file is never replaced, and zsh gets a hint only.
+
+The report adds `fixes`, each with `check`, `action` and `path`.
+Once applied, a fix also has `done`, and `error` when it failed.
+A plan also has `plan: true` and `next`.
+
+A plan exits 0 whatever the rows say.
+After `--yes`, a fix that could not write exits 6.
+Otherwise the exit status is that of the checks run again.
 
 ## Issues
 
@@ -2779,6 +2986,8 @@ Queued writes (`<text>` is read from stdin when it is `-`):
 | `comment <key> <text> [--private]` | A comment; `--body <text>` is the same as the positional text. With `--private` it is kept as a note on the issue instead, never queued and never sent. |
 | `create --title T [--body B] [--parent KEY] [--add-label L]... [--add-assignee A]...` | A local issue under a `local-` key. `--tracker` selects a remote destination. `--label` and `--assignee` are accepted for `--add-label` and `--add-assignee`. Label and assignee flags take commas and repeats; see the list rule above. |
 | `edit <key> [--parent KEY\|--remove-parent] [--title T] [--body B] [--state open\|closed [--reason completed\|not-planned]] [--add-label L]... [--remove-label L]... [--add-assignee A]... [--remove-assignee A]...` | Any of these in one change; at least one is required. A reason is GitHub only. GitLab takes one assignee here; removals apply first, so one call can swap it. |
+| `close <key> [--reason completed\|not-planned]` | The same as `edit <key> --state closed`. |
+| `reopen <key>` | The same as `edit <key> --state open`. |
 
 ### Sub-issues
 

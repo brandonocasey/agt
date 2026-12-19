@@ -10,6 +10,7 @@ mod gates;
 mod github;
 mod gitlab;
 mod intent;
+mod lifecycle;
 mod local;
 mod memo;
 mod provider;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
+use self::lifecycle::Step;
 use self::local::Local;
 use self::provider::{At, Filter, NewPr, Outcome, Provider};
 use self::remote::Remote;
@@ -29,6 +31,7 @@ use crate::core::error::{Error, ErrorKind, Result, fail, usage};
 use crate::core::output::{self, Output, TIMED_OUT};
 use crate::core::shape;
 use crate::core::text::argument_or_stdin;
+use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
 use crate::forge::parse_pr;
 use crate::forge::transport::preview;
@@ -137,11 +140,19 @@ enum Command {
         #[arg(long, conflicts_with = "number")]
         branch: Option<String>,
     },
-    /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most 100).
+    /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most `--limit`).
+    ///
+    /// `--author` and `--label` are sent to the host, so the rows are the newest that match.
     List {
         /// Only those you authored.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "author")]
         mine: bool,
+        /// Only those this user opened, by login (case does not matter).
+        #[arg(long, value_name = "USER", value_parser = login)]
+        author: Option<String>,
+        /// Only those with this label; comma separated or repeated, and each MUST be on it. Case does not matter.
+        #[arg(long, value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
+        label: Vec<String>,
         /// Only this head branch.
         #[arg(long)]
         branch: Option<String>,
@@ -182,6 +193,47 @@ enum Command {
         #[command(flatten)]
         preview: DryRun,
     },
+    /// Close a PR/MR without merging it; prints it afterwards.
+    ///
+    /// One that is closed already is left as it is. A merged one is refused.
+    Close {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Open a closed PR/MR again; prints it afterwards.
+    ///
+    /// One that is open already is left as it is. A merged one is refused.
+    Reopen {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Post a comment on a PR/MR; prints `{number, url, commented}`.
+    Comment {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        /// The comment; `-` reads stdin.
+        #[arg(long)]
+        body: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
+    /// Mark a draft PR/MR as ready for review; prints it afterwards.
+    ///
+    /// One that is not a draft is left as it is. Same as `edit --draft=false`.
+    Ready {
+        /// The PR/MR: 12, #12, !12 or a PR/MR URL.
+        #[arg(value_name = "PR")]
+        number: String,
+        #[command(flatten)]
+        preview: DryRun,
+    },
     /// Host images on the forge and print JSON with each one's `file`, `url` and `markdown`;
     /// paste the Markdown into the body of `create` or `edit`.
     ///
@@ -205,7 +257,7 @@ enum Command {
     /// through auto-merge, so it needs --method too. GitLab cannot rebase on merge.
     ///
     /// With --local, <NUMBER> is the branch name. Without --auto it merges at once. With --auto
-    /// it records an intent and polls every 5 seconds, up to 270 seconds. It merges when four
+    /// it records an intent and polls every --interval (5 seconds), up to --timeout (270 seconds). It merges when four
     /// gates pass at the head. Checks: an `agt check run` pass for the tree. Review: no
     /// unreviewed commit and no open blocking finding. Approval: one at exactly the head. Lands:
     /// the branch can land. A gate that still fails exits 3, naming it. The intent is kept.
@@ -226,6 +278,9 @@ enum Command {
         /// Merge when checks pass instead of now.
         #[arg(long)]
         auto: bool,
+        /// With `--local`, how long and how often the wait for the gates looks.
+        #[command(flatten)]
+        waiting: Options,
         #[command(flatten)]
         preview: DryRun,
     },
@@ -245,19 +300,34 @@ enum Command {
         /// For `on`: the head to merge; default: the current head.
         #[arg(long)]
         sha: Option<String>,
+        /// With `--local` and `on`, how long and how often the wait for the gates looks.
+        #[command(flatten)]
+        waiting: Options,
         #[command(flatten)]
         preview: DryRun,
     },
 }
 
 impl Command {
+    /// The `--timeout` and `--interval` given; only the local auto-merge waits.
+    fn waiting(&self) -> Options {
+        match self {
+            Self::Merge { waiting, .. } | Self::AutoMerge { waiting, .. } => *waiting,
+            _ => Options::default(),
+        }
+    }
+
     fn dry_run(&self) -> bool {
         match self {
             Self::Create(CreateArgs { preview, .. })
             | Self::Edit { preview, .. }
             | Self::Upload { preview, .. }
             | Self::Merge { preview, .. }
-            | Self::AutoMerge { preview, .. } => preview.dry_run,
+            | Self::AutoMerge { preview, .. }
+            | Self::Close { preview, .. }
+            | Self::Reopen { preview, .. }
+            | Self::Comment { preview, .. }
+            | Self::Ready { preview, .. } => preview.dry_run,
             Self::Show { .. } | Self::List { .. } => false,
         }
     }
@@ -344,7 +414,28 @@ pub struct Pr {
     pub native: Native,
 }
 
+/// Value parser of `--author`: a login has no whitespace, which a host search would read as
+/// another term.
+fn login(raw: &str) -> std::result::Result<String, String> {
+    if raw.is_empty() || raw.contains(char::is_whitespace) {
+        return Err("a login is not empty and has no whitespace".to_owned());
+    }
+    Ok(raw.to_owned())
+}
+
 impl Pr {
+    /// Whether `author` is none or the login that opened this PR/MR, and every one of `labels`
+    /// is on it. Case does not matter for either.
+    fn matches(&self, author: Option<&str>, labels: &[String]) -> bool {
+        let by = author.is_none_or(|login| self.author.eq_ignore_ascii_case(login));
+        let has = |label: &String| {
+            self.labels
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(label))
+        };
+        by && labels.iter().all(has)
+    }
+
     /// The number a forge request names; a forge PR/MR always has one.
     fn forge_number(&self) -> u64 {
         self.number.unwrap_or_default()
@@ -386,13 +477,21 @@ impl Pr {
 /// The local provider for `--local`, else the provider for the selected tracker's forge.
 fn provider<'a>(repo: &'a Repo, cli: &Cli, gates: &'a dyn Gates) -> Result<Box<dyn Provider + 'a>> {
     if cli.local {
-        return Ok(Box::new(Local::new(repo, gates)?));
+        return Ok(Box::new(Local::new(
+            repo,
+            gates,
+            cli.command.waiting().or(Wait::local_merge()),
+        )?));
     }
     let config = Config::load_for_repo(repo)?;
     let given = match &cli.command {
         Command::Edit { number, .. }
         | Command::Merge { number, .. }
-        | Command::AutoMerge { number, .. } => Some(number.as_str()),
+        | Command::AutoMerge { number, .. }
+        | Command::Close { number, .. }
+        | Command::Reopen { number, .. }
+        | Command::Comment { number, .. }
+        | Command::Ready { number, .. } => Some(number.as_str()),
         Command::Show { number, .. } => number.as_deref(),
         Command::List { .. } | Command::Create(_) | Command::Upload { .. } => None,
     };
@@ -451,6 +550,9 @@ pub fn run(cli: Cli, gates: &dyn Gates) -> Result<(Output, Option<String>)> {
         }
         preview::start();
     }
+    if cli.command.waiting().given() && !cli.local {
+        return usage("--timeout and --interval wait on a local auto-merge; use them with --local");
+    }
     let repo = Repo::discover()?;
     let provider = provider(&repo, &cli, gates)?;
     let mut merged_text = None;
@@ -475,25 +577,33 @@ fn execute(
             }
             let branch = branch_of(repo, branch)?;
             let Some(found) = provider.of_branch(&branch)? else {
-                return fail(format!(
-                    "no PR/MR for branch {branch} in {}",
-                    provider.place()
+                return Err(Error::of(
+                    ErrorKind::NotFound,
+                    format!("no PR/MR for branch {branch} in {}", provider.place()),
                 ));
             };
             shown(provider.view(&found.at())?)
         }
         Command::List {
             mine,
+            author,
+            label,
             branch,
             state,
             limit,
         } => {
             let found = provider.list(&Filter {
-                branch: branch.as_deref(),
-                state,
                 mine,
+                author: author.as_deref(),
+                labels: &label,
+                ..Filter::on(branch.as_deref(), state)
             })?;
-            let rows = found.iter().take(limit as usize).map(Pr::json).collect();
+            let rows = found
+                .iter()
+                .filter(|pr| pr.matches(author.as_deref(), &label))
+                .take(limit as usize)
+                .map(Pr::json)
+                .collect();
             Ok(Output::Json(shape::list("prs", rows)))
         }
         Command::Create(args) => create(provider, repo, args),
@@ -550,6 +660,10 @@ fn execute(
             }
             settle(outcome, after.json())
         }
+        Command::Close { number, .. } => lifecycle::set_state(provider, &number, Step::Close),
+        Command::Reopen { number, .. } => lifecycle::set_state(provider, &number, Step::Reopen),
+        Command::Comment { number, body, .. } => lifecycle::comment(provider, &number, &body),
+        Command::Ready { number, .. } => lifecycle::ready(provider, &number),
         Command::AutoMerge {
             switch,
             number: given,
@@ -610,11 +724,7 @@ fn create(provider: &dyn Provider, repo: &Repo, args: CreateArgs) -> Result<Outp
     let body = argument_or_stdin(&body, "body")?;
     let branch = branch_of(repo, None)?;
     if let Some(open) = provider
-        .list(&Filter {
-            branch: Some(&branch),
-            state: State::Open,
-            mine: false,
-        })?
+        .list(&Filter::on(Some(&branch), State::Open))?
         .into_iter()
         .find(|pr| pr.same_repo)
     {

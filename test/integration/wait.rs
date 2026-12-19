@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 
 use crate::support::{Env, OutputText};
 
-/// Exit code and stdout of `agt wait` in the isolated environment.
+/// Exit code and stdout of `agt wait` in the isolated environment, as text.
 fn wait(env: &Env, args: &[&str]) -> (Option<i32>, String) {
     let output = env
         .bin(&env.repo)
-        .arg("wait")
+        .args(["--format", "text", "wait"])
         .args(args)
         .output()
         .expect("agt runs");
@@ -66,6 +66,22 @@ fn a_failing_check_times_out_with_exit_3() {
         "/nonexistent/check",
     ];
     assert_eq!(wait(&env, &missing).0, Some(3));
+}
+
+#[test]
+fn a_timeout_in_json_mode_is_one_error_line_on_stderr() {
+    let env = Env::new();
+    let missing = env.path("never");
+    let output = env
+        .bin(&env.repo)
+        .args(["wait", "--timeout", "1", "--interval", "1", "--exists"])
+        .arg(&missing)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.stdout_text(), "");
+    let line: serde_json::Value = serde_json::from_str(output.stderr_text().trim_end()).unwrap();
+    assert_eq!(line["error"]["kind"], "timeout", "{line}");
 }
 
 #[test]
@@ -323,5 +339,36 @@ fn only_one_condition_is_allowed() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         let stderr = output.stderr_text();
         assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
+    }
+}
+
+/// Every waiting command takes the same two options, read the same way.
+#[test]
+fn every_waiting_command_shares_the_timeout_and_interval_options() {
+    let env = Env::new();
+    let commands: [&[&str]; 5] = [
+        &["wait"],
+        &["ci", "wait", "#1"],
+        &["ci", "watch", "#1"],
+        &["worktree", "prepare", "--wait"],
+        &["pr", "--local", "merge", "x", "--sha", "abc", "--auto"],
+    ];
+    for command in commands {
+        for flag in ["--timeout", "--interval"] {
+            for bad in ["0", "soon"] {
+                let output = env
+                    .bin(&env.repo)
+                    .args(command)
+                    .args([flag, bad])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{command:?} {flag} {bad}: {}",
+                    output.stderr_text()
+                );
+            }
+        }
     }
 }

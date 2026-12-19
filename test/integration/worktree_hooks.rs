@@ -259,6 +259,19 @@ fn wait_gives_up_after_max_with_exit_3() {
     let tree = env.repo.join(".worktrees/slow");
     let output = agt(&env, &tree, &["prepare", "--wait", "--timeout", "1"]);
     assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.stdout_text(), "");
+    let line: Value = serde_json::from_str(output.stderr_text().trim_end()).unwrap();
+    assert_eq!(line["error"]["kind"], "timeout", "{line}");
+}
+
+#[test]
+fn prepare_refuses_wait_flags_without_wait() {
+    let env = repo();
+    for flag in ["--timeout", "--interval"] {
+        let output = agt(&env, &env.repo, &["prepare", flag, "1"]);
+        assert_eq!(output.status.code(), Some(2), "{flag}");
+        assert!(output.stderr_text().contains("--wait"), "{flag}");
+    }
 }
 
 #[test]

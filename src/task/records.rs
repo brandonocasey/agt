@@ -12,10 +12,10 @@ use crate::core::clock;
 use crate::core::error::{Error, Result, ctx, fail};
 use crate::core::json_keys::snake_case_keys;
 use crate::core::local::{hostname, lock_file_or_busy, write_json};
-use crate::core::output::Output;
+use crate::core::output::{Confirm, Output};
 use crate::core::shape;
 use crate::git::Repo;
-use crate::task::args::{Create, Target, Update};
+use crate::task::args::{Create, Status, Target, Update};
 use crate::task::files;
 use crate::task::text::limited;
 
@@ -296,7 +296,7 @@ pub fn show(target: &Target) -> Result<Output> {
     show_task(&target.id()?)
 }
 
-pub fn list(limit: Option<u32>) -> Result<Output> {
+pub fn list(limit: Option<u32>, statuses: &[Status]) -> Result<Output> {
     let root = files::ensure_root()?;
     let mut tasks = Vec::new();
     let mut entries = fs::read_dir(&root)
@@ -320,6 +320,14 @@ pub fn list(limit: Option<u32>) -> Result<Output> {
             .unwrap_or_default()
             .to_owned()
     };
+    if !statuses.is_empty() {
+        tasks.retain(|task| {
+            let status = task.get("status").and_then(Value::as_str);
+            statuses
+                .iter()
+                .any(|wanted| Some(wanted.as_str()) == status)
+        });
+    }
     tasks.sort_by_key(|task| std::cmp::Reverse(updated(task)));
     let summaries: Vec<Value> = tasks
         .iter()
@@ -336,4 +344,47 @@ pub fn list(limit: Option<u32>) -> Result<Output> {
         .take(shape::row_limit(limit))
         .collect();
     Ok(Output::Json(shape::list("tasks", summaries)))
+}
+
+/// Deletes one task record under its lock; without `--yes` only says what would go. The lock
+/// file stays, as in `agt cleanup`, and is collected there once the record is gone.
+pub fn delete(target: &Target, confirm: Confirm) -> Result<Output> {
+    let id = target.id()?;
+    let task = read_task(&id)?;
+    let shown = json!({
+        "id": id,
+        "revision": task.get("revision"),
+        "status": task.get("status"),
+        "objective": task.get("objective"),
+    });
+    let mut done = json!({});
+    if confirm == Confirm::Yes {
+        with_lock(&id, || {
+            read_task(&id)?;
+            let path = task_path(&id)?;
+            fs::remove_file(&path).map_err(ctx(format!("remove {}", path.display())))
+        })?;
+        done = json!({ "deleted": id });
+    }
+    Ok(Output::Json(confirm.report(shown, done, "delete the task")))
+}
+
+/// The id of every task record, sorted.
+pub fn ids() -> Result<Vec<String>> {
+    let root = files::root()?;
+    let Ok(entries) = fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".json")
+                .filter(|id| is_id(id))
+                .map(str::to_owned)
+        })
+        .collect();
+    ids.sort();
+    Ok(ids)
 }

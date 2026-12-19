@@ -14,6 +14,7 @@ use super::remote::Remote;
 use super::{How, Native, Pr, State};
 use crate::core::error::{Error, Result, fail, usage};
 use crate::core::shell::quote;
+use crate::core::waiting::Wait;
 use crate::git::Repo;
 use crate::git::fast_forward::{Update, fast_forward};
 use crate::store::model::ReviewState;
@@ -32,17 +33,20 @@ struct Row {
 pub struct Local<'a> {
     repo: &'a Repo,
     gates: &'a dyn Gates,
+    /// How long and how often an auto-merge looks at the gates.
+    wait: Wait,
     /// The git common directory, which tells repositories apart in the records.
     common: String,
 }
 
 impl<'a> Local<'a> {
-    pub fn new(repo: &'a Repo, gates: &'a dyn Gates) -> Result<Self> {
+    pub fn new(repo: &'a Repo, gates: &'a dyn Gates, wait: Wait) -> Result<Self> {
         let common = fs::canonicalize(repo.common_dir()?)
             .map_err(|error| Error::new(format!("resolve the git directory: {error}")))?;
         Ok(Self {
             repo,
             gates,
+            wait,
             common: common.display().to_string(),
         })
     }
@@ -257,7 +261,7 @@ impl Provider for Local<'_> {
         Capabilities {
             resumes_auto_merge: true,
             no_text: Some(
-                "a local PR is the branch itself, and nothing stores a title, body, label or image for it",
+                "a local PR is the branch itself, and nothing stores a state, title, body, label, comment or image for it",
             ),
         }
     }
@@ -294,7 +298,8 @@ impl Provider for Local<'_> {
         } else {
             None
         };
-        if matches!(filter.state, State::Closed) {
+        // A local branch has no label.
+        if matches!(filter.state, State::Closed) || !filter.labels.is_empty() {
             // A local branch is open or merged; none is closed unmerged.
             return Ok(Vec::new());
         }
@@ -316,6 +321,9 @@ impl Provider for Local<'_> {
             if row.branch == target
                 || filter.branch.is_some_and(|only| only != row.branch)
                 || me.as_ref().is_some_and(|me| *me != row.author)
+                || filter
+                    .author
+                    .is_some_and(|author| !row.author.eq_ignore_ascii_case(author))
             {
                 continue;
             }

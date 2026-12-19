@@ -69,17 +69,20 @@ pub fn view(t: &dyn Transport, repo: &str, number: u64) -> Result<Pr> {
 pub struct Query<'a> {
     pub branch: Option<&'a str>,
     pub state: State,
-    /// Only the PRs this login opened.
+    /// Only the PRs this login opened (case does not matter).
     pub author: Option<&'a str>,
+    /// Only the PRs that have every one of these labels.
+    pub labels: &'a [String],
 }
 
-/// Pull requests newest first; the host filters by state only, so `branch` and `mine` are
-/// applied to what it lists.
+/// Pull requests newest first; the host filters by state only, so the rest is applied to every
+/// page it lists and the newest 100 that match are kept.
 pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
     let Query {
         branch,
         state,
         author,
+        labels,
     } = *query;
     let listed = match state {
         State::Open => "open",
@@ -90,7 +93,7 @@ pub fn list(t: &dyn Transport, repo: &str, query: &Query) -> Result<Vec<Pr>> {
         .iter()
         .map(pr)
         .filter(|found| branch.is_none_or(|branch| found.head_branch == branch))
-        .filter(|found| author.is_none_or(|author| found.author == author))
+        .filter(|found| found.matches(author, labels))
         .filter(|found| match state {
             State::Merged => found.state == ReviewState::Merged,
             State::Closed => found.state != ReviewState::Merged,
@@ -238,7 +241,7 @@ impl Provider for Forgejo {
         let login = if filter.mine {
             Some(self.0.service.login()?)
         } else {
-            None
+            filter.author.map(str::to_owned)
         };
         list(
             t,
@@ -247,6 +250,7 @@ impl Provider for Forgejo {
                 branch: filter.branch,
                 state: filter.state,
                 author: login.as_deref(),
+                labels: filter.labels,
             },
         )
     }
@@ -266,6 +270,16 @@ impl Provider for Forgejo {
     fn update(&self, current: &Pr, changes: &Changes) -> Result<()> {
         let (t, repo) = self.0.api();
         update(t, repo, current, changes)
+    }
+
+    fn set_open(&self, pr: &Pr, open: bool) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::set_open(t, repo, pr.forge_number(), open)
+    }
+
+    fn comment(&self, pr: &Pr, body: &str) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::comment(t, repo, pr.forge_number(), body)
     }
 
     fn uploader(&self) -> Result<Uploader<'_>> {

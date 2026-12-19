@@ -1615,6 +1615,43 @@ fn a_missing_approval_times_out_with_exit_3_and_keeps_the_intent() {
     assert_gate_times_out("approval");
 }
 
+/// The shared wait options replace the 270-second default: this would run for minutes without them.
+#[test]
+fn the_wait_options_set_how_long_a_local_auto_merge_waits() {
+    let env = setup();
+    let sha = add_branch(&env, "feat", "b.txt", "b\n");
+    record_gates(&env, "feat", &["approval"]);
+    let args = merge_args(
+        &sha,
+        "feat",
+        &["--auto", "--timeout", "1", "--interval", "1"],
+    );
+    let started = std::time::Instant::now();
+    let output = local(&env, &args);
+    assert_eq!(output.status.code(), Some(3), "{}", output.stderr_text());
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
+}
+
+#[test]
+fn the_wait_options_are_refused_without_local() {
+    let env = setup();
+    let output = env
+        .bin(&env.repo)
+        .args([
+            "pr",
+            "merge",
+            "1",
+            "--sha",
+            "abc",
+            "--auto",
+            "--timeout",
+            "5",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", output.stderr_text());
+}
+
 #[test]
 fn an_open_blocking_finding_fails_the_review_gate() {
     let env = setup();

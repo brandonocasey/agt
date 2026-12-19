@@ -23,6 +23,7 @@ use clap::{Args, Subcommand};
 use crate::core::duration;
 use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
+use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
 use crate::forge::transport::preview;
 use crate::store::model::Forge;
@@ -48,12 +49,9 @@ pub struct Cli {
 /// How long `wait` and `watch` poll and how far apart.
 #[derive(Args)]
 struct Polling {
-    /// Give up after this long: `90s`, `5m`, `1h` or plain seconds.
-    #[arg(long, value_name = "TIME", default_value = "1h", value_parser = duration::parse)]
-    timeout: Duration,
-    /// Time before the second poll; each wait doubles up to --max-interval.
-    #[arg(long, value_name = "TIME", default_value = "15s", value_parser = duration::parse_positive)]
-    interval: Duration,
+    /// With `--interval`, the time before the second poll; each wait doubles up to --max-interval.
+    #[command(flatten)]
+    waiting: Options,
     /// The longest wait between polls.
     #[arg(long, value_name = "TIME", default_value = "120s", value_parser = duration::parse_positive)]
     max_interval: Duration,
@@ -308,16 +306,15 @@ pub fn run(cli: Cli) -> Result<Output> {
         }
         Command::Wait {
             targets,
-            polling:
-                Polling {
-                    timeout,
-                    interval,
-                    max_interval,
-                },
+            polling: Polling {
+                waiting,
+                max_interval,
+            },
             remote,
             jobs,
             merged,
         } => {
+            let Wait { timeout, interval } = waiting.or(Wait::CI);
             if interval > max_interval {
                 return usage("--interval cannot exceed --max-interval");
             }
@@ -333,14 +330,13 @@ pub fn run(cli: Cli) -> Result<Output> {
             targets,
             on,
             until,
-            polling:
-                Polling {
-                    timeout,
-                    interval,
-                    max_interval,
-                },
+            polling: Polling {
+                waiting,
+                max_interval,
+            },
             remote,
         } => {
+            let Wait { timeout, interval } = waiting.or(Wait::CI);
             if interval > max_interval {
                 return usage("--interval cannot exceed --max-interval");
             }
@@ -473,6 +469,15 @@ fn watch_targets(
         })
         .collect::<Result<Vec<_>>>()?;
     reject_duplicates(resolved)
+}
+
+/// The checks of PR/MR `number` of the current repository's tracker, read once: its `status`
+/// and `reason` as `ci wait` would report them at this moment.
+pub fn state_of(number: u64) -> Result<serde_json::Value> {
+    Offline::current().forbid("agt ci")?;
+    let resolved = target::resolve(target::parse(&format!("#{number}"))?, None)?;
+    let state = poll::snapshot(&resolved, None, false, 0, None).state;
+    Ok(serde_json::json!({"status": state["status"], "reason": state["reason"]}))
 }
 
 fn reject_duplicates(resolved: Vec<target::Resolved>) -> Result<Vec<target::Resolved>> {

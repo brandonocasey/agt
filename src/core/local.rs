@@ -333,6 +333,11 @@ pub fn state_home() -> Result<PathBuf> {
     xdg_dir("XDG_STATE_HOME", ".local/state")
 }
 
+/// `$XDG_DATA_HOME`, or `~/.local/share` when it is unset or relative.
+pub fn data_home() -> Result<PathBuf> {
+    xdg_dir("XDG_DATA_HOME", ".local/share")
+}
+
 /// `$XDG_CONFIG_HOME`, or `~/.config` when it is unset or relative.
 pub fn config_home() -> Result<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config")

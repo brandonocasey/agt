@@ -4,7 +4,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use clap::Args;
 use serde_json::{Value, json};
@@ -13,9 +12,9 @@ use super::emit;
 use super::info::{dir_or_cwd, main_checkout, toplevel};
 use super::setup::{self, Step};
 use super::steps::run_step;
-use crate::core::duration;
-use crate::core::error::{Result, ctx, fail};
+use crate::core::error::{Result, ctx, fail, usage};
 use crate::core::output::Output;
+use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
 use crate::git::Repo;
 
@@ -37,15 +36,18 @@ pub struct Cli {
     /// Run only the `[worktree.hooks] create` commands, no install steps (to rerun hooks that failed).
     #[arg(long, conflicts_with_all = ["wait", "clone_deps"])]
     hooks: bool,
-    /// Give up waiting after this long (`90s`, `5m`, `1h` or plain seconds).
-    #[arg(long, default_value = "270s", requires = "wait", value_parser = duration::parse_positive)]
-    timeout: Duration,
+    #[command(flatten)]
+    waiting: Options,
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
+    if cli.waiting.given() && !cli.wait {
+        return usage("--timeout and --interval need --wait");
+    }
     let dir = dir_or_cwd(cli.path)?;
     if cli.wait {
-        return setup::wait(&dir, cli.timeout);
+        let wait = cli.waiting.or(Wait::PREPARE);
+        return setup::wait(&dir, wait);
     }
     setup::refuse_while_running(&toplevel(&dir)?)?;
     if cli.hooks {

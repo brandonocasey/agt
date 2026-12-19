@@ -16,6 +16,12 @@ pub struct Cli {
     /// (`[worktree] roots` in the agt config), not only the current one.
     #[arg(long)]
     all_repos: bool,
+    /// Only worktrees whose HEAD is already in the default branch.
+    #[arg(long)]
+    merged: bool,
+    /// Only worktrees with modified or untracked files.
+    #[arg(long)]
+    dirty: bool,
     /// Show at most this many worktrees.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     limit: Option<u32>,
@@ -39,10 +45,18 @@ pub fn run(cli: Cli) -> Result<Output> {
             Err(error) => return Err(error),
         }
     }
+    rows.retain(|row| (!cli.merged || row["merged"] == true) && (!cli.dirty || is_dirty(row)));
     rows.truncate(shape::row_limit(cli.limit));
     let mut listed = shape::list("worktrees", rows);
     listed["warnings"] = json!(warnings);
     Ok(Output::Json(listed))
+}
+
+/// Whether a listed worktree has modified or untracked files; a missing one has no counts.
+fn is_dirty(row: &Value) -> bool {
+    ["modified", "untracked"]
+        .iter()
+        .any(|key| row[key].as_u64().is_some_and(|count| count > 0))
 }
 
 fn rows_of(repo: &Repo, live: &[agents::Live]) -> Result<Vec<Value>> {

@@ -12,6 +12,7 @@ type Fake<'a> = &'a dyn IssueFake;
 matrix!(
     comment_close_and_edit_queue_locally_and_show_as_queued,
     close_with_a_reason_only_where_the_service_takes_one,
+    close_and_reopen_queue_the_state_like_edit,
     assignees_follow_the_service_capability,
     labels_add_and_remove_by_set,
     link_comment_queues_a_comment_and_a_local_link_once,
@@ -65,6 +66,27 @@ fn comment_close_and_edit_queue_locally_and_show_as_queued(fake: Fake) {
         calls,
         "queued writes never call a host"
     );
+}
+
+fn close_and_reopen_queue_the_state_like_edit(fake: Fake) {
+    let env = synced(fake, &[issue()]);
+    let closed = env.issue(&["close", "1"]);
+    assert_eq!(
+        (closed["state"].as_str(), closed["pending"].as_bool()),
+        (Some("closed"), Some(true))
+    );
+    let queued = env.issue(&["show", "1"])["queued"]["state"].clone();
+    assert_eq!(queued["state"], "closed");
+    let reopened = env.issue(&["reopen", "1"]);
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(env.issue(&["show", "1"])["queued"]["state"], Value::Null);
+    if fake.close_reasons() {
+        let shown = env.issue(&["close", "1", "--reason", "not-planned"]);
+        assert_eq!(shown["reason"], "not_planned");
+    } else {
+        let error = env.issue_usage_fail(&["close", "1", "--reason", "completed"]);
+        assert!(error.contains("takes no close reason"), "{error}");
+    }
 }
 
 fn close_with_a_reason_only_where_the_service_takes_one(fake: Fake) {

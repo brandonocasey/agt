@@ -242,6 +242,11 @@ pub fn id_taken(id: &str) -> bool {
     })
 }
 
+/// The id of every backup, oldest first.
+pub fn ids() -> Result<Vec<String>> {
+    Ok(all()?.into_iter().map(|(record, _)| record.id).collect())
+}
+
 /// Every backup with its archive file or directory, oldest first.
 pub(super) fn all() -> Result<Vec<(Record, PathBuf)>> {
     let mut found = Vec::new();

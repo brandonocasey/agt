@@ -77,6 +77,27 @@ pub fn number(at: &At) -> Result<u64> {
     }
 }
 
+/// Closes PR `number` or opens it again through the pulls route GitHub and Forgejo share.
+pub fn set_open(t: &dyn Transport, repo: &str, number: u64, open: bool) -> Result<()> {
+    let state = if open { "open" } else { "closed" };
+    t.send(&Request::rest(
+        Method::Patch,
+        format!("repos/{repo}/pulls/{number}"),
+        Some(json!({ "state": state })),
+    ))?;
+    Ok(())
+}
+
+/// Comments on PR `number` through the issues route GitHub and Forgejo share.
+pub fn comment(t: &dyn Transport, repo: &str, number: u64, body: &str) -> Result<()> {
+    t.send(&Request::rest(
+        Method::Post,
+        format!("repos/{repo}/issues/{number}/comments"),
+        Some(json!({ "body": body })),
+    ))?;
+    Ok(())
+}
+
 /// Retargets PR `number` to `base` through the pulls route GitHub and Forgejo share.
 pub fn change_base(t: &dyn Transport, repo: &str, number: u64, base: &str) -> Result<()> {
     t.send(&Request::rest(

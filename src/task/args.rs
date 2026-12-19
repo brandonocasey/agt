@@ -12,12 +12,23 @@ pub enum Command {
         /// Show at most this many tasks.
         #[arg(long, value_name = "N", value_parser = value_parser!(u32).range(1..))]
         limit: Option<u32>,
+        /// Only tasks in one of these statuses; comma separated or repeated.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        status: Vec<Status>,
     },
     /// Show one task record.
     Show(Target),
     /// Change one task record.
     #[command(alias = "update")]
     Edit(Update),
+    /// Delete one task record: without `--yes` print the plan and change nothing.
+    Delete {
+        #[command(flatten)]
+        target: Target,
+        /// Delete the record.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// Which task a command works on.

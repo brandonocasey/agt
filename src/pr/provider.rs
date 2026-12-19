@@ -62,6 +62,23 @@ pub struct Filter<'a> {
     pub state: State,
     /// Only those the signed-in user opened.
     pub mine: bool,
+    /// Only those this login opened (case does not matter).
+    pub author: Option<&'a str>,
+    /// Only those that have every one of these labels.
+    pub labels: &'a [String],
+}
+
+impl<'a> Filter<'a> {
+    /// The PRs/MRs of `state`, on `branch` when given, by anyone and with any labels.
+    pub fn on(branch: Option<&'a str>, state: State) -> Self {
+        Self {
+            branch,
+            state,
+            mine: false,
+            author: None,
+            labels: &[],
+        }
+    }
 }
 
 /// A PR/MR to open.
@@ -117,11 +134,7 @@ pub trait Provider {
 
     /// The open PR/MR of `branch`, else the newest of any state.
     fn of_branch(&self, branch: &str) -> Result<Option<Pr>> {
-        let found = self.list(&Filter {
-            branch: Some(branch),
-            state: State::All,
-            mine: false,
-        })?;
+        let found = self.list(&Filter::on(Some(branch), State::All))?;
         Ok(open_first(found))
     }
 
@@ -131,6 +144,16 @@ pub trait Provider {
 
     fn update(&self, _current: &Pr, _changes: &Changes) -> Result<()> {
         fail("this provider cannot update a PR")
+    }
+
+    /// Closes `pr` without merging it, or opens it again.
+    fn set_open(&self, _pr: &Pr, _open: bool) -> Result<()> {
+        fail("this provider cannot close or reopen a PR")
+    }
+
+    /// Posts `body` as a comment on `pr`.
+    fn comment(&self, _pr: &Pr, _body: &str) -> Result<()> {
+        fail("this provider cannot comment on a PR")
     }
 
     /// Refuses before any file is read when the host cannot take uploads.

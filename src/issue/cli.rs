@@ -60,6 +60,19 @@ pub enum Command {
     Create(CreateArgs),
     /// Queue changes to issue fields or its parent.
     Edit(EditArgs),
+    /// Queue closing an issue: the same as `edit --state closed`.
+    Close {
+        /// `owner/repo#12`, `#12`, `12` or `local-xxxx`.
+        key: String,
+        /// Why it closed (GitHub only).
+        #[arg(long, value_enum)]
+        reason: Option<Reason>,
+    },
+    /// Queue reopening an issue: the same as `edit --state open`.
+    Reopen {
+        /// `owner/repo#12`, `#12`, `12` or `local-xxxx`.
+        key: String,
+    },
     /// Drop every queued, unpushed change of one issue; a never-pushed issue is removed. Local only.
     #[command(alias = "discard")]
     Delete {
@@ -79,6 +92,23 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+}
+
+impl Command {
+    /// `close` and `reopen` as the `edit` they stand for.
+    pub fn into_edit(self) -> Self {
+        let (key, state, reason) = match self {
+            Self::Close { key, reason } => (key, State::Closed, reason),
+            Self::Reopen { key } => (key, State::Open, None),
+            other => return other,
+        };
+        Self::Edit(EditArgs {
+            key,
+            state: Some(state),
+            reason,
+            ..EditArgs::default()
+        })
+    }
 }
 
 #[derive(Args)]
@@ -178,7 +208,7 @@ pub struct CreateArgs {
 }
 
 /// The label and assignee additions `create` and `edit` share.
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct Lists {
     /// A label to add; comma separated or repeated.
     #[arg(
@@ -200,7 +230,7 @@ pub struct Lists {
     pub add_assignees: Vec<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct EditArgs {
     /// `owner/repo#12`, `#12`, `12` or `local-xxxx`.
     pub key: String,

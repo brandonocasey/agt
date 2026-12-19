@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -15,14 +15,14 @@ use super::prices::Prices;
 use super::spend::{SessionCost, session_cost};
 use crate::core::agents::{self, CodexProc};
 use crate::core::clock;
-use crate::core::duration;
-use crate::core::error::{Result, ctx};
+use crate::core::error::{Result, ctx, usage};
 use crate::core::harness::Harness;
 use crate::core::local;
-use crate::core::output::{self, Output, write_stdout};
+use crate::core::output::{self, Output, TIMED_OUT, write_stdout};
 use crate::core::parallel::{parallel, workers};
 use crate::core::transcripts::json::{SHORT_ID, head};
 use crate::core::transcripts::{codex_sessions, session_files};
+use crate::core::waiting::{self, Wait};
 use crate::git::Repo;
 
 /// One row per running Claude Code session (a record in `~/.claude*/sessions` whose process
@@ -33,24 +33,46 @@ use crate::git::Repo;
 /// no model of the session is priced. A matched Codex session is `busy` while its
 /// rollout's last `task_started` has no later `task_complete` or `turn_aborted`, else `idle`.
 ///
-/// `--watch` polls forever and prints one JSON line per event: `blocked` (a Claude Code session
-/// has been `waiting` for 60 seconds; once per waiting stretch), `cleared` (a blocked session
-/// left `waiting`, `reason` `answered`, or a new waiting stretch replaced it, `reason`
-/// `new_prompt`) and `ended` (a session's process is gone).
+/// `--watch` polls and prints one JSON line per event: `initial` (the agents now running), a
+/// `change` for each `blocked` (a Claude Code session has been `waiting` for 60 seconds; once per
+/// waiting stretch), `cleared` (a blocked session left `waiting`, `reason` `answered`, or a new
+/// waiting stretch replaced it, `reason` `new_prompt`) and `ended` (a session's process is gone).
+/// A `final` line ends the watch: exit 0 when `--until` matched, 3 when `--timeout` passed.
 #[derive(Args)]
 pub struct Cli {
-    /// Print an event line when a session is blocked, unblocked or ended, until interrupted.
+    /// Print events when a session is blocked, cleared or ended, until interrupted, a
+    /// `--until` condition holds or `--timeout` passes.
     #[arg(long)]
     watch: bool,
-    /// Time between polls: `90s`, `5m`, `1h` or plain seconds.
-    #[arg(long, default_value = "5s", value_parser = duration::parse_positive, requires = "watch")]
-    interval: Duration,
+    /// Stop with exit 0 when one of these changes happens; comma separated or repeated.
+    #[arg(long, value_enum, value_delimiter = ',', requires = "watch")]
+    until: Vec<Change>,
+    #[command(flatten)]
+    wait: waiting::Options,
     /// Show at most this many agents.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..), conflicts_with = "watch")]
     limit: Option<u32>,
     /// Stop after this many polls.
     #[arg(long, hide = true, requires = "watch")]
     max_polls: Option<u64>,
+}
+
+/// What happened to a session that `--watch` reports.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Change {
+    Blocked,
+    Cleared,
+    Ended,
+}
+
+impl Change {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Blocked => "blocked",
+            Self::Cleared => "cleared",
+            Self::Ended => "ended",
+        }
+    }
 }
 
 /// One running agent.
@@ -92,8 +114,10 @@ struct Place {
 
 pub fn run(cli: Cli) -> Result<Output> {
     if cli.watch {
-        watch(&cli)?;
-        return Ok(Output::Exit(0));
+        return watch(&cli).map(Output::Exit);
+    }
+    if cli.wait.given() {
+        return usage("--timeout and --interval need --watch");
     }
     let now = clock::now_secs()?;
     let home = local::home()?;
@@ -251,23 +275,68 @@ struct Seen {
     since: Option<i64>,
 }
 
-fn watch(cli: &Cli) -> Result<()> {
+/// Polls until `--until` matches, `--timeout` passes or the reader closes the pipe, and returns the
+/// exit status. Without either flag it runs until interrupted.
+fn watch(cli: &Cli) -> Result<u8> {
     let mut seen: HashMap<i32, Seen> = HashMap::new();
+    let wait = cli.wait.or(Wait::COMMAND);
+    let limit = (!cli.until.is_empty() || cli.wait.timeout().is_some()).then_some(wait.timeout);
+    let started = clock::now_secs()?;
     let mut polls = 0;
     loop {
         let now = clock::now_secs()?;
         let rows = claude_rows(now, None);
-        for event in poll(&mut seen, rows, now, agents::exists) {
-            if !emit(&event)? {
-                return Ok(());
+        let events = poll(&mut seen, rows, now, agents::exists);
+        let mut lines = Vec::new();
+        if polls == 0 {
+            lines.push(snapshot_event("initial", &seen, now));
+        }
+        lines.extend(events.iter().map(Event::to_json));
+        for line in &lines {
+            if !emit(line)? {
+                return Ok(0);
             }
         }
         polls += 1;
-        if cli.max_polls.is_some_and(|max| polls >= max) {
-            return Ok(());
+        let elapsed = Duration::from_secs(u64::try_from(now - started).unwrap_or(0));
+        let timed_out = limit.is_some_and(|limit| elapsed >= limit);
+        if let Some((reason, code)) = stop(cli, &events, timed_out, polls) {
+            let mut last = snapshot_event("final", &seen, now);
+            last["reason"] = json!(reason);
+            emit(&last)?;
+            return Ok(code);
         }
-        clock::sleep(cli.interval);
+        let left = limit.map_or(wait.interval, |limit| wait.interval.min(limit - elapsed));
+        clock::sleep(left);
     }
+}
+
+/// Why `--watch` ends after this poll, with its exit status; `None` to poll again.
+fn stop(cli: &Cli, events: &[Event], timed_out: bool, polls: u64) -> Option<(&'static str, u8)> {
+    let matched = events
+        .iter()
+        .any(|event| cli.until.iter().any(|want| want.name() == event.kind));
+    if matched {
+        Some(("matched", 0))
+    } else if timed_out {
+        Some(("timeout", TIMED_OUT))
+    } else if cli.max_polls.is_some_and(|max| polls >= max) {
+        Some(("max_polls", 0))
+    } else {
+        None
+    }
+}
+
+/// The `initial` or `final` event: the sessions `--watch` has seen running, by pid.
+fn snapshot_event(event: &str, seen: &HashMap<i32, Seen>, now: i64) -> Value {
+    let mut rows: Vec<&Row> = seen.values().map(|state| &state.row).collect();
+    rows.sort_by_key(|row| row.pid);
+    json!({
+        "event": event,
+        "occurred_at": clock::format(now),
+        "count": rows.len(),
+        "agents": rows,
+    })
 }
 
 /// The events one poll produces from the rows now running and what the last polls saw.
@@ -322,30 +391,41 @@ fn poll(
     events
 }
 
-/// A row and what happened to it, as a `--watch` line.
-#[derive(Serialize)]
+/// A session and what happened to it, as a `--watch` `change` line.
 struct Event {
-    #[serde(flatten)]
     row: Row,
-    event: &'static str,
+    kind: &'static str,
     occurred_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
 }
 
 impl Event {
-    fn of(event: &'static str, row: &Row, now: i64, reason: Option<&'static str>) -> Self {
+    fn of(kind: &'static str, row: &Row, now: i64, reason: Option<&'static str>) -> Self {
         Self {
             row: row.clone(),
-            event,
+            kind,
             occurred_at: clock::format(now),
             reason,
         }
     }
+
+    fn to_json(&self) -> Value {
+        let mut line = json!({
+            "event": "change",
+            "kind": self.kind,
+            "occurred_at": self.occurred_at,
+            "pid": self.row.pid,
+            "agent": self.row,
+        });
+        if let Some(reason) = self.reason {
+            line["reason"] = json!(reason);
+        }
+        line
+    }
 }
 
 /// Prints one event line; `false` when the reader closed the pipe and `--watch` should stop.
-fn emit(event: &Event) -> Result<bool> {
+fn emit(event: &Value) -> Result<bool> {
     let mut line = serde_json::to_string(event).map_err(ctx("encode event"))?;
     line.push('\n');
     write_stdout(line.as_bytes())
@@ -529,11 +609,11 @@ mod tests {
         );
         let cleared = Event::of("cleared", &row(), 0, Some("answered"));
         assert_eq!(
-            keys(&json!(cleared)).join(","),
-            "harness,pid,name,kind,status,status_secs,waiting_for,cwd,session,note,event,occurred_at,reason"
+            keys(&cleared.to_json()).join(","),
+            "event,kind,occurred_at,pid,agent,reason"
         );
         let blocked = Event::of("blocked", &row(), 0, None);
-        assert!(json!(blocked).get("reason").is_none());
+        assert!(blocked.to_json().get("reason").is_none());
     }
 
     fn waiting(secs: i64) -> Row {
@@ -543,7 +623,7 @@ mod tests {
     }
 
     fn kinds(events: &[Event]) -> Vec<&'static str> {
-        events.iter().map(|event| event.event).collect()
+        events.iter().map(|event| event.kind).collect()
     }
 
     #[test]

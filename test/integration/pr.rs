@@ -178,6 +178,19 @@ fn view_reads_the_pr_of_the_current_branch() {
 }
 
 #[test]
+fn status_shows_the_pr_of_the_branch() {
+    let env = github();
+    gh_list(&env, "feat", &[node(7, &json!({}))]);
+    gh_view(&env, 7, &json!({}));
+    let output = env.bin(&env.repo).arg("status").output().unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(shown["pr"]["number"], 7);
+    assert_eq!(shown["pr"]["head_sha"], SHA);
+    assert!(shown["ci"].is_null() || shown["ci"]["status"].is_string());
+}
+
+#[test]
 fn an_origin_only_the_login_identifies_wins_over_a_known_host_remote() {
     let env = setup("https://ghe.example.org/o/r.git");
     env.git(&[
@@ -1792,6 +1805,10 @@ fn forgejo_pr_writes_are_refused_when_push_is_off_and_no_call_is_made() {
         vec!["update", "7", "--title", "T"],
         vec!["merge", "7", "--sha", SHA],
         vec!["auto-merge", "off", "7"],
+        vec!["close", "7"],
+        vec!["reopen", "7"],
+        vec!["comment", "7", "--body", "x"],
+        vec!["ready", "7"],
     ] {
         let message = err(&env, &args);
         assert!(
@@ -1959,6 +1976,10 @@ fn a_pull_requests_push_of_off_blocks_every_write_and_no_call_is_made() {
         vec!["update", "7", "--title", "T"],
         vec!["merge", "7", "--sha", SHA],
         vec!["auto-merge", "off", "7"],
+        vec!["close", "7"],
+        vec!["reopen", "7"],
+        vec!["comment", "7", "--body", "x"],
+        vec!["ready", "7"],
         vec!["upload", "a.png"],
     ] {
         let message = err(&env, &args);
@@ -2455,4 +2476,263 @@ fn a_dry_run_is_refused_with_local() {
         &env,
         &["--local", "merge", "feat", "--sha", SHA, "--dry-run"],
     );
+}
+
+fn gh_rest(env: &Env, method: &str, route: &str) {
+    env.respond(&["api", "--method", method, route, "--input", "-"], "{}");
+}
+
+#[test]
+fn github_close_and_reopen_patch_the_pull_state() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    gh_rest(&env, "PATCH", "repos/o/r/pulls/7");
+    ok(&env, &["close", "7"]);
+    gh_view(&env, 7, &json!({"state": "CLOSED"}));
+    ok(&env, &["reopen", "7"]);
+    let sent = inputs(&env);
+    assert_eq!(sent[0].1, json!({"state": "closed"}));
+    assert_eq!(sent[1].1, json!({"state": "open"}));
+}
+
+#[test]
+fn closing_a_closed_pr_writes_nothing_and_a_merged_one_is_refused() {
+    let env = github();
+    gh_view(&env, 7, &json!({"state": "CLOSED"}));
+    assert_eq!(ok(&env, &["close", "7"])["state"], "closed");
+    gh_view(&env, 7, &json!({}));
+    assert_eq!(ok(&env, &["reopen", "7"])["state"], "open");
+    assert!(env.forge_inputs().is_empty());
+    gh_view(&env, 7, &json!({"state": "MERGED"}));
+    assert!(err(&env, &["close", "7"]).contains("is merged"));
+    assert!(err(&env, &["reopen", "7"]).contains("is merged"));
+    assert!(env.forge_inputs().is_empty());
+}
+
+#[test]
+fn github_comment_posts_to_the_issue_route() {
+    let env = github();
+    gh_view(&env, 7, &json!({}));
+    gh_rest(&env, "POST", "repos/o/r/issues/7/comments");
+    let shown = ok(&env, &["comment", "7", "--body", "Looks good"]);
+    assert_eq!(shown["commented"], true);
+    assert_eq!(shown["number"], 7);
+    assert_eq!(inputs(&env)[0].1, json!({"body": "Looks good"}));
+    assert!(usage_err(&env, &["comment", "7", "--body", "  "]).contains("empty"));
+}
+
+#[test]
+fn github_ready_marks_only_a_draft() {
+    let env = github();
+    gh_view(&env, 7, &json!({"isDraft": true}));
+    env.respond(
+        &["api", "graphql", "-f", "query=PrDraft", "-f", "id=PR_node"],
+        "{}",
+    );
+    ok(&env, &["ready", "7"]);
+    gh_view(&env, 7, &json!({}));
+    ok(&env, &["ready", "7"]);
+    let calls = env.forge_calls().join("\n");
+    assert_eq!(calls.matches("query=PrDraft").count(), 1);
+}
+
+#[test]
+fn gitlab_close_reopen_and_comment() {
+    let env = gitlab();
+    let path = format!("{GL_MRS}/3");
+    let opened = json!({"state": "opened", "merge_when_pipeline_succeeds": false});
+    gl_get(&env, &path, &gl_mr(&opened));
+    gl_put(&env, &path);
+    ok(&env, &["close", "3"]);
+    gl_get(
+        &env,
+        &path,
+        &gl_mr(&json!({"state": "closed", "merge_when_pipeline_succeeds": false})),
+    );
+    ok(&env, &["reopen", "3"]);
+    let mut post = vec!["api", "-X", "POST", "projects/g%2Fp/merge_requests/3/notes"];
+    post.extend(GL_WRITE);
+    env.respond(&post, "{}");
+    ok(&env, &["comment", "3", "--body", "Hello"]);
+    let sent = inputs(&env);
+    assert_eq!(sent[0].1, json!({"state_event": "close"}));
+    assert_eq!(sent[1].1, json!({"state_event": "reopen"}));
+    assert_eq!(sent[2].1, json!({"body": "Hello"}));
+}
+
+#[test]
+fn forgejo_close_comment_and_ready() {
+    let env = forgejo();
+    fj_view(&env, 7, &json!({}));
+    fj_write(&env, "PATCH", &format!("{FJ_PULLS}/7"), &json!({}));
+    ok(&env, &["close", "7"]);
+    fj_write(&env, "POST", "repos/o/r/issues/7/comments", &json!({}));
+    ok(&env, &["comment", "7", "--body", "Hello"]);
+    fj_view(&env, 7, &json!({"title": "WIP: Add a"}));
+    ok(&env, &["ready", "7"]);
+    let sent = inputs(&env);
+    assert_eq!(sent[0].1, json!({"state": "closed"}));
+    assert_eq!(sent[1].1, json!({"body": "Hello"}));
+    assert_eq!(sent[2].1, json!({"title": "Add a"}));
+}
+
+#[test]
+fn close_reopen_comment_and_ready_take_a_dry_run() {
+    let env = github();
+    gh_view(&env, 7, &json!({"isDraft": true}));
+    for args in [
+        &["close", "7", "--dry-run"][..],
+        &["comment", "7", "--body", "x", "--dry-run"],
+        &["ready", "7", "--dry-run"],
+    ] {
+        let out = ok(&env, args);
+        assert_eq!(out["dry_run"], true, "{args:?}: {out}");
+        assert_eq!(
+            out["writes"].as_array().unwrap().len(),
+            1,
+            "{args:?}: {out}"
+        );
+    }
+    gh_view(&env, 7, &json!({"state": "CLOSED"}));
+    let out = ok(&env, &["reopen", "7", "--dry-run"]);
+    assert_eq!(out["writes"].as_array().unwrap().len(), 1, "{out}");
+    assert!(!wrote(&env));
+}
+
+#[test]
+fn a_local_pr_refuses_close_reopen_comment_and_ready() {
+    let env = github();
+    for args in [
+        &["close", "feat"][..],
+        &["reopen", "feat"],
+        &["comment", "feat", "--body", "x"],
+        &["ready", "feat"],
+    ] {
+        let mut all = vec!["--local"];
+        all.extend(args);
+        let message = err(&env, &all);
+        assert!(message.contains("is not available"), "{args:?}: {message}");
+    }
+}
+
+fn numbers_of(rows: &Value) -> Vec<u64> {
+    rows["prs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["number"].as_u64().unwrap())
+        .collect()
+}
+
+#[test]
+fn an_author_with_whitespace_is_a_usage_error_on_every_forge() {
+    for env in [github(), gitlab(), forgejo()] {
+        let output = env
+            .bin(&env.repo)
+            .args(["pr", "list", "--author", "alice is:closed"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr_text().contains("whitespace"));
+        assert!(env.forge_calls().is_empty());
+    }
+}
+
+#[test]
+fn github_list_sends_the_author_and_every_label_to_the_search() {
+    let env = github();
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=PrRepo",
+            "-f",
+            "owner=o",
+            "-f",
+            "name=r",
+        ],
+        r#"{"data":{"repository":{"nameWithOwner":"o/r"}}}"#,
+    );
+    // Only this exact search is answered, so the filters MUST be in it.
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=PrSearch",
+            "-f",
+            r#"q=is:pr repo:o/r author:other label:"bug" label:"good first" sort:created-desc is:open head:feat"#,
+        ],
+        &format!(
+            r#"{{"data":{{"search":{{"nodes":[{}]}}}}}}"#,
+            node(
+                2,
+                &json!({"author": {"login": "Other"}, "labels": {"nodes": [{"name": "bug"}, {"name": "good first"}]}})
+            )
+        ),
+    );
+    let rows = ok(
+        &env,
+        &[
+            "list",
+            "--branch",
+            "feat",
+            "--author",
+            "other",
+            "--label",
+            "bug,good first",
+        ],
+    );
+    assert_eq!(numbers_of(&rows), [2]);
+}
+
+#[test]
+fn gitlab_list_sends_the_author_and_every_label_to_the_host() {
+    let env = gitlab();
+    let mr = gl_mr(&json!({
+        "merge_when_pipeline_succeeds": false,
+        "author": {"username": "other"},
+        "labels": ["bug", "good first"],
+    }));
+    gl_get(
+        &env,
+        &format!("{GL_MRS}{GL_LIST}&author_username=other&labels=bug,good%20first"),
+        &format!("[{mr}]"),
+    );
+    let rows = ok(
+        &env,
+        &["list", "--author", "other", "--label", "bug,good first"],
+    );
+    assert_eq!(numbers_of(&rows), [3]);
+}
+
+#[test]
+fn forgejo_list_filters_every_page_before_keeping_the_newest_100() {
+    let env = forgejo();
+    let path = format!("{FJ_PULLS}?state=open");
+    // The author and the label are on the last of 150 pull requests only.
+    let wanted = json!({"user": {"login": "Old"}, "labels": [{"name": "bug"}, {"name": "ui"}]});
+    let items: Vec<Value> = (1..=150_u64)
+        .map(|number| {
+            fj_pr(
+                number,
+                &if number == 150 {
+                    wanted.clone()
+                } else {
+                    json!({"labels": [{"name": "bug"}]})
+                },
+            )
+        })
+        .collect();
+    forgejo::respond_list(&env, &path, &items);
+    let by_author = ok(&env, &["list", "--author", "old"]);
+    assert_eq!(numbers_of(&by_author), [150]);
+    let by_label = ok(&env, &["list", "--label", "ui"]);
+    assert_eq!(numbers_of(&by_label), [150]);
+    // A host that matches labels without case keeps the row.
+    let by_case = ok(&env, &["list", "--label", "UI"]);
+    assert_eq!(numbers_of(&by_case), [150]);
+    let none = ok(&env, &["list", "--label", "bug,ui", "--author", "nobody"]);
+    assert!(numbers_of(&none).is_empty());
 }

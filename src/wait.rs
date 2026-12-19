@@ -10,10 +10,10 @@ use clap::Args;
 use regex::{Regex, RegexBuilder};
 
 use crate::core::agents::{self, Proc};
-use crate::core::duration;
 use crate::core::error::{Error, Result};
-use crate::core::output::{Output, TIMED_OUT};
+use crate::core::output::Output;
 use crate::core::process::{self, Polled};
+use crate::core::waiting::{Options, Wait, timed_out};
 
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("condition").multiple(false)))]
@@ -24,13 +24,9 @@ Examples:
   agt wait --gone 4242                # until process 4242 ends
   agt wait -- test -d dist            # until the command succeeds")]
 pub struct Cli {
-    /// Give up after this long (`90s`, `5m`, `1h` or plain seconds).
-    /// Stop any check still running, with its children.
-    #[arg(long, default_value = "270s", value_parser = duration::parse_positive)]
-    timeout: Duration,
-    /// Time between checks.
-    #[arg(long, default_value = "5s", value_parser = duration::parse_positive)]
-    interval: Duration,
+    /// With `--timeout`, a check still running is stopped, with its children.
+    #[command(flatten)]
+    waiting: Options,
     /// Done once this path exists.
     #[arg(long, value_name = "PATH", group = "condition")]
     exists: Option<PathBuf>,
@@ -96,7 +92,8 @@ impl Cli {
         } else {
             Condition::Sleep
         };
-        (condition, self.timeout, self.interval)
+        let wait = self.waiting.or(Wait::COMMAND);
+        (condition, wait.timeout, wait.interval)
     }
 }
 
@@ -212,11 +209,10 @@ pub fn run(cli: Cli) -> Result<Output> {
             "agt wait: done after {}s\n",
             start.elapsed().as_secs()
         )),
-        Polled::TimedOut => Output::Text(format!(
-            "agt wait: condition not met after {}s\n",
+        Polled::TimedOut => timed_out(&format!(
+            "agt wait: condition not met after {}s",
             timeout.as_secs_f64()
-        ))
-        .exiting(TIMED_OUT),
+        )),
     })
 }
 

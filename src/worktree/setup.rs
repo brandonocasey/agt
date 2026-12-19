@@ -16,8 +16,9 @@ use super::info::{dir_or_cwd, toplevel};
 use super::{emit, hooks, prepare, steps};
 use crate::core::error::{Error, Result, ctx, fail};
 use crate::core::local::{read_json, write_json};
-use crate::core::output::{Output, TIMED_OUT};
+use crate::core::output::Output;
 use crate::core::process::{self, Polled};
+use crate::core::waiting::{Wait, timed_out};
 use crate::core::{agents, clock};
 use crate::forge::auto::Offline;
 use crate::git::Repo;
@@ -195,10 +196,10 @@ fn live(pid: u64, file: &Path) -> bool {
 }
 
 /// Waits for the background setup of the worktree containing `dir` and prints its report.
-pub(super) fn wait(dir: &Path, timeout: Duration) -> Result<Output> {
+pub(super) fn wait(dir: &Path, wait: Wait) -> Result<Output> {
     let root = toplevel(dir)?;
     let file = status_path(&root)?;
-    let polled = process::poll_until(timeout, Duration::from_secs(1), |_| {
+    let polled = process::poll_until(wait.timeout, wait.interval, |_| {
         let Some(status) = read_json::<Value>(&file)? else {
             return fail(format!("no background setup for {}", root.display()));
         };
@@ -218,10 +219,9 @@ pub(super) fn wait(dir: &Path, timeout: Duration) -> Result<Output> {
     })?;
     Ok(match polled {
         Polled::Done(output) => output,
-        Polled::TimedOut => Output::Text(format!(
-            "agt worktree prepare --wait: setup still running after {}s; wait again\n",
-            timeout.as_secs_f64()
-        ))
-        .exiting(TIMED_OUT),
+        Polled::TimedOut => timed_out(&format!(
+            "agt worktree prepare --wait: setup still running after {}s; wait again",
+            wait.timeout.as_secs_f64()
+        )),
     })
 }

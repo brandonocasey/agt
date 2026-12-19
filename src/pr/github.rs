@@ -99,17 +99,28 @@ pub fn view(t: &dyn Transport, repo: &str, number: u64) -> Result<Pr> {
     }
 }
 
-/// Pull requests newest first; `branch` limits them to one head branch and `mine` to the
-/// signed-in user's.
-pub fn list(
-    t: &dyn Transport,
-    repo: &str,
-    branch: Option<&str>,
-    state: State,
-    mine: bool,
-) -> Result<Vec<Pr>> {
-    if mine {
-        return search_mine(t, repo, branch, state);
+/// Pull requests newest first; `branch` limits them to one head branch. An author, `mine` or
+/// labels go to the host's search, so the newest 100 that match are found, not the newest 100.
+pub fn list(t: &dyn Transport, repo: &str, filter: &Filter) -> Result<Vec<Pr>> {
+    let Filter {
+        branch,
+        state,
+        mine,
+        author,
+        labels,
+    } = *filter;
+    if mine || author.is_some() || !labels.is_empty() {
+        let who = if mine { Some("@me") } else { author };
+        return search(
+            t,
+            repo,
+            &Search {
+                branch,
+                state,
+                author: who,
+                labels,
+            },
+        );
     }
     let (owner, name) = forge::split_repo(repo);
     let states = match state {
@@ -133,13 +144,22 @@ pub fn list(
     Ok(nodes.iter().map(pr).collect())
 }
 
-/// The signed-in user's pull requests, filtered by the server so older ones are found too.
-fn search_mine(
-    t: &dyn Transport,
-    repo: &str,
-    branch: Option<&str>,
+/// What a search keeps; `author` is a login or `@me`.
+struct Search<'a> {
+    branch: Option<&'a str>,
     state: State,
-) -> Result<Vec<Pr>> {
+    author: Option<&'a str>,
+    labels: &'a [String],
+}
+
+/// Pull requests the server's search keeps, so older ones are found too.
+fn search(t: &dyn Transport, repo: &str, wanted: &Search) -> Result<Vec<Pr>> {
+    let Search {
+        branch,
+        state,
+        author,
+        labels,
+    } = *wanted;
     // Search does not follow renames the way `repository(owner,name)` does, so a remote that
     // still names an old slug would match nothing.
     let (owner, name) = forge::split_repo(repo);
@@ -152,7 +172,14 @@ fn search_mine(
         .pointer("/data/repository/nameWithOwner")
         .and_then(Value::as_str)
         .unwrap_or(repo);
-    let mut terms = format!("is:pr repo:{current} author:@me sort:created-desc");
+    let mut terms = format!("is:pr repo:{current}");
+    if let Some(author) = author {
+        terms.push_str(&format!(" author:{author}"));
+    }
+    for label in labels {
+        terms.push_str(&format!(" label:\"{}\"", label.replace('"', "\\\"")));
+    }
+    terms.push_str(" sort:created-desc");
     match state {
         State::Open => terms.push_str(" is:open"),
         State::Merged => terms.push_str(" is:merged"),
@@ -364,7 +391,7 @@ impl Provider for Github {
 
     fn list(&self, filter: &Filter) -> Result<Vec<Pr>> {
         let (t, repo) = self.0.api();
-        list(t, repo, filter.branch, filter.state, filter.mine)
+        list(t, repo, filter)
     }
 
     fn create(&self, new: &NewPr) -> Result<At> {
@@ -376,6 +403,16 @@ impl Provider for Github {
     fn update(&self, current: &Pr, changes: &Changes) -> Result<()> {
         let (t, repo) = self.0.api();
         update(t, repo, current, changes)
+    }
+
+    fn set_open(&self, pr: &Pr, open: bool) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::set_open(t, repo, pr.forge_number(), open)
+    }
+
+    fn comment(&self, pr: &Pr, body: &str) -> Result<()> {
+        let (t, repo) = self.0.api();
+        remote::comment(t, repo, pr.forge_number(), body)
     }
 
     fn upload_check(&self) -> Result<()> {

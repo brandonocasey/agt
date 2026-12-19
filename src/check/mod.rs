@@ -4,6 +4,7 @@
 //! moves nothing) hits. Only a pass is recorded; a dirty work tree always runs and records
 //! nothing. Entries live in the main checkout's `.agt/checks/`, shared by linked worktrees.
 
+mod manage;
 pub mod prune;
 mod run;
 
@@ -51,6 +52,36 @@ enum Command {
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<OsString>,
     },
+    /// List the recorded passes, newest first.
+    List {
+        /// Only passes of this check name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Show at most this many passes.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+    },
+    /// Show whether the current `HEAD` tree has a recorded pass.
+    ///
+    /// Prints the tree, whether the work tree is dirty (a dirty tree always runs), `passed` (a pass
+    /// is recorded and its log still exists) and the passes for the tree.
+    Status {
+        /// Only passes of this check name.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Drop recorded passes: without `--yes` print the plan and change nothing.
+    Clear {
+        /// Only passes of this check name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Only passes recorded for the current `HEAD` tree.
+        #[arg(long)]
+        head: bool,
+        /// Drop them.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// One recorded pass.
@@ -89,22 +120,23 @@ pub fn passed_at(head: &str) -> Result<bool> {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    let Command::Run {
-        name,
-        force,
-        command,
-    } = cli.command;
+    match cli.command {
+        Command::Run {
+            name,
+            force,
+            command,
+        } => run_command(name, force, command),
+        Command::List { name, limit } => manage::list(name, limit),
+        Command::Status { name } => manage::status(name),
+        Command::Clear { name, head, yes } => manage::clear(name, head, yes),
+    }
+}
+
+fn run_command(name: String, force: bool, command: Vec<OsString>) -> Result<Output> {
     if name.trim().is_empty() {
         return usage("--name must not be empty");
     }
-    let argv = command
-        .iter()
-        .map(|arg| {
-            arg.to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| crate::core::error::Error::usage("command arguments must be UTF-8"))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let argv = utf8_args(&command)?;
     let repo = Repo::discover()?;
     let clean = repo.strict_uncommitted_count()? == 0;
     let mut key = None;
@@ -122,26 +154,10 @@ pub fn run(cli: Cli) -> Result<Output> {
     } else {
         None
     };
-    // Read even with --force: an unreadable entry is deleted so the new pass can be recorded.
-    let hit =
-        match (&key, &store) {
-            (Some((_, _, digest)), Some(store)) => store
-                .load_doc::<Entry>(store.root(), digest)
-                .unwrap_or_else(|error| {
-                    warnings.push(match store.remove_unreadable_doc::<Entry>(store.root(), digest) {
-                    Ok(Removal::Removed(_)) => {
-                        format!("removed the unreadable cached pass: {error}")
-                    }
-                    Ok(_) => format!("ignoring the cached pass: {error}"),
-                    Err(removal) => {
-                        format!("ignoring the cached pass: {error}; removing it failed: {removal}")
-                    }
-                });
-                    None
-                })
-                .filter(|entry| !force && entry.log.exists()),
-            _ => None,
-        };
+    let hit = match (&key, &store) {
+        (Some((_, _, digest)), Some(store)) => cached_pass(store, digest, force, &mut warnings),
+        _ => None,
+    };
     if let (Some((_, _, digest)), Some(entry)) = (&key, hit) {
         return Ok(Output::Json(json!({
             "cached": true,
@@ -202,6 +218,44 @@ pub fn run(cli: Cli) -> Result<Output> {
     });
     let code = u8::try_from(outcome.code.clamp(0, 255)).unwrap_or(1);
     Ok(Output::Json(summary).exiting(code))
+}
+
+fn utf8_args(command: &[OsString]) -> Result<Vec<String>> {
+    command
+        .iter()
+        .map(|arg| {
+            arg.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| crate::core::error::Error::usage("command arguments must be UTF-8"))
+        })
+        .collect()
+}
+
+/// The recorded pass for `digest` that a run may reuse. It is read even with `force`: an
+/// unreadable entry is deleted so the new pass can be recorded.
+fn cached_pass(
+    store: &Store,
+    digest: &str,
+    force: bool,
+    warnings: &mut Vec<String>,
+) -> Option<Entry> {
+    let loaded = store
+        .load_doc::<Entry>(store.root(), digest)
+        .unwrap_or_else(|error| {
+            warnings.push(
+                match store.remove_unreadable_doc::<Entry>(store.root(), digest) {
+                    Ok(Removal::Removed(_)) => {
+                        format!("removed the unreadable cached pass: {error}")
+                    }
+                    Ok(_) => format!("ignoring the cached pass: {error}"),
+                    Err(removal) => {
+                        format!("ignoring the cached pass: {error}; removing it failed: {removal}")
+                    }
+                },
+            );
+            None
+        });
+    loaded.filter(|entry| !force && entry.log.exists())
 }
 
 /// The current directory below the repository root, empty at the root.

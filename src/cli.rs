@@ -7,7 +7,8 @@ use crate::branch;
 use crate::check;
 use crate::ci;
 use crate::cleanup;
-use crate::core::error::{Result, ctx};
+use crate::config;
+use crate::core::error::{Result, ctx, usage};
 use crate::core::help;
 use crate::core::output::{self, Format, Output, pick};
 use crate::core::shape;
@@ -15,11 +16,15 @@ use crate::doctor;
 use crate::issue;
 use crate::pr;
 use crate::review;
+use crate::schema;
 use crate::secrets;
 use crate::sessions;
 use crate::task;
 use crate::wait;
 use crate::worktree;
+
+mod complete;
+mod status;
 
 /// Tools for coding agents.
 #[derive(Parser)]
@@ -53,7 +58,7 @@ enum Command {
     Review(Box<review::cli::Cli>),
     /// What was tested, where, and what came up: QA checks and threads beside the review.
     Qa(Box<review::cli::QaCli>),
-    /// Review and QA state of a PR/MR, worktree or branch, or of every open PR/MR (`--all`).
+    /// Review and QA state, and the PR/MR, checks, pushed and landable state, of a PR/MR, worktree or branch; every open PR/MR with `--all`.
     Status(Box<review::cli::StatusCli>),
     /// Durable task records.
     Task(task::cli::Cli),
@@ -68,7 +73,7 @@ enum Command {
     /// Delete stale reviews, issues, tasks, locks and backups across every repository.
     Cleanup(cleanup::Cli),
     /// GitHub, GitLab or Forgejo PRs/MRs, or local branches with `--local`. Commands: show,
-    /// list, create, edit, merge (behind a head-sha guard), pause auto-merge, upload images.
+    /// list, create, edit, close, reopen, comment, ready, merge (behind a head-sha guard), pause auto-merge, upload images.
     Pr(pr::Cli),
     /// Cost, context, tool, cache, error and friction reports from agent transcripts, and search of what you typed.
     Sessions(sessions::Cli),
@@ -82,7 +87,11 @@ enum Command {
     /// per hit (`--json`: `{count, findings}` with path, line, rule), never the matched text. Exit 0 when clean,
     /// 1 on any match, 6 on an error. A line containing `agt-secrets: allow` is skipped.
     Secrets(secrets::Cli),
-    /// Check that this host and repository are set up for agt. Read-only; exit 0 ok or warnings only, 1 a check failed.
+    /// The settings agt reads and whether its config files are valid: show, check.
+    Config(config::Cli),
+    /// The JSON shape a command prints: each field's path and type.
+    Schema(schema::Cli),
+    /// Check that this host and repository are set up for agt. Changes nothing unless `--fix --yes` is given; exit 0 ok or warnings only, 1 a check failed.
     Doctor(doctor::Cli),
     /// Wait for a path, file text, process or check, up to `--timeout` seconds (exit 3). With no condition, sleep `--timeout` seconds.
     Wait(wait::Cli),
@@ -92,7 +101,11 @@ enum Command {
     /// `source <(agt completions zsh)` in zsh.
     Completions {
         /// The shell to generate the script for.
-        shell: Shell,
+        #[arg(required_unless_present = "list", conflicts_with = "list")]
+        shell: Option<Shell>,
+        /// Print the live values the script completes, one per line, instead of a script.
+        #[arg(long, value_enum)]
+        list: Option<complete::Kind>,
     },
 }
 
@@ -154,20 +167,42 @@ fn shaped(output: Output) -> Output {
     }
 }
 
-/// The completion script of every command `agt` has, for `shell`.
-fn completions(shell: Shell) -> Result<Output> {
+/// The completion script of every command `agt` has, for `shell`, with the live-value hooks.
+fn completion_script(shell: Shell) -> Result<String> {
     let mut script = Vec::new();
     clap_complete::generate(shell, &mut command(), "agt", &mut script);
-    Ok(Output::Text(
-        String::from_utf8(script).map_err(ctx("read the completion script"))?,
-    ))
+    let mut text = String::from_utf8(script).map_err(ctx("read the completion script"))?;
+    text.push_str(&complete::wrapper(shell));
+    Ok(text)
+}
+
+fn completions(shell: Option<Shell>, list: Option<complete::Kind>) -> Result<Output> {
+    if let Some(kind) = list {
+        let values = kind.values()?;
+        return Ok(Output::Text(
+            values.iter().map(|value| format!("{value}\n")).collect(),
+        ));
+    }
+    let Some(shell) = shell else {
+        return usage("completions needs a shell or --list");
+    };
+    completion_script(shell).map(Output::Text)
 }
 
 fn dispatch(command: Command) -> Result<Output> {
     match command {
         Command::Review(args) => review::commands::run(*args),
         Command::Qa(args) => review::commands::run_qa(*args),
-        Command::Status(args) => review::commands::run_status(*args),
+        Command::Status(args) => {
+            let current = args.status.report.name.is_none()
+                && !args.status.report.all
+                && args.selection.target.is_none()
+                && args.selection.range.is_none();
+            Ok(status::with_forge(
+                review::commands::run_status(*args)?,
+                current,
+            ))
+        }
         Command::Task(args) => task::cli::run(args),
         Command::Branch(args) => branch::run(args),
         Command::Check(args) => check::run(args),
@@ -185,9 +220,11 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Ps(args) => sessions::live::run(args),
         Command::Worktree(args) => worktree::run(args),
         Command::Secrets(args) => secrets::run(args),
-        Command::Doctor(args) => doctor::run(args),
+        Command::Doctor(args) => doctor::run(args, &completion_script),
+        Command::Config(args) => config::run(args),
+        Command::Schema(args) => schema::run(args),
         Command::Wait(args) => wait::run(args),
-        Command::Completions { shell } => completions(shell),
+        Command::Completions { shell, list } => completions(shell, list),
     }
 }
 
