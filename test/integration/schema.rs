@@ -1,4 +1,4 @@
-//! `agt schema`: the table must describe what the commands print.
+//! `agt schema`: the table MUST describe what the commands print.
 
 use std::collections::BTreeSet;
 

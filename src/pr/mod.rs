@@ -140,9 +140,9 @@ enum Command {
         #[arg(long, conflicts_with = "number")]
         branch: Option<String>,
     },
-    /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most 100).
+    /// PRs/MRs as `{count, prs: [...]}` of the `show` fields, newest first (at most `--limit`).
     ///
-    /// `--author` and `--label` are sent to the host, so the 100 are the newest that match.
+    /// `--author` and `--label` are sent to the host, so the rows are the newest that match.
     List {
         /// Only those you authored.
         #[arg(long, conflicts_with = "author")]
@@ -150,7 +150,7 @@ enum Command {
         /// Only those this user opened, by login (case does not matter).
         #[arg(long, value_name = "USER", value_parser = login)]
         author: Option<String>,
-        /// Only those with this label; comma separated or repeated, and each must be on it.
+        /// Only those with this label; comma separated or repeated, and each MUST be on it. Case does not matter.
         #[arg(long, value_name = "LABEL", value_delimiter = ',', value_parser = crate::core::shape::non_blank_item)]
         label: Vec<String>,
         /// Only this head branch.

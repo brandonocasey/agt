@@ -2654,7 +2654,7 @@ fn github_list_sends_the_author_and_every_label_to_the_search() {
         ],
         r#"{"data":{"repository":{"nameWithOwner":"o/r"}}}"#,
     );
-    // Only this exact search is answered, so the filters must be in it.
+    // Only this exact search is answered, so the filters MUST be in it.
     env.respond(
         &[
             "api",

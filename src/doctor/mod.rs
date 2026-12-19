@@ -26,7 +26,8 @@ const BUDGET: Duration = Duration::from_secs(30);
 /// Checks tools (git >= 2.38, gh, glab, tea, mise), forge logins, the agt version pinned in mise,
 /// the global git ignore for `.worktrees/`, `/.agt/` and `/.cache/agents/scratch/`, agt state and config,
 /// and, inside a repository, origin, the default branch. Each failed check
-/// prints a fix hint. Exit status: 0 all ok or only warnings, 1 any check failed.
+/// prints a fix hint. Exit status: 0 all ok, only warnings or a `--fix` plan, 1 any check failed,
+/// 6 a fix that could not write.
 #[derive(Args)]
 pub struct Cli {
     /// Make the changes the checks can: add the missing git ignore lines to the global git ignore
@@ -37,7 +38,7 @@ pub struct Cli {
     /// Make the changes `--fix` lists.
     #[arg(long, requires = "fix")]
     yes: bool,
-    /// Same as `--fix` without `--yes`: print the plan.
+    /// Needs `--fix`; the same as leaving out `--yes`: print the plan.
     #[arg(long, requires = "fix", conflicts_with = "yes")]
     dry_run: bool,
 }

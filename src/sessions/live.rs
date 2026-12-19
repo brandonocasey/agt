@@ -36,11 +36,11 @@ use crate::git::Repo;
 /// `--watch` polls and prints one JSON line per event: `initial` (the agents now running), a
 /// `change` for each `blocked` (a Claude Code session has been `waiting` for 60 seconds; once per
 /// waiting stretch), `cleared` (a blocked session left `waiting`, `reason` `answered`, or a new
-/// waiting stretch replaced it, `reason` `new_prompt`) and `ended` (a session's process is gone)
-/// session, and `final` when `--until` matched or `--timeout` passed (exit 3).
+/// waiting stretch replaced it, `reason` `new_prompt`) and `ended` (a session's process is gone).
+/// A `final` line ends the watch: exit 0 when `--until` matched, 3 when `--timeout` passed.
 #[derive(Args)]
 pub struct Cli {
-    /// Print events when a session is blocked, unblocked or ended, until interrupted, a
+    /// Print events when a session is blocked, cleared or ended, until interrupted, a
     /// `--until` condition holds or `--timeout` passes.
     #[arg(long)]
     watch: bool,

@@ -195,7 +195,14 @@ const CODES: &[(&str, &str)] = &[
         "the status of the command it ran, 6 an agt error",
     ),
     ("secrets", "0 clean, 1 a match, 2 bad command line, 6 error"),
-    ("doctor", "0 ok or warnings only, 1 a check failed, 6 error"),
+    (
+        "doctor",
+        "0 ok, warnings only or a `--fix` plan, 1 a check failed, 6 error or a fix that could not write",
+    ),
+    (
+        "ps",
+        "0 ok or an `--until` match, 2 bad command line, 3 `--watch` timed out, 6 error",
+    ),
     ("wait", "0 done, 2 bad command line, 3 timeout, 6 error"),
     (
         "pr merge",

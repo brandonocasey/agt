@@ -91,7 +91,7 @@ enum Command {
     Config(config::Cli),
     /// The JSON shape a command prints: each field's path and type.
     Schema(schema::Cli),
-    /// Check that this host and repository are set up for agt. Read-only; exit 0 ok or warnings only, 1 a check failed.
+    /// Check that this host and repository are set up for agt. Changes nothing unless `--fix --yes` is given; exit 0 ok or warnings only, 1 a check failed.
     Doctor(doctor::Cli),
     /// Wait for a path, file text, process or check, up to `--timeout` seconds (exit 3). With no condition, sleep `--timeout` seconds.
     Wait(wait::Cli),
