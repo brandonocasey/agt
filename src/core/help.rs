@@ -149,7 +149,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "agt sessions show 0f3c9a1e-5b7d-4e21-9a6c-2d4f8b1c7e90",
     ),
     ("sessions coverage", "agt sessions coverage"),
-    ("ps", "agt ps --limit 10"),
+    ("ps", "agt ps --watch --until blocked --timeout 10m"),
     (
         "worktree create",
         "agt worktree create feat/login --prepare",

@@ -224,6 +224,7 @@ These are the defaults:
 | `wait` | 270s | 5s |
 | `ci wait`, `ci watch` | 1h | 15s, doubling up to `--max-interval` (120s) |
 | `worktree prepare --wait` | 270s | 1s |
+| `ps --watch` | none; 270s with `--until` | 5s |
 | `pr merge --auto --local`, `pr auto-merge on --local` | 270s | 5s |
 
 The two flags on `pr` are refused without `--local`, as only a local auto-merge waits.
@@ -2347,13 +2348,17 @@ share the directory, or the platform cannot read the process's directory, `sessi
 rollout has no later `task_complete` or `turn_aborted`, else `idle`; `status_secs` counts from
 that event's timestamp (only the file's last 256 KiB is read).
 
-`agt ps --watch [--interval TIME]` polls every `--interval` (default 5s) until
-interrupted and prints one JSON line per event for Claude Code sessions: `blocked` (the session
-has been `waiting` for 60 seconds; once per waiting stretch, with `waiting_for`), `cleared` (a
-blocked session left `waiting`, with `reason` `answered`, or a new waiting stretch replaced the
-blocked one, with `reason` `new_prompt`) and `ended` (its process is gone). Each line holds the
-row's fields plus `event` and `occurred_at`. A session whose process still runs but is missing from one
-poll keeps its state and is not reported `ended`.
+`agt ps --watch [--until CHANGE] [--timeout TIME] [--interval TIME]` polls every `--interval` (default 5s)
+and prints one JSON line per event for Claude Code sessions. It has no time limit unless `--until` or
+`--timeout` is given; then it stops after `--timeout` (270s unless given) and exits 3.
+The first line is `{"event": "initial", "occurred_at", "count", "agents"}`.
+A `change` line is `{"event": "change", "kind", "occurred_at", "pid", "agent"}`, with `agent` the row.
+`kind` is `blocked` (the session has been `waiting` for 60 seconds; once per waiting stretch),
+`cleared` (a blocked session left `waiting`, with `reason` `answered`, or a new waiting stretch replaced it, with `reason` `new_prompt`)
+or `ended` (its process is gone).
+`--until` takes those kinds, comma separated or repeated, and stops with exit 0 at the first change that matches.
+The last line is `{"event": "final", "reason", "occurred_at", "count", "agents"}`, with `reason` `matched` or `timeout`.
+A session whose process still runs but is missing from one poll keeps its state and is not reported `ended`.
 
 ## Worktrees
 

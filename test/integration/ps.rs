@@ -523,11 +523,63 @@ fn watch_reports_a_blocked_session_once_and_ignores_idle_ones() {
 
     // Waiting 10s, 40s, 70s, 100s: blocked at the third poll only.
     let events = watch(&env, now, "4", &[]);
-    assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0]["event"], "blocked");
-    assert_eq!(events[0]["pid"], waiting.pid());
-    assert_eq!(events[0]["waiting_for"], "approve Bash");
-    assert_eq!(events[0]["status_secs"], 70);
+    let kinds: Vec<&str> = events
+        .iter()
+        .map(|e| e["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["initial", "change", "final"], "{events:?}");
+    assert_eq!(events[0]["count"], 2);
+    let change = &events[1];
+    assert_eq!(
+        (&change["kind"], &change["pid"]),
+        (&json!("blocked"), &json!(waiting.pid()))
+    );
+    assert_eq!(change["agent"]["waiting_for"], "approve Bash");
+    assert_eq!(change["agent"]["status_secs"], 70);
+    assert_eq!(events[2]["reason"], "max_polls");
 
-    assert!(watch(&env, now, "2", &[]).is_empty());
+    let quiet = watch(&env, now, "2", &[]);
+    assert_eq!(quiet.len(), 2, "{quiet:?}");
+}
+
+#[test]
+fn watch_until_a_change_ends_with_exit_0_and_a_timeout_with_exit_3() {
+    let env = Env::new();
+    let now: u64 = 1_800_000_000;
+    let waiting = Proc::sleep("sleep", &env.repo);
+    record(
+        &env,
+        waiting.pid(),
+        &proc_start(waiting.pid()),
+        json!({ "cwd": env.repo, "status": "waiting", "statusUpdatedAt": (now - 10) * 1000 }),
+    );
+    let run = |extra: &[&str]| {
+        let mut command = ps(&env, &["--watch", "--interval", "30"]);
+        command.args(extra).env("AGT_NOW", now.to_string());
+        let output = command.output().unwrap();
+        let events: Vec<Value> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (output.status.code(), events)
+    };
+    let (code, events) = run(&["--until", "blocked,ended"]);
+    let last = events.last().unwrap();
+    assert_eq!(
+        (code, &last["event"], &last["reason"]),
+        (Some(0), &json!("final"), &json!("matched"))
+    );
+    assert_eq!(last["agents"][0]["pid"], waiting.pid());
+
+    let (code, events) = run(&["--until", "ended", "--timeout", "100"]);
+    assert_eq!(code, Some(3), "{events:?}");
+    assert_eq!(events.last().unwrap()["reason"], "timeout");
+
+    let (code, events) = run(&["--timeout", "45"]);
+    assert_eq!(code, Some(3));
+    assert_eq!(events.last().unwrap()["reason"], "timeout");
+
+    let output = ps(&env, &["--timeout", "5"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
 }

@@ -81,7 +81,7 @@ Removing landed worktrees requires selecting them explicitly.
 
 ### Visibility into agent work
 
-`agt ps` shows running Claude Code and Codex sessions, including status and working directory.
+`agt ps` shows running Claude Code and Codex sessions, including status and working directory. `agt ps --watch` prints `initial`, `change` and `final` events, and `--until` or `--timeout` ends it.
 `agt sessions` searches past prompts and reports token usage, tool errors, and permission denials.
 Cost reports use transcript usage and built-in model prices. Your own prices file can override them.
 Models without prices are marked as unpriced.

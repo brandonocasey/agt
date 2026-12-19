@@ -45,7 +45,7 @@ impl Wait {
 #[derive(Args, Clone, Copy, Default)]
 pub struct Options {
     /// Give up after this long (`90s`, `5m`, `1h` or plain seconds) and exit 3.
-    /// Default: 270s; `ci wait` and `ci watch` 1h.
+    /// Default: 270s; `ci wait` and `ci watch` 1h; `ps --watch` none unless `--until` is given.
     #[arg(long, value_name = "TIME", value_parser = duration::parse_positive)]
     timeout: Option<Duration>,
     /// Time between looks. Default: 5s; `ci wait` and `ci watch` 15s, then doubling;
@@ -58,6 +58,11 @@ impl Options {
     /// Whether either flag was given.
     pub fn given(&self) -> bool {
         self.timeout.is_some() || self.interval.is_some()
+    }
+
+    /// The `--timeout` given, if any.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout
     }
 
     /// The flags given, else `defaults`.
