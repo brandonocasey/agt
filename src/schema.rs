@@ -38,6 +38,8 @@ impl Kind {
 /// A path (`a.b`, `*` maps an array: `items.*.id`) and its type: `string`, `number`, `boolean`,
 /// `array` or `object`, joined with `|` for alternatives (`string|null`). A path ending in `?`
 /// is left out in some cases, such as `plan?` which only a command run without `--yes` prints.
+/// A path ending in `.**` (type `object`) says the keys below its parent are a stored record
+/// that is not listed.
 pub type Field = (&'static str, &'static str);
 
 pub struct Shape {
@@ -48,6 +50,8 @@ pub struct Shape {
     pub rows: Option<(&'static str, &'static [Field])>,
     /// Fields added to `fields`, or to each row of a list, that other commands share.
     pub also: &'static [Field],
+    /// Field lists that sit below a path of the output: `("pr", PR)` lists `pr.number`, and so on.
+    pub mounts: &'static [(&'static str, &'static [Field])],
 }
 
 /// What an issue has in a list and in `issue show`.
@@ -90,6 +94,17 @@ const ISSUE_FULL: &[Field] = &[
     ("links.branches", "array"),
     ("notes", "array"),
     ("queued", "object"),
+    ("queued.create", "boolean"),
+    ("queued.parent", "object|null"),
+    ("queued.parent.key", "string|null"),
+    ("queued.title", "string|null"),
+    ("queued.body", "string|null"),
+    ("queued.state", "object|null"),
+    ("queued.state.state", "string"),
+    ("queued.state.reason", "string|null"),
+    ("queued.labels", "array|null"),
+    ("queued.assignees", "array|null"),
+    ("queued.comments", "array"),
     ("errors", "array"),
 ];
 
@@ -104,6 +119,7 @@ const PR: &[Field] = &[
     ("head_sha", "string"),
     ("author", "string|null"),
     ("labels", "array"),
+    ("labels.*", "string"),
     ("auto_merge", "string"),
     ("auto_merge_method", "string|null"),
     ("queue", "string|null"),
@@ -112,27 +128,141 @@ const PR: &[Field] = &[
     ("conflicts", "boolean"),
 ];
 
-const THREAD_RESULT: &[Field] = &[
-    ("target", "string"),
+/// A stored review thread as the commands print it.
+const THREAD: &[Field] = &[
     ("id", "string"),
-    ("thread", "object"),
-    ("thread.id", "string"),
-    ("thread.type", "string"),
-    ("thread.severity", "string|null"),
-    ("thread.anchor", "object|null"),
-    ("thread.resolved", "boolean"),
-    ("thread.resolution", "object|null"),
-    ("thread.comments", "array"),
-    ("thread.created_at", "string"),
-    ("thread.updated_at", "string"),
+    ("type", "string"),
+    ("severity", "string|null"),
+    ("anchor", "object|null"),
+    ("anchor.path", "string"),
+    ("anchor.line", "number|null"),
+    ("anchor.old_line", "number|null"),
+    ("anchor.side", "string"),
+    ("anchor.start_line", "number|null"),
+    ("anchor.commit", "string|null"),
+    ("anchor.tree", "string"),
+    ("resolved", "boolean"),
+    ("resolution", "object|string|null"),
+    ("triage", "string|null"),
+    ("held", "boolean"),
+    ("finding", "object|null"),
+    ("finding.run", "string"),
+    ("finding.pass", "string"),
+    ("finding.reviewer", "string"),
+    ("finding.evidence", "string|null"),
+    ("finding.tests_run", "array"),
+    ("finding.post_reveal", "boolean"),
+    ("comments", "array"),
+    ("comments.*.id", "string"),
+    ("comments.*.author", "object"),
+    ("comments.*.author.kind", "string"),
+    ("comments.*.author.**", "object"),
+    ("comments.*.body", "string"),
+    ("comments.*.created_at", "string"),
+    ("comments.*.post", "string"),
+    ("comments.*.attempt", "string|null"),
+    ("comments.*.sent", "string|null"),
+    ("comments.*.began_at?", "string"),
+    ("comments.*.remote", "object|null"),
+    ("comments.*.remote.**", "object"),
+    ("comments.*.draft_id", "string|null"),
+    ("comments.*.local", "boolean"),
+    ("comments.*.qa?", "boolean"),
+    ("comments.*.edit_pending?", "boolean"),
+    ("comments.*.delete_pending?", "boolean"),
+    ("comments.*.deleted_remote", "boolean"),
+    ("comments.*.deleted_seen_at", "string|null"),
+    ("remote", "object|null"),
+    ("remote.**", "object"),
+    ("resolve_pending", "boolean|null"),
+    ("deleted_remote", "boolean"),
+    ("deleted_seen_at", "string|null"),
+    ("created_at", "string"),
+    ("updated_at", "string"),
+    ("closed_at?", "string"),
+    ("approval?", "object"),
+    ("approval.**", "object"),
+    ("check?", "string"),
+    ("issue?", "string"),
+    ("current?", "boolean|null"),
 ];
+
+const THREAD_RESULT: &[Field] = &[("target", "string"), ("id", "string"), ("thread", "object")];
 
 const THREAD_VIEW: &[Field] = &[
     ("target", "string"),
     ("kind", "string"),
     ("thread", "object"),
-    ("thread.id", "string"),
-    ("thread.comments", "array"),
+];
+
+/// What a check run left, as `check list`, `check status` and `check clear` print it.
+const CHECK_ROW: &[Field] = &[
+    ("checks.*.name", "string"),
+    ("checks.*.key", "string"),
+    ("checks.*.tree", "string"),
+    ("checks.*.dir", "string"),
+    ("checks.*.command", "array"),
+    ("checks.*.ran_at", "string"),
+    ("checks.*.duration_ms", "number"),
+    ("checks.*.log", "string"),
+    ("checks.*.log_exists", "boolean"),
+];
+
+/// The state of a PR/MR's checks, as `agt status` adds it.
+const CI_STATE: &[Field] = &[("status", "string"), ("reason", "string|null")];
+
+/// What `branch check` reports for `landable`.
+const LANDABLE: &[Field] = &[
+    ("status", "number"),
+    ("error?", "string"),
+    ("report?", "object"),
+    ("report.branch", "string"),
+    ("report.commit", "string"),
+    ("report.target", "string"),
+    ("report.target_commit", "string"),
+    ("report.behind", "number"),
+    ("report.ahead", "number"),
+    ("report.conflicts", "array"),
+    ("report.already_in_target", "array"),
+];
+
+/// What `branch check` reports for `pushed`.
+const PUSHED: &[Field] = &[
+    ("status", "number"),
+    ("error?", "string"),
+    ("report?", "object"),
+    ("report.branch", "string"),
+    ("report.remote", "string"),
+    ("report.commit", "string"),
+    ("report.remote_commit", "string|null"),
+    ("report.state", "string"),
+    ("report.ahead", "number|null"),
+    ("report.behind", "number|null"),
+    ("report.uncommitted", "number|null"),
+    ("report.pr", "object|null"),
+    ("report.pr.number", "number|null"),
+    ("report.pr.url", "string|null"),
+    ("report.pr.head", "string"),
+    ("report.pr.head_matches", "boolean"),
+    ("report.pr.pipeline", "object"),
+    ("report.pr.pipeline.sha", "string"),
+    ("report.pr.pipeline.exists", "boolean|null"),
+];
+
+const ISSUE_TRACKERS: &[Field] = &[
+    ("trackers.*.tracker", "string"),
+    ("trackers.*.forge", "string|null"),
+    ("trackers.*.host", "string"),
+    ("trackers.*.repo", "string"),
+    ("trackers.*.push", "boolean"),
+    ("trackers.*.synced_at", "string|null"),
+    ("trackers.*.watermark", "string|null"),
+    ("trackers.*.issues", "number"),
+    ("trackers.*.open", "number"),
+    ("trackers.*.closed", "number"),
+    ("trackers.*.pending", "array"),
+    ("trackers.*.conflicts", "array"),
+    ("trackers.*.errors", "array"),
 ];
 
 const STATUS: &[Field] = &[
@@ -144,6 +274,8 @@ const STATUS: &[Field] = &[
     ("base", "string"),
     ("head", "string"),
     ("untested_commits", "array"),
+    ("untested_commits.*.sha", "string"),
+    ("untested_commits.*.subject", "string"),
     ("reviewed", "boolean"),
     ("reviews_at_head", "number"),
     ("last_reviewed_head", "string|null"),
@@ -152,11 +284,28 @@ const STATUS: &[Field] = &[
     ("imported_records", "array"),
     ("worktree", "object"),
     ("worktree.dirty", "boolean"),
+    ("worktree.covered_by", "array"),
+    ("worktree.reviewed", "boolean"),
+    ("worktree.reviews", "number"),
     ("fixed", "object"),
+    ("fixed.checks", "array"),
+    ("fixed.threads", "array"),
     ("unreviewed_commits", "array"),
     ("already_reviewed", "number"),
     ("reviews", "object"),
     ("open_threads", "array"),
+    ("open_threads.*.id", "string"),
+    ("open_threads.*.target", "string"),
+    ("open_threads.*.type", "string"),
+    ("open_threads.*.severity", "string|null"),
+    ("open_threads.*.summary", "string"),
+    ("open_threads.*.post", "string"),
+    ("open_threads.*.held", "boolean"),
+    ("open_threads.*.triage", "string|null"),
+    ("open_threads.*.check", "string|null"),
+    ("open_threads.*.current", "boolean|null"),
+    ("open_threads.*.remote_id", "string|null"),
+    ("open_threads.*.url", "string|null"),
     ("outdated_threads", "array"),
     ("held_questions", "array"),
     ("tested_head", "string|null"),
@@ -229,9 +378,32 @@ pub const SHAPES: &[Shape] = &[
             ("pass", "object"),
             ("pass.id", "string"),
             ("pass.kind", "string"),
-            ("pass.base", "string"),
+            ("pass.base", "string|null"),
             ("pass.head", "string"),
+            ("pass.cycle", "number"),
+            ("pass.number", "number"),
+            ("pass.tree", "string"),
+            ("pass.dirty", "boolean"),
+            ("pass.commit_count", "number"),
+            ("pass.covered?", "array"),
+            ("pass.range_patch_id", "string|null"),
+            ("pass.head_patch_id", "string|null"),
+            ("pass.partial", "boolean"),
+            ("pass.reviewers", "array"),
+            ("pass.reviewers.*.**", "object"),
+            ("pass.started_at", "string"),
+            ("pass.ended_at", "string|null"),
+            ("pass.locked", "boolean"),
+            ("pass.major_found", "boolean"),
+            ("pass.killed", "array"),
+            ("pass.killed.*.**", "object"),
+            ("pass.risk?", "object"),
+            ("pass.review?", "string"),
             ("already_reviewed", "object"),
+            ("already_reviewed.commits", "array"),
+            ("already_reviewed.head", "array"),
+            ("already_reviewed.hint", "string|null"),
+            ("already_reviewed.unreviewed", "array"),
         ],
     ),
     json(
@@ -257,8 +429,9 @@ pub const SHAPES: &[Shape] = &[
             "qa resolve",
         ],
         THREAD_RESULT,
-    ),
-    json(&["review show", "qa show"], THREAD_VIEW),
+    )
+    .mount(&[("thread", THREAD)]),
+    json(&["review show", "qa show"], THREAD_VIEW).mount(&[("thread", THREAD)]),
     json(
         &["review delete", "qa delete"],
         &[
@@ -269,15 +442,10 @@ pub const SHAPES: &[Shape] = &[
             ("deleted", "string"),
         ],
     ),
-    json(
-        &["review list"],
-        &[
-            ("target", "string|null"),
-            ("count", "number"),
-            ("threads", "array"),
-            ("killed", "array"),
-        ],
-    ),
+    Shape {
+        fields: &[("target", "string|null"), ("killed", "array")],
+        ..list(&["review list"], "threads", THREAD)
+    },
     json(
         &["qa list"],
         &[
@@ -297,7 +465,13 @@ pub const SHAPES: &[Shape] = &[
             ("landable", "object|null"),
         ],
         ..json(&["status"], STATUS)
-    },
+    }
+    .mount(&[
+        ("pr", PR),
+        ("ci", CI_STATE),
+        ("pushed", PUSHED),
+        ("landable", LANDABLE),
+    ]),
     json(
         &["qa status"],
         &[
@@ -339,7 +513,7 @@ pub const SHAPES: &[Shape] = &[
         &["qa check"],
         &[("target", "string"), ("id", "string"), ("check", "object")],
     ),
-    json(&["qa finding"], THREAD_RESULT),
+    json(&["qa finding"], THREAD_RESULT).mount(&[("thread", THREAD)]),
     json(&["issue sync"], &[("trackers", "array")]),
     json(
         &["issue push"],
@@ -402,7 +576,17 @@ pub const SHAPES: &[Shape] = &[
             ("log?", "string"),
         ],
     ),
-    list(&["task list"], "tasks", &[]),
+    list(
+        &["task list"],
+        "tasks",
+        &[
+            ("id", "string"),
+            ("objective", "string"),
+            ("revision", "number"),
+            ("status", "string"),
+            ("updated_at", "string"),
+        ],
+    ),
     json(
         &["task delete"],
         &[
@@ -429,7 +613,7 @@ pub const SHAPES: &[Shape] = &[
     .with(ISSUE_SHARED),
     json(&["issue show"], ISSUE_FULL).with(ISSUE_SHARED),
     list(&["issue list"], "issues", ISSUE_ROW).with(ISSUE_SHARED),
-    json(&["issue status"], &[("trackers", "array")]),
+    json(&["issue status"], &[("trackers", "array")]).with(ISSUE_TRACKERS),
     json(
         &["issue delete"],
         &[
@@ -464,8 +648,14 @@ pub const SHAPES: &[Shape] = &[
     list(&["pr list"], "prs", PR),
     json(
         &["branch check"],
-        &[("checks", "object"), ("status", "number")],
-    ),
+        &[
+            ("checks", "object"),
+            ("checks.pushed?", "object"),
+            ("checks.landable?", "object"),
+            ("status", "number"),
+        ],
+    )
+    .mount(&[("checks.pushed", PUSHED), ("checks.landable", LANDABLE)]),
     json(
         &["check run"],
         &[
@@ -490,7 +680,8 @@ pub const SHAPES: &[Shape] = &[
             ("checks", "array"),
             ("warnings", "array"),
         ],
-    ),
+    )
+    .with(CHECK_ROW),
     json(
         &["check status"],
         &[
@@ -501,7 +692,8 @@ pub const SHAPES: &[Shape] = &[
             ("checks", "array"),
             ("warnings", "array"),
         ],
-    ),
+    )
+    .with(CHECK_ROW),
     json(
         &["check clear"],
         &[
@@ -515,8 +707,53 @@ pub const SHAPES: &[Shape] = &[
         ],
     ),
     lines(
-        &["ci wait", "ci watch"],
-        &[("event", "string"), ("occurred_at", "string")],
+        &["ci wait"],
+        &[
+            ("event", "string"),
+            ("occurred_at", "string"),
+            ("target?", "string"),
+            ("status?", "string"),
+            ("reason?", "string"),
+            ("checks?", "array"),
+            ("detail?", "string"),
+            ("results?", "array"),
+            ("results.*.target?", "string"),
+            ("results.*.status?", "string"),
+            ("results.*.reason?", "string"),
+            ("results.*.checks?", "array"),
+            ("results.*.failed?", "array"),
+        ],
+    ),
+    lines(
+        &["ci watch"],
+        &[
+            ("event", "string"),
+            ("occurred_at", "string"),
+            ("target?", "string"),
+            ("kind?", "string"),
+            ("state?", "string"),
+            ("draft?", "boolean"),
+            ("head?", "string"),
+            ("base?", "object"),
+            ("base.branch?", "string"),
+            ("base.sha?", "string"),
+            ("title?", "string"),
+            ("labels?", "array"),
+            ("reviewers?", "array"),
+            ("conflicting?", "boolean|null"),
+            ("comments?", "number"),
+            ("reviews?", "number"),
+            ("checks?", "object"),
+            ("checks.status?", "string"),
+            ("checks.reason?", "string|null"),
+            ("reason?", "string"),
+            ("results?", "array"),
+            ("results.*.target?", "string"),
+            ("results.*.state?", "string"),
+            ("results.*.head?", "string"),
+            ("results.*.checks?", "object"),
+            ("results.*.detail?", "string"),
+        ],
     ),
     text(&[
         "ci failures",
@@ -560,22 +797,51 @@ pub const SHAPES: &[Shape] = &[
             ("harness", "string"),
             ("pid", "number"),
             ("name", "string|null"),
-            ("status", "string"),
-            ("cwd", "string"),
+            ("kind", "string|null"),
+            ("status", "string|null"),
+            ("status_secs", "number|null"),
+            ("waiting_for", "string|null"),
+            ("cwd", "string|null"),
             ("session", "string|null"),
+            ("note", "string|null"),
             ("model", "string|null"),
+            ("context_tokens", "number|null"),
             ("usd", "number|null"),
+            ("unpriced_calls", "number|null"),
+            ("repository", "string|null"),
             ("branch", "string|null"),
+            ("worktree", "string|null"),
         ],
     ),
-    json(
-        &["worktree list"],
-        &[
-            ("count", "number"),
-            ("worktrees", "array"),
-            ("warnings", "array"),
-        ],
-    ),
+    Shape {
+        fields: &[("warnings", "array")],
+        ..list(
+            &["worktree list"],
+            "worktrees",
+            &[
+                ("path", "string"),
+                ("branch", "string|null"),
+                ("head", "string"),
+                ("locked", "boolean"),
+                ("missing?", "boolean"),
+                ("detached?", "boolean"),
+                ("unborn?", "boolean"),
+                ("modified?", "number"),
+                ("untracked?", "number"),
+                ("ignored?", "number"),
+                ("default_branch?", "string|null"),
+                ("ahead?", "number|null"),
+                ("behind?", "number|null"),
+                ("merged?", "boolean|null"),
+                ("repository", "string"),
+                ("agents", "array"),
+                ("agents.*.pid", "number"),
+                ("agents.*.name", "string|null"),
+                ("agents.*.status", "string|null"),
+                ("agents.*.session", "string|null"),
+            ],
+        )
+    },
     json(
         &["worktree create"],
         &[
@@ -673,6 +939,7 @@ const fn json(commands: &'static [&'static str], fields: &'static [Field]) -> Sh
         fields,
         rows: None,
         also: &[],
+        mounts: &[],
     }
 }
 
@@ -683,6 +950,7 @@ const fn lines(commands: &'static [&'static str], fields: &'static [Field]) -> S
         fields,
         rows: None,
         also: &[],
+        mounts: &[],
     }
 }
 
@@ -693,6 +961,7 @@ const fn text(commands: &'static [&'static str]) -> Shape {
         fields: &[],
         rows: None,
         also: &[],
+        mounts: &[],
     }
 }
 
@@ -707,31 +976,44 @@ const fn list(
         fields: &[],
         rows: Some((plural, rows)),
         also: &[],
+        mounts: &[],
     }
 }
 
 impl Shape {
+    /// This shape with field lists mounted below paths of its output.
+    const fn mount(mut self, mounts: &'static [(&'static str, &'static [Field])]) -> Self {
+        self.mounts = mounts;
+        self
+    }
+
     /// This shape with the fields `also` shared with another one.
     const fn with(mut self, also: &'static [Field]) -> Self {
         self.also = also;
         self
     }
 
-    /// Every path of the output with its type, rows of a list included as `<plural>.*.<field>`.
+    /// Every path of the output with its type: the top-level fields, the mounted lists, and the
+    /// rows of a list as `<plural>.*.<field>`.
     pub fn paths(&self) -> Vec<(String, &'static str)> {
-        let rows = self
-            .rows
-            .map_or((String::new(), self.fields), |(plural, rows)| {
-                (format!("{plural}.*."), rows)
-            });
-        let (prefix, fields) = rows;
         let mut paths: Vec<(String, &'static str)> = Vec::new();
-        if let Some((plural, _)) = self.rows {
-            paths.push(("count".to_owned(), "number"));
-            paths.push((plural.to_owned(), "array"));
+        let mut add = |prefix: &str, fields: &[Field]| {
+            for (path, kind) in fields {
+                paths.push((format!("{prefix}{path}"), *kind));
+            }
+        };
+        add("", self.fields);
+        match self.rows {
+            Some((plural, rows)) => {
+                add("", &[("count", "number")]);
+                add("", &[(plural, "array")]);
+                add(&format!("{plural}.*."), rows);
+                add(&format!("{plural}.*."), self.also);
+            }
+            None => add("", self.also),
         }
-        for (path, kind) in fields.iter().chain(self.also) {
-            paths.push((format!("{prefix}{path}"), *kind));
+        for (at, fields) in self.mounts {
+            add(&format!("{at}."), fields);
         }
         paths
     }

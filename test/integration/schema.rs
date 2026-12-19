@@ -27,7 +27,8 @@ fn type_of(value: &Value) -> &'static str {
     }
 }
 
-/// Every value `path` reaches in `value`; `None` when a plain key is missing.
+/// Every value `path` reaches in `value`. A key missing below one that is there gives `None`, and
+/// one missing higher up gives nothing to check, as under a `null`.
 fn reach<'a>(value: &'a Value, path: &[&str]) -> Option<Vec<&'a Value>> {
     let Some((head, rest)) = path.split_first() else {
         return Some(vec![value]);
@@ -39,29 +40,75 @@ fn reach<'a>(value: &'a Value, path: &[&str]) -> Option<Vec<&'a Value>> {
         }
         return Some(all);
     }
-    reach(value.get(head)?, rest)
+    match value.get(head) {
+        Some(next) => reach(next, rest),
+        None if value.is_object() && rest.is_empty() => None,
+        None => Some(Vec::new()),
+    }
 }
 
-/// The table's paths for `command`, checked against `actual`: same top-level keys, every path
-/// there with a listed type.
+/// Every key path `value` prints, `*` standing for the items of an array.
+fn printed_paths(value: &Value, prefix: &str, found: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                found.insert(path.clone());
+                printed_paths(item, &path, found);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                printed_paths(item, &format!("{prefix}.*"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The table's paths for `command`, checked against `actual`: every key path the command printed
+/// is listed (or lies below a `.**` record), and every listed path is there with a listed type.
 #[track_caller]
 fn conforms(command: &str, actual: &Value) {
     let shape = describe(command);
-    let listed: BTreeSet<&str> = shape
+    let mut printed = BTreeSet::new();
+    printed_paths(actual, "", &mut printed);
+    let table: BTreeSet<&str> = shape
         .iter()
-        .map(|(path, _)| path.split('.').next().unwrap().trim_end_matches('?'))
+        .map(|(path, _)| path.trim_end_matches('?'))
         .collect();
-    let real: BTreeSet<&str> = actual
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
+    let records: Vec<&str> = table
+        .iter()
+        .filter_map(|path| path.strip_suffix(".**"))
         .collect();
-    assert_eq!(listed, real, "top-level keys of `{command}`: {actual}");
+    let unlisted: Vec<&String> = printed
+        .iter()
+        .filter(|path| {
+            !table.contains(path.as_str())
+                && !records
+                    .iter()
+                    .any(|record| path.starts_with(&format!("{record}.")))
+        })
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "`{command}` prints {unlisted:?} that the table lacks: {actual}"
+    );
     for (path, kinds) in &shape {
+        let optional = path.ends_with('?');
+        let path = path.trim_end_matches('?');
+        if path.ends_with(".**") {
+            continue;
+        }
         let parts: Vec<&str> = path.split('.').collect();
-        let found =
-            reach(actual, &parts).unwrap_or_else(|| panic!("`{command}` lacks {path}: {actual}"));
+        let Some(found) = reach(actual, &parts) else {
+            assert!(optional, "`{command}` lacks {path}: {actual}");
+            continue;
+        };
         for value in found {
             assert!(
                 kinds.split('|').any(|kind| kind == type_of(value)),
@@ -128,7 +175,18 @@ fn the_table_matches_the_local_commands() {
     conforms("review status", &agt(&env, &["review", "status"]));
     conforms("status", &agt(&env, &["status"]));
 
-    conforms("worktree list", &agt(&env, &["worktree", "list"]));
+    let linked = env.path("linked");
+    env.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "other",
+        &linked.to_string_lossy(),
+    ]);
+    let listed = agt(&env, &["worktree", "list"]);
+    assert_eq!(listed["count"], 1, "{listed}");
+    conforms("worktree list", &listed);
     conforms("worktree port", &agt(&env, &["worktree", "port"]));
     conforms(
         "worktree trust list",
