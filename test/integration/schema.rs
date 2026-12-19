@@ -143,6 +143,8 @@ fn the_table_matches_the_local_commands() {
         &agt(&env, &["branch", "check", "--checks", "landable"]),
     );
     conforms("secrets", &agt(&env, &["secrets"]));
+    conforms("config show", &agt(&env, &["config", "show"]));
+    conforms("config check", &agt(&env, &["config", "check"]));
     conforms("schema", &agt(&env, &["schema", "pr", "list"]));
 }
 

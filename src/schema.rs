@@ -565,6 +565,31 @@ pub const SHAPES: &[Shape] = &[
         ],
     ),
     json(
+        &["config show"],
+        &[
+            ("count", "number"),
+            ("settings", "array"),
+            ("settings.*.key", "string"),
+            ("settings.*.value", "string|number|boolean|array"),
+            ("settings.*.file", "string"),
+            ("files", "object"),
+            ("files.global", "string"),
+            ("files.repo", "string|null"),
+        ],
+    ),
+    json(
+        &["config check"],
+        &[
+            ("ok", "boolean"),
+            ("files", "array"),
+            ("files.*.name", "string"),
+            ("files.*.path", "string|null"),
+            ("files.*.exists", "boolean"),
+            ("files.*.ok", "boolean"),
+            ("files.*.error", "string|null"),
+        ],
+    ),
+    json(
         &["schema"],
         &[
             ("command", "string"),

@@ -7,6 +7,7 @@ use crate::branch;
 use crate::check;
 use crate::ci;
 use crate::cleanup;
+use crate::config;
 use crate::core::error::{Result, ctx};
 use crate::core::help;
 use crate::core::output::{self, Format, Output, pick};
@@ -83,6 +84,8 @@ enum Command {
     /// per hit (`--json`: `{count, findings}` with path, line, rule), never the matched text. Exit 0 when clean,
     /// 1 on any match, 6 on an error. A line containing `agt-secrets: allow` is skipped.
     Secrets(secrets::Cli),
+    /// The settings agt reads and whether its config files are valid: show, check.
+    Config(config::Cli),
     /// The JSON shape a command prints: each field's path and type.
     Schema(schema::Cli),
     /// Check that this host and repository are set up for agt. Read-only; exit 0 ok or warnings only, 1 a check failed.
@@ -189,6 +192,7 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Worktree(args) => worktree::run(args),
         Command::Secrets(args) => secrets::run(args),
         Command::Doctor(args) => doctor::run(args),
+        Command::Config(args) => config::run(args),
         Command::Schema(args) => schema::run(args),
         Command::Wait(args) => wait::run(args),
         Command::Completions { shell } => completions(shell),

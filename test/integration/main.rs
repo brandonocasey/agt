@@ -14,6 +14,7 @@ mod closed_pipe;
 mod commands;
 mod comment_edit;
 mod completions;
+mod config;
 mod directory;
 mod docs_flags;
 mod doctor;

@@ -3,6 +3,7 @@ mod check;
 mod ci;
 mod cleanup;
 mod cli;
+mod config;
 mod core;
 mod doctor;
 mod forge;

@@ -325,22 +325,21 @@ impl Config {
     }
 
     fn load_paths(global: &Path, local: &Path) -> Result<Self> {
-        let mut merged = read_value(global)?;
-        let overrides = read_value(local)?;
-        let repo_trackers = overrides.get("tracker").is_some();
-        let global_value = merged.clone();
-        let floor: Self = global_value
+        let files = Files::read(global, Some(local))?;
+        let floor: Self = files
+            .global
             .clone()
             .try_into()
             .map_err(|error: toml::de::Error| {
                 Error::new(format!("parse {}: {}", global.display(), error.message()))
             })?;
-        merge_values(&mut merged, overrides);
-        raise_push(&mut merged, &global_value);
-        let mut config: Self = merged.try_into().map_err(|error: toml::de::Error| {
-            Error::new(format!("parse {}: {}", local.display(), error.message()))
-        })?;
-        config.repo_trackers = repo_trackers;
+        let mut config: Self = files
+            .merged()
+            .try_into()
+            .map_err(|error: toml::de::Error| {
+                Error::new(format!("parse {}: {}", local.display(), error.message()))
+            })?;
+        config.repo_trackers = files.local.get("tracker").is_some();
         config.global_floor = Some(Box::new(floor));
         Ok(config)
     }
@@ -622,6 +621,107 @@ pub fn forge_of(host: &str) -> Option<Forge> {
         hosts::named(host).ok().flatten(),
         None,
     )
+}
+
+/// The two files' values, each checked on its own.
+struct Files {
+    global: toml::Value,
+    local: toml::Value,
+}
+
+impl Files {
+    fn read(global: &Path, local: Option<&Path>) -> Result<Self> {
+        Ok(Self {
+            global: read_value(global)?,
+            local: match local {
+                Some(local) => read_value(local)?,
+                None => toml::Value::Table(toml::Table::new()),
+            },
+        })
+    }
+
+    /// The repository file's values over the global ones; it never lowers a `push`.
+    fn merged(&self) -> toml::Value {
+        let mut merged = self.global.clone();
+        merge_values(&mut merged, self.local.clone());
+        raise_push(&mut merged, &self.global);
+        merged
+    }
+}
+
+/// One effective setting and the file that set it.
+pub struct Setting {
+    /// Dotted, with `[n]` for the entries of an array of tables: `tracker[0].host`.
+    pub key: String,
+    pub value: serde_json::Value,
+    pub file: PathBuf,
+}
+
+/// Every value set in the global file or the repository file `local`, as the commands see it,
+/// each with the file it came from. A key neither file sets is left out; it has its default.
+pub fn settings(local: Option<&Path>) -> Result<Vec<Setting>> {
+    let global_path = path()?;
+    let files = Files::read(&global_path, local)?;
+    let set_here = flatten(&files.local);
+    Ok(flatten(&files.merged())
+        .into_iter()
+        .map(|(key, value)| {
+            // What the repository file does not set, or tried to lower, comes from the global one.
+            let file = match local {
+                Some(local) if set_here.get(&key) == Some(&value) => local,
+                _ => &global_path,
+            };
+            Setting {
+                file: file.to_path_buf(),
+                key,
+                value,
+            }
+        })
+        .collect())
+}
+
+/// Each leaf of `value` under its dotted key.
+fn flatten(value: &toml::Value) -> std::collections::BTreeMap<String, serde_json::Value> {
+    fn walk(
+        value: &toml::Value,
+        key: &str,
+        found: &mut std::collections::BTreeMap<String, serde_json::Value>,
+    ) {
+        match value {
+            toml::Value::Table(table) => {
+                for (name, inner) in table {
+                    let at = if key.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{key}.{name}")
+                    };
+                    walk(inner, &at, found);
+                }
+            }
+            toml::Value::Array(items)
+                if items.iter().all(toml::Value::is_table) && !items.is_empty() =>
+            {
+                for (index, inner) in items.iter().enumerate() {
+                    walk(inner, &format!("{key}[{index}]"), found);
+                }
+            }
+            leaf => {
+                found.insert(
+                    key.to_owned(),
+                    serde_json::to_value(leaf).unwrap_or(serde_json::Value::Null),
+                );
+            }
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    walk(value, "", &mut found);
+    found
+}
+
+/// Checks a file on its own, as every command does when it loads it. A file that is missing is
+/// fine: it holds no settings.
+pub fn check_file(path: &Path) -> Result<()> {
+    read_value(path).map(|_| ())
 }
 
 /// A file's value, checked on its own.

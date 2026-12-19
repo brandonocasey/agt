@@ -278,6 +278,20 @@ Configuration files live under `$XDG_CONFIG_HOME/agt/` (`~/.config/agt/` when
 
 Unknown keys and invalid values in the TOML files are errors that name the file and the key.
 
+`agt config show` prints every value that either TOML file sets, as the commands see it.
+It prints `{count, settings, files}`, and a setting has `key`, `value` and `file`.
+A key such as `tracker[0].host` names an entry of an array of tables.
+A key that neither file sets has its default and is left out.
+A `push` that the repository file sets below the global one shows the global file.
+A terminal gets one `key = value  (file)` line per setting; `--format json` forces JSON.
+
+`agt config check` validates the global file and the repository file, then the two together.
+It prints `{ok, files}`, and a file has `name`, `path`, `exists`, `ok` and `error`.
+A missing file is valid.
+The `error` names the file and the key, such as an unknown field or a removed key.
+It exits 1 on a problem and 0 when every file is valid.
+Neither command reads a forge or the network.
+
 Environment variables agt reads, or sets for programs it runs:
 
 | Variable | Used by | Meaning | Kind |
