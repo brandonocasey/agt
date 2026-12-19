@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::info::{dir_or_cwd, toplevel};
 use super::{emit, hooks, prepare, steps};
 use crate::core::error::{Error, Result, ctx, fail};
-use crate::core::local::{lock_file, read_json, write_json};
+use crate::core::local::{lock_existing_file, lock_file, read_json, write_json};
 use crate::core::output::Output;
 use crate::core::process::{self, Polled};
 use crate::core::waiting::{Wait, timed_out};
@@ -68,9 +68,14 @@ pub(super) fn running(root: &Path) -> Result<Option<Value>> {
     running_locked(&status_path(root)?)
 }
 
-/// `running` for the status file `status`, waiting for any `spawn` in progress.
+/// `running` for the status file `status`, waiting for any `spawn` in progress. A reader never
+/// creates the lock: with no status file there is nothing to wait for, and with no lock file
+/// that can be opened no `spawn` can be holding it.
 fn running_locked(status: &Path) -> Result<Option<Value>> {
-    let _lock = lock_file(&lock_path(status))?;
+    if !status.exists() {
+        return Ok(None);
+    }
+    let _lock = lock_existing_file(&lock_path(status))?;
     running_at(status)
 }
 
@@ -270,33 +275,5 @@ mod tests {
         )
         .unwrap();
         assert!(running_at(&status).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_reader_in_the_gap_waits_for_the_pid() {
-        let dir = tempfile::tempdir().unwrap();
-        let status = dir.path().join(STATUS_FILE);
-        let lock = lock_file(&lock_path(&status)).unwrap();
-        write_json(
-            &status,
-            &json!({"state": "running", "pid": 0, "log": "x"}),
-            false,
-        )
-        .unwrap();
-        let reader = {
-            let status = status.clone();
-            std::thread::spawn(move || running_locked(&status).unwrap())
-        };
-        clock::sleep(Duration::from_millis(200));
-        let pid = std::process::id();
-        write_json(
-            &status,
-            &json!({"state": "running", "pid": pid, "log": "x"}),
-            false,
-        )
-        .unwrap();
-        drop(lock);
-        let report = reader.join().unwrap().unwrap();
-        assert_eq!(report["pid"], pid);
     }
 }

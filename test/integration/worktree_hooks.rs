@@ -792,3 +792,131 @@ fn trust_remove_prints_a_plan_until_yes() {
     let removed = json(&agt(&env, &env.repo, &["trust", "remove", "--yes"]));
     assert_eq!(removed["removed"], true, "{removed}");
 }
+
+/// A worktree `name` that already exists, with its setup status file and the lock beside it.
+fn worktree_with_status(env: &Env, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let created = json(&agt(env, &env.repo, &["create", name]));
+    let tree = Path::new(created["path"].as_str().unwrap()).to_path_buf();
+    let git_dir = env.git(&[
+        "-C",
+        tree.to_str().unwrap(),
+        "rev-parse",
+        "--absolute-git-dir",
+    ]);
+    (tree, Path::new(git_dir.trim()).join("agt-setup.json"))
+}
+
+fn hold_setup_lock(status: &Path) -> fs::File {
+    let file = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(status.with_extension("flock"))
+        .unwrap();
+    file.lock().unwrap();
+    file
+}
+
+fn write_record(status: &Path, state: &str, pid: u32) {
+    let record = serde_json::json!({"state": state, "pid": pid, "log": null});
+    fs::write(status, record.to_string()).unwrap();
+}
+
+fn read_record(status: &Path) -> Value {
+    serde_json::from_slice(&fs::read(status).unwrap()).unwrap()
+}
+
+#[test]
+fn a_create_in_the_gap_before_the_pid_is_recorded_waits_for_it() {
+    let env = repo();
+    let (_tree, status) = worktree_with_status(&env, "gap");
+    let running = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let running = KillOnDrop(running);
+    let lock = hold_setup_lock(&status);
+    write_record(&status, "running", 0);
+    let mut second = env
+        .bin(&env.repo)
+        .args(["worktree", "create", "gap", "--background", "--prepare"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Gives a reader that ignores the lock time to act on the pid 0 record.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        second.try_wait().unwrap().is_none(),
+        "returned under the lock"
+    );
+    write_record(&status, "running", running.0.id());
+    drop(lock);
+    let output = second.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let value = json(&output);
+    assert_eq!(value["background"]["already_running"], true);
+    assert_eq!(value["background"]["pid"], running.0.id());
+}
+
+/// Kills the child on drop so a failed assertion leaves no process behind.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn the_pid_is_recorded_before_create_background_returns() {
+    let env = repo();
+    let gate = env.path("gate");
+    repo_config(
+        &env,
+        &format!("[worktree.hooks]\ncreate = [\"{}\"]\n", hold_until(&gate)),
+    );
+    let value = json(&agt(&env, &env.repo, &["create", "rec", "--background"]));
+    let status = Path::new(value["background"]["status"].as_str().unwrap()).to_path_buf();
+    let record = read_record(&status);
+    assert_eq!(record["pid"], value["background"]["pid"]);
+    assert_eq!(record["state"], "running");
+    fs::write(&gate, "").unwrap();
+    let tree = value["path"].as_str().unwrap();
+    assert!(
+        agt(&env, &env.repo, &["prepare", "--wait", tree])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn a_finished_setup_is_not_overwritten_by_the_parents_record() {
+    let env = repo();
+    repo_config(&env, "[worktree.hooks]\ncreate = [\"true\"]\n");
+    let value = json(&agt(&env, &env.repo, &["create", "fast", "--background"]));
+    let tree = value["path"].as_str().unwrap();
+    let waited = agt(&env, &env.repo, &["prepare", "--wait", tree]);
+    assert!(waited.status.success(), "{}", waited.stderr_text());
+    let status = Path::new(value["background"]["status"].as_str().unwrap());
+    assert_eq!(read_record(status)["state"], "done");
+}
+
+#[test]
+fn prepare_in_a_read_only_git_dir_without_a_setup_record_takes_no_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let id = std::process::Command::new("id").arg("-u").output().unwrap();
+    if String::from_utf8_lossy(&id.stdout).trim() == "0" {
+        eprintln!("skipped: root ignores directory permissions");
+        return;
+    }
+    let env = repo();
+    let git_dir = env.repo.join(".git");
+    let restore = fs::metadata(&git_dir).unwrap().permissions();
+    fs::set_permissions(&git_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let output = agt(&env, &env.repo, &["prepare"]);
+    fs::set_permissions(&git_dir, restore).unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert!(!git_dir.join("agt-setup.flock").exists());
+}
