@@ -404,7 +404,14 @@ pub const SHAPES: &[Shape] = &[
     ),
     list(&["task list"], "tasks", &[]),
     json(
-        &["issue create", "issue edit", "issue comment", "issue link"],
+        &[
+            "issue create",
+            "issue edit",
+            "issue close",
+            "issue reopen",
+            "issue comment",
+            "issue link",
+        ],
         ISSUE_ROW,
     )
     .with(ISSUE_SHARED),

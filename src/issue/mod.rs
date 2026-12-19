@@ -105,6 +105,10 @@ fn push_queued(
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
+    let cli = Cli {
+        command: cli.command.into_edit(),
+        ..cli
+    };
     let repo = Repo::discover()?;
     let preview = matches!(
         cli.command,
@@ -224,6 +228,9 @@ pub fn run(cli: Cli) -> Result<Output> {
             local::create(&store, &destinations, filter, args)?
         }
         Command::Edit(args) => local::edit(&store, filter, args)?,
+        Command::Close { .. } | Command::Reopen { .. } => {
+            unreachable!("close and reopen run as edit")
+        }
         Command::Delete { key, yes } => local::discard(&store, filter, key, Confirm::new(*yes))?,
         Command::Push { dry_run, force } => push_queued(
             &store,

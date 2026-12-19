@@ -109,6 +109,8 @@ const EXAMPLES: &[(&str, &str)] = &[
         "agt issue create --title 'Login fails' --add-label bug,ui",
     ),
     ("issue edit", "agt issue edit '#12' --state closed"),
+    ("issue close", "agt issue close '#12' --reason not-planned"),
+    ("issue reopen", "agt issue reopen '#12'"),
     ("issue delete", "agt issue delete local-ab12cd"),
     ("issue push", "agt issue push --dry-run"),
     ("cleanup", "agt cleanup --kind reviews,issues"),

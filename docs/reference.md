@@ -2856,6 +2856,8 @@ Queued writes (`<text>` is read from stdin when it is `-`):
 | `comment <key> <text> [--private]` | A comment; `--body <text>` is the same as the positional text. With `--private` it is kept as a note on the issue instead, never queued and never sent. |
 | `create --title T [--body B] [--parent KEY] [--add-label L]... [--add-assignee A]...` | A local issue under a `local-` key. `--tracker` selects a remote destination. `--label` and `--assignee` are accepted for `--add-label` and `--add-assignee`. Label and assignee flags take commas and repeats; see the list rule above. |
 | `edit <key> [--parent KEY\|--remove-parent] [--title T] [--body B] [--state open\|closed [--reason completed\|not-planned]] [--add-label L]... [--remove-label L]... [--add-assignee A]... [--remove-assignee A]...` | Any of these in one change; at least one is required. A reason is GitHub only. GitLab takes one assignee here; removals apply first, so one call can swap it. |
+| `close <key> [--reason completed\|not-planned]` | The same as `edit <key> --state closed`. |
+| `reopen <key>` | The same as `edit <key> --state open`. |
 
 ### Sub-issues
 
