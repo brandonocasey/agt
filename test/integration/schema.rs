@@ -163,6 +163,21 @@ fn rows_are_described_by_their_list() {
 }
 
 #[test]
+fn the_table_matches_the_check_commands() {
+    let env = repo();
+    let ran = env
+        .bin(&env.repo)
+        .args(["check", "run", "--name", "t", "--", "true"])
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(0));
+    let listed = agt(&env, &["check", "list"]);
+    assert_eq!(listed["count"], 1);
+    conforms("check list", &listed);
+    conforms("check status", &agt(&env, &["check", "status"]));
+}
+
+#[test]
 fn an_unknown_command_is_a_usage_error() {
     let env = Env::new().offline();
     let output = env

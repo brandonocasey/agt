@@ -4,6 +4,7 @@
 //! moves nothing) hits. Only a pass is recorded; a dirty work tree always runs and records
 //! nothing. Entries live in the main checkout's `.agt/checks/`, shared by linked worktrees.
 
+mod manage;
 pub mod prune;
 mod run;
 
@@ -51,6 +52,36 @@ enum Command {
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<OsString>,
     },
+    /// List the recorded passes, newest first.
+    List {
+        /// Only passes of this check name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Show at most this many passes.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+    },
+    /// Show whether the current `HEAD` tree has a recorded pass.
+    ///
+    /// Prints the tree, whether the work tree is dirty (a dirty tree always runs), `passed` (a pass
+    /// is recorded and its log still exists) and the passes for the tree.
+    Status {
+        /// Only passes of this check name.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Drop recorded passes: without `--yes` print the plan and change nothing.
+    Clear {
+        /// Only passes of this check name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Only passes recorded for the current `HEAD` tree.
+        #[arg(long)]
+        head: bool,
+        /// Drop them.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// One recorded pass.
@@ -89,11 +120,16 @@ pub fn passed_at(head: &str) -> Result<bool> {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    let Command::Run {
-        name,
-        force,
-        command,
-    } = cli.command;
+    let (name, force, command) = match cli.command {
+        Command::Run {
+            name,
+            force,
+            command,
+        } => (name, force, command),
+        Command::List { name, limit } => return manage::list(name, limit),
+        Command::Status { name } => return manage::status(name),
+        Command::Clear { name, head, yes } => return manage::clear(name, head, yes),
+    };
     if name.trim().is_empty() {
         return usage("--name must not be empty");
     }

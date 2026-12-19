@@ -2599,6 +2599,14 @@ background process that keeps the pipes open cannot hang it; after that agt stop
 `agt cleanup --kind checks` removes entries, and their lock files, that ran 7 days or more ago,
 the retention of the output logs. A hit whose log file no longer exists (for example after `agt cleanup --kind files`) is a miss and the command reruns. A cache entry that cannot be read (also with `--force`) is deleted, so the run records a fresh pass in its place; one written by a newer agt (a higher `version`) is kept and the run is not recorded. Neither an entry that cannot be read or deleted nor a store that cannot be written fails the command: the entry counts as a miss or `recorded` is false, and `warnings` says why.
 
+`agt check list [--name NAME] [--limit N]` prints `{count, checks, warnings}`, newest pass first.
+Each check has `key`, `name`, `tree`, `dir`, `command`, `ran_at`, `duration_ms`, `log` and `log_exists`.
+`agt check status [--name NAME]` prints the `HEAD` `tree`, `dirty`, `passed`, `count` and `checks`.
+`passed` is true when a pass for that tree is recorded and its log still exists.
+`agt check clear [--name NAME] [--head]` prints a plan and changes nothing without `--yes`.
+`--head` limits it to the passes of the current `HEAD` tree.
+With `--yes` it deletes the listed passes and adds `removed` and `busy` (keys whose lock another agt held).
+
 ## Wait
 
 `agt wait [--timeout TIME] [--interval TIME] CONDITION` checks `CONDITION` every `--interval` (5s).

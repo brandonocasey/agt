@@ -456,3 +456,88 @@ fn a_modified_submodule_is_dirty_even_when_git_config_ignores_submodules() {
     assert_eq!(summary["dirty"], true, "{summary}");
     assert_eq!(summary["recorded"], false);
 }
+
+fn manage(env: &Env, args: &[&str]) -> Value {
+    let output = env
+        .bin(&env.repo)
+        .arg("check")
+        .args(args)
+        .output()
+        .expect("agt runs");
+    assert_eq!(output.status.code(), Some(0), "{}", output.stderr_text());
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("stdout is JSON: {error}: {}", output.stdout_text()))
+}
+
+#[test]
+fn list_and_status_show_the_recorded_passes() {
+    let env = setup();
+    run_bump(&env, "test", &[]);
+    check(&env, "lint", &[], &["true"]);
+    let all = manage(&env, &["list"]);
+    assert_eq!(all["count"], 2);
+    let only = manage(&env, &["list", "--name", "lint", "--limit", "1"]);
+    assert_eq!(only["checks"][0]["name"], "lint");
+    assert_eq!(only["count"], 1);
+
+    let status = manage(&env, &["status"]);
+    assert_eq!(
+        (&status["passed"], &status["dirty"]),
+        (&true.into(), &false.into())
+    );
+    assert_eq!(status["count"], 2);
+    let missing = manage(&env, &["status", "--name", "nope"]);
+    assert_eq!(
+        (&missing["passed"], &missing["count"]),
+        (&false.into(), &0.into())
+    );
+
+    env.write("a.txt", "changed\n");
+    env.commit_all("new tree");
+    let moved = manage(&env, &["status"]);
+    assert_eq!(
+        (&moved["passed"], &moved["count"]),
+        (&false.into(), &0.into())
+    );
+    assert_eq!(manage(&env, &["list"])["count"], 2);
+}
+
+#[test]
+fn clear_plans_without_yes_and_drops_only_what_matches() {
+    let env = setup();
+    run_bump(&env, "test", &[]);
+    check(&env, "lint", &[], &["true"]);
+
+    let plan = manage(&env, &["clear", "--name", "lint"]);
+    assert_eq!((&plan["plan"], &plan["count"]), (&true.into(), &1.into()));
+    assert_eq!(manage(&env, &["list"])["count"], 2);
+
+    let done = manage(&env, &["clear", "--name", "lint", "--yes"]);
+    assert_eq!(done["removed"], 1);
+    assert!(done.get("plan").is_none());
+    let left = manage(&env, &["list"]);
+    assert_eq!(
+        (&left["count"], &left["checks"][0]["name"]),
+        (&1.into(), &"test".into())
+    );
+
+    let (_, hit, _) = run_bump(&env, "test", &[]);
+    assert_eq!(hit["cached"], true);
+    manage(&env, &["clear", "--yes"]);
+    assert_eq!(manage(&env, &["list"])["count"], 0);
+    let (_, rerun, _) = run_bump(&env, "test", &[]);
+    assert_eq!(rerun["cached"], false);
+}
+
+#[test]
+fn clear_head_keeps_passes_of_other_trees() {
+    let env = setup();
+    run_bump(&env, "test", &[]);
+    env.write("a.txt", "changed\n");
+    env.commit_all("new tree");
+    run_bump(&env, "test", &[]);
+    assert_eq!(manage(&env, &["list"])["count"], 2);
+    let done = manage(&env, &["clear", "--head", "--yes"]);
+    assert_eq!(done["removed"], 1);
+    assert_eq!(manage(&env, &["list"])["count"], 1);
+}
