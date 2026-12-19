@@ -46,11 +46,12 @@ pub struct Shape {
     pub fields: &'static [Field],
     /// A list command prints `{count, <plural>}`; these are the fields of each row.
     pub rows: Option<(&'static str, &'static [Field])>,
-    /// Fields added to `fields`, for a command whose output extends another's.
+    /// Fields added to `fields`, or to each row of a list, that other commands share.
     pub also: &'static [Field],
 }
 
-const ISSUE_ROW: &[Field] = &[
+/// What an issue has in a list and in `issue show`.
+const ISSUE_SHARED: &[Field] = &[
     ("key", "string"),
     ("tracker", "string"),
     ("number", "number|null"),
@@ -64,27 +65,15 @@ const ISSUE_ROW: &[Field] = &[
     ("author", "string|null"),
     ("url", "string|null"),
     ("updated_at", "string"),
-    ("comments", "number"),
     ("pending", "boolean"),
-    ("conflicts", "number"),
 ];
 
+/// What a list and `issue create` add to [`ISSUE_SHARED`]: counts.
+const ISSUE_ROW: &[Field] = &[("comments", "number"), ("conflicts", "number")];
+
+/// What `issue show` adds to [`ISSUE_SHARED`]: the records themselves.
 const ISSUE_FULL: &[Field] = &[
-    ("key", "string"),
-    ("tracker", "string"),
-    ("number", "number|null"),
-    ("title", "string"),
-    ("parent", "string|null"),
-    ("task", "boolean"),
-    ("state", "string"),
-    ("reason", "string|null"),
-    ("labels", "array"),
-    ("assignees", "array"),
-    ("author", "string|null"),
-    ("url", "string|null"),
-    ("updated_at", "string"),
     ("comments", "array"),
-    ("pending", "boolean"),
     ("conflicts", "array"),
     ("sub_issues", "array"),
     ("body", "string"),
@@ -417,9 +406,10 @@ pub const SHAPES: &[Shape] = &[
     json(
         &["issue create", "issue edit", "issue comment", "issue link"],
         ISSUE_ROW,
-    ),
-    json(&["issue show"], ISSUE_FULL),
-    list(&["issue list"], "issues", ISSUE_ROW),
+    )
+    .with(ISSUE_SHARED),
+    json(&["issue show"], ISSUE_FULL).with(ISSUE_SHARED),
+    list(&["issue list"], "issues", ISSUE_ROW).with(ISSUE_SHARED),
     json(&["issue status"], &[("trackers", "array")]),
     json(
         &["issue delete"],
@@ -668,21 +658,27 @@ const fn list(
 }
 
 impl Shape {
+    /// This shape with the fields `also` shared with another one.
+    const fn with(mut self, also: &'static [Field]) -> Self {
+        self.also = also;
+        self
+    }
+
     /// Every path of the output with its type, rows of a list included as `<plural>.*.<field>`.
     pub fn paths(&self) -> Vec<(String, &'static str)> {
-        let mut paths: Vec<(String, &'static str)> = self
-            .fields
-            .iter()
-            .chain(self.also)
-            .map(|(path, kind)| ((*path).to_owned(), *kind))
-            .collect();
-        if let Some((plural, rows)) = self.rows {
+        let rows = self
+            .rows
+            .map_or((String::new(), self.fields), |(plural, rows)| {
+                (format!("{plural}.*."), rows)
+            });
+        let (prefix, fields) = rows;
+        let mut paths: Vec<(String, &'static str)> = Vec::new();
+        if let Some((plural, _)) = self.rows {
             paths.push(("count".to_owned(), "number"));
             paths.push((plural.to_owned(), "array"));
-            paths.extend(
-                rows.iter()
-                    .map(|(path, kind)| (format!("{plural}.*.{path}"), *kind)),
-            );
+        }
+        for (path, kind) in fields.iter().chain(self.also) {
+            paths.push((format!("{prefix}{path}"), *kind));
         }
         paths
     }

@@ -416,14 +416,11 @@ pub struct Pr {
 
 impl Pr {
     /// The number a forge request names; a forge PR/MR always has one.
-    /// Whether `author` is none or the login that opened this PR/MR.
-    fn is_by(&self, author: Option<&str>) -> bool {
-        author.is_none_or(|login| self.author.eq_ignore_ascii_case(login))
-    }
-
-    /// Whether every one of `labels` is on this PR/MR.
-    fn has_labels(&self, labels: &[String]) -> bool {
-        labels.iter().all(|label| self.labels.contains(label))
+    /// Whether `author` is none or the login that opened this PR/MR, and every one of `labels`
+    /// is on it.
+    fn matches(&self, author: Option<&str>, labels: &[String]) -> bool {
+        let by = author.is_none_or(|login| self.author.eq_ignore_ascii_case(login));
+        by && labels.iter().all(|label| self.labels.contains(label))
     }
 
     fn forge_number(&self) -> u64 {
@@ -588,7 +585,7 @@ fn execute(
             })?;
             let rows = found
                 .iter()
-                .filter(|pr| pr.is_by(author.as_deref()) && pr.has_labels(&label))
+                .filter(|pr| pr.matches(author.as_deref(), &label))
                 .take(limit as usize)
                 .map(Pr::json)
                 .collect();
