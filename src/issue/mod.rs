@@ -18,6 +18,17 @@ mod view;
 pub use cli::Cli;
 pub use fixes::close_fixed;
 
+/// The key of every stored issue, read without any sync.
+pub fn keys() -> Result<Vec<String>> {
+    let store = Store::inspect_repo(Namespace::Issues, &Repo::discover()?)?;
+    let found = view::all(&store, None)?;
+    Ok(found
+        .into_iter()
+        .flat_map(|(_, issues)| issues)
+        .map(|issue| issue.key)
+        .collect())
+}
+
 use cli::Command;
 
 use crate::core::config::{Config, Mode};

@@ -368,3 +368,23 @@ pub fn delete(target: &Target, confirm: Confirm) -> Result<Output> {
     }
     Ok(Output::Json(confirm.report(shown, done, "delete the task")))
 }
+
+/// The id of every task record, sorted.
+pub fn ids() -> Result<Vec<String>> {
+    let root = files::root()?;
+    let Ok(entries) = fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".json")
+                .filter(|id| is_id(id))
+                .map(str::to_owned)
+        })
+        .collect();
+    ids.sort();
+    Ok(ids)
+}

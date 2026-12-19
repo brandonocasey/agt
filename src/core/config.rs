@@ -832,6 +832,24 @@ fn auto_pull_advice(value: &toml::Value) -> &'static str {
     }
 }
 
+/// Every removed key the file at `path` still sets, with what replaces it; empty when the file
+/// is missing or does not parse.
+pub fn removed_keys(path: &Path) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = toml::from_str::<toml::Value>(&text) else {
+        return Vec::new();
+    };
+    REMOVED_KEYS
+        .iter()
+        .filter_map(|(table, key, name, advice)| {
+            let old = value.get(table)?.get(key)?;
+            Some(((*name).to_owned(), advice(old).to_owned()))
+        })
+        .collect()
+}
+
 fn check_removed_keys(value: &toml::Value, path: &Path) -> Result<()> {
     for (table, key, name, advice) in REMOVED_KEYS {
         if let Some(old) = value.get(table).and_then(|table| table.get(key)) {

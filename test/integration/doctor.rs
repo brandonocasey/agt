@@ -563,3 +563,138 @@ fn a_signal_to_doctor_kills_every_probe_still_waiting() {
         });
     }
 }
+
+/// `agt doctor --json` with `args`, `SHELL` set to `shell`, in the isolated environment.
+fn fix(env: &Env, shell: &str, args: &[&str]) -> (Option<i32>, Value) {
+    let output = env
+        .bin(&env.repo)
+        .env("AGT_MISE_BIN", env.path("mise"))
+        .env("SHELL", shell)
+        .arg("doctor")
+        .args(args)
+        .arg("--json")
+        .output()
+        .expect("agt runs");
+    let report = serde_json::from_slice(&output.stdout).expect("JSON report");
+    (output.status.code(), report)
+}
+
+#[test]
+fn fix_plans_without_yes_and_changes_nothing() {
+    let env = setup("0.0.1");
+    let global = env.path("gitignore");
+    std::fs::write(&global, ".worktrees/\n").unwrap();
+    env.git(&[
+        "config",
+        "--global",
+        "core.excludesFile",
+        &global.to_string_lossy(),
+    ]);
+    let fish = env.path("config/fish/completions/agt.fish");
+    for flags in [&["--fix"][..], &["--fix", "--dry-run"]] {
+        let (_, report) = fix(&env, "/usr/bin/fish", flags);
+        assert_eq!(report["plan"], true, "{report}");
+        assert!(report["next"].as_str().unwrap().contains("--yes"));
+        let planned: Vec<&str> = report["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fix| fix["check"].as_str().unwrap())
+            .collect();
+        assert_eq!(planned, ["git ignore", "shell completion"], "{report}");
+        assert!(report["fixes"][0].get("done").is_none());
+    }
+    assert_eq!(std::fs::read_to_string(&global).unwrap(), ".worktrees/\n");
+    assert!(!fish.exists());
+}
+
+#[test]
+fn fix_yes_adds_the_ignore_lines_and_writes_the_fish_script_once() {
+    let env = setup("0.0.1");
+    let global = env.path("gitignore");
+    std::fs::write(&global, ".worktrees/").unwrap();
+    env.git(&[
+        "config",
+        "--global",
+        "core.excludesFile",
+        &global.to_string_lossy(),
+    ]);
+    let fish = env.path("config/fish/completions/agt.fish");
+
+    let (_, report) = fix(&env, "/usr/bin/fish", &["--fix", "--yes"]);
+    assert!(report.get("plan").is_none(), "{report}");
+    assert_eq!(report["fixes"][0]["done"], true, "{report}");
+    assert_eq!(report["fixes"][1]["done"], true, "{report}");
+    let ignore = std::fs::read_to_string(&global).unwrap();
+    assert_eq!(ignore, ".worktrees/\n/.agt/\n/.cache/agents/scratch/\n");
+    assert!(
+        std::fs::read_to_string(&fish)
+            .unwrap()
+            .contains("__agt_live_at")
+    );
+    // The rows are read again after the fixes.
+    assert_eq!(row(&report, "git ignore")["status"], "ok", "{report}");
+    assert_eq!(row(&report, "shell completion")["status"], "ok", "{report}");
+
+    let (_, again) = fix(&env, "/usr/bin/fish", &["--fix", "--yes"]);
+    assert_eq!(again["fixes"].as_array().unwrap().len(), 0, "{again}");
+    assert_eq!(std::fs::read_to_string(&global).unwrap(), ignore);
+}
+
+#[test]
+fn a_completion_script_the_user_wrote_is_not_replaced_and_zsh_gets_a_hint_only() {
+    let env = setup("0.0.1");
+    let fish = env.path("config/fish/completions/agt.fish");
+    std::fs::create_dir_all(fish.parent().unwrap()).unwrap();
+    std::fs::write(&fish, "# mine\n").unwrap();
+    let (_, report) = fix(&env, "/usr/bin/fish", &["--fix", "--yes"]);
+    assert_eq!(row(&report, "shell completion")["status"], "ok", "{report}");
+    assert_eq!(std::fs::read_to_string(&fish).unwrap(), "# mine\n");
+
+    let (_, zsh) = fix(&env, "/bin/zsh", &["--fix"]);
+    let completion = row(&zsh, "shell completion");
+    assert_eq!(completion["status"], "warn", "{zsh}");
+    assert!(
+        completion["fix"]
+            .as_str()
+            .unwrap()
+            .contains("source <(agt completions zsh)")
+    );
+    assert!(
+        zsh["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["check"] != "shell completion")
+    );
+    std::fs::write(env.path("home/.zshrc"), "source <(agt completions zsh)\n").unwrap();
+    let (_, loaded) = fix(&env, "/bin/zsh", &[]);
+    assert_eq!(row(&loaded, "shell completion")["status"], "ok", "{loaded}");
+}
+
+#[test]
+fn old_config_keys_get_one_row_that_lists_them_all() {
+    let env = setup("0.0.1");
+    env.write_config("[forge]\npost = true\n[sync]\nauto_pull = true\n");
+    let (_, report) = doctor(&env);
+    let old = row(&report, "old keys in global config");
+    assert_eq!(old["status"], "warn", "{report}");
+    assert_eq!(old["detail"], "[forge] post, [sync] auto_pull");
+    assert!(
+        old["fix"]
+            .as_str()
+            .unwrap()
+            .contains("[sync] pull = \"auto\"")
+    );
+}
+
+#[test]
+fn fix_needs_yes_only_with_fix() {
+    let env = setup("0.0.1");
+    let output = env
+        .bin(&env.repo)
+        .args(["doctor", "--yes"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}

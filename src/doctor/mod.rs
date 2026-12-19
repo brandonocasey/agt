@@ -1,14 +1,19 @@
-//! `agt doctor`: a read-only report of whether this host and repository are set up for agt.
-//! It never writes, never reads credentials (forge logins are only `auth status` exit codes and
+//! `agt doctor`: a report of whether this host and repository are set up for agt. It writes only
+//! with `--fix --yes` (see [`fixes`]), never reads credentials (forge logins are only `auth status` exit codes and
 //! the account name they print), and bounds every subprocess with one overall deadline.
 
 mod checks;
+mod completion;
+mod fixes;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Args;
+use clap_complete::Shell;
 use serde_json::json;
 
+use self::fixes::Fix;
 use crate::core::error::Result;
 use crate::core::output::{self, Output};
 use crate::forge::transport::{clear_deadline, set_deadline};
@@ -23,7 +28,19 @@ const BUDGET: Duration = Duration::from_secs(30);
 /// and, inside a repository, origin, the default branch. Each failed check
 /// prints a fix hint. Exit status: 0 all ok or only warnings, 1 any check failed.
 #[derive(Args)]
-pub struct Cli {}
+pub struct Cli {
+    /// Make the changes the checks can: add the missing git ignore lines to the global git ignore
+    /// and write the bash or fish completion script where the shell loads it. Without `--yes`,
+    /// print what it would do and change nothing.
+    #[arg(long)]
+    fix: bool,
+    /// Make the changes `--fix` lists.
+    #[arg(long, requires = "fix")]
+    yes: bool,
+    /// Same as `--fix` without `--yes`: print the plan.
+    #[arg(long, requires = "fix", conflicts_with = "yes")]
+    dry_run: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
@@ -47,6 +64,8 @@ pub struct Row {
     pub status: Status,
     pub detail: String,
     pub fix: Option<String>,
+    /// What `--fix` does for this row, when it can.
+    action: Option<Fix>,
 }
 
 impl Row {
@@ -68,7 +87,13 @@ impl Row {
             status,
             detail: detail.into(),
             fix,
+            action: None,
         }
+    }
+
+    fn with_action(mut self, action: Fix) -> Self {
+        self.action = Some(action);
+        self
     }
 }
 
@@ -89,10 +114,8 @@ fn table(rows: &[Row]) -> String {
     text
 }
 
-pub fn run(_cli: Cli) -> Result<Output> {
-    set_deadline(BUDGET);
-    let rows = checks::all();
-    clear_deadline();
+/// The report of the checks, and of the fixes when `--fix` was given.
+fn report(rows: &[Row], fixes: Option<&[FixReport]>) -> Output {
     let worst = rows
         .iter()
         .map(|row| row.status)
@@ -110,12 +133,103 @@ pub fn run(_cli: Cli) -> Result<Output> {
                 })
             })
             .collect();
-        Output::Json(json!({ "status": worst.name(), "checks": rows }))
+        let mut report = json!({ "status": worst.name(), "checks": rows });
+        if let Some(fixes) = fixes {
+            report["fixes"] = json!(fixes.iter().map(FixReport::json).collect::<Vec<_>>());
+        }
+        Output::Json(report)
     } else {
-        Output::Text(table(&rows))
+        let mut text = table(rows);
+        for fix in fixes.unwrap_or_default() {
+            text.push_str(&fix.line());
+        }
+        Output::Text(text)
     };
-    Ok(output.exiting(match worst {
+    output.exiting(match worst {
         Status::Ok | Status::Warn => 0,
         Status::Fail => 1,
-    }))
+    })
+}
+
+/// One fix, planned or applied.
+struct FixReport {
+    check: String,
+    action: String,
+    path: PathBuf,
+    /// `None` for a plan, else whether the change was made.
+    done: Option<std::result::Result<(), String>>,
+}
+
+impl FixReport {
+    fn json(&self) -> serde_json::Value {
+        let mut found = json!({ "check": self.check, "action": self.action, "path": self.path });
+        match &self.done {
+            Some(Ok(())) => found["done"] = json!(true),
+            Some(Err(error)) => {
+                found["done"] = json!(false);
+                found["error"] = json!(error);
+            }
+            None => {}
+        }
+        found
+    }
+
+    fn line(&self) -> String {
+        match &self.done {
+            None => format!("would: {}\n", self.action),
+            Some(Ok(())) => format!("fixed: {}\n", self.action),
+            Some(Err(error)) => format!("failed: {}: {error}\n", self.action),
+        }
+    }
+}
+
+fn checked() -> Vec<Row> {
+    set_deadline(BUDGET);
+    let rows = checks::all();
+    clear_deadline();
+    rows
+}
+
+/// `script` makes the completion script of a shell for the fix that writes one.
+pub fn run(cli: Cli, script: &dyn Fn(Shell) -> Result<String>) -> Result<Output> {
+    let mut rows = checked();
+    if !cli.fix {
+        return Ok(report(&rows, None));
+    }
+    let mut fixes: Vec<FixReport> = rows
+        .iter()
+        .filter_map(|row| {
+            let action = row.action.as_ref()?;
+            Some(FixReport {
+                check: row.name.clone(),
+                action: action.describe(),
+                path: action.path().to_path_buf(),
+                done: None,
+            })
+        })
+        .collect();
+    if cli.yes {
+        // Each fix is tried even when an earlier one failed; the checks then run again.
+        let planned: Vec<&Fix> = rows.iter().filter_map(|row| row.action.as_ref()).collect();
+        for (fix, done) in planned.iter().zip(&mut fixes) {
+            done.done = Some(fix.apply(script).map_err(|error| error.message));
+        }
+        rows = checked();
+        return Ok(report(&rows, Some(&fixes)));
+    }
+    let output = report(&rows, Some(&fixes));
+    Ok(plan_of(output))
+}
+
+/// Marks a doctor report as a plan: nothing was changed, and `--yes` would apply the fixes.
+fn plan_of(output: Output) -> Output {
+    match output {
+        Output::Json(report) => Output::Json(output::plan(report, "apply these fixes")),
+        Output::Report(inner, code) => Output::Report(Box::new(plan_of(*inner)), code),
+        Output::Text(mut text) => {
+            text.push_str("pass --yes to apply these fixes\n");
+            Output::Text(text)
+        }
+        other => other,
+    }
 }

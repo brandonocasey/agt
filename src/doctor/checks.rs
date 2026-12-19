@@ -18,6 +18,7 @@ use crate::git::Repo;
 use crate::store::model::Forge;
 
 use super::Row;
+use super::fixes::Fix;
 
 /// `git merge-tree --write-tree` arrived in this git version.
 const MIN_GIT: [u64; 2] = [2, 38];
@@ -68,6 +69,7 @@ pub fn all() -> Vec<Row> {
     rows.push(version);
     rows.push(ignore);
     rows.extend(state);
+    rows.extend(super::completion::row());
     if let Some(error) = unreadable {
         rows.push(Row::warn(
             "repository",
@@ -426,14 +428,23 @@ fn git_ignore(repo: Option<&Repo>) -> Row {
             ),
         );
     }
-    let target = file.map_or("your global git ignore".into(), |path| {
-        path.display().to_string()
-    });
-    Row::warn(
+    let target = file
+        .as_ref()
+        .map_or("your global git ignore".into(), |path| {
+            path.display().to_string()
+        });
+    let row = Row::warn(
         "git ignore",
         format!("not ignored: {}", missing.join(", ")),
         format!("printf '{}\\n' >> {target}", missing.join("\\n")),
-    )
+    );
+    match file {
+        Some(path) => row.with_action(Fix::AppendLines {
+            path,
+            lines: missing.iter().map(|line| (*line).to_owned()).collect(),
+        }),
+        None => row,
+    }
 }
 
 /// A directory agt writes to: ok when it is writable, or absent with a writable parent that
@@ -483,6 +494,7 @@ fn state_and_config(repo: Option<&Repo>) -> Vec<Row> {
         &global,
         Config::load_from(&global),
     ));
+    rows.extend(old_keys_row("global config", &global));
     if let Some(repo) = repo
         && let Ok(main) = repo.main_checkout_root()
     {
@@ -490,9 +502,32 @@ fn state_and_config(repo: Option<&Repo>) -> Vec<Row> {
         if local.is_file() {
             // The file alone: loading it with the global one would repeat the global file's error.
             rows.push(config_row("repo config", &local, Config::load_from(&local)));
+            rows.extend(old_keys_row("repo config", &local));
         }
     }
     rows
+}
+
+/// Every removed key of the config file at `path`, with what replaces it; the config row above
+/// names only the first one the loader meets.
+fn old_keys_row(name: &str, path: &Path) -> Option<Row> {
+    let found = config::removed_keys(path);
+    if found.is_empty() {
+        return None;
+    }
+    Some(Row::warn(
+        &format!("old keys in {name}"),
+        found
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        found
+            .iter()
+            .map(|(key, advice)| format!("{key}: {advice}"))
+            .collect::<Vec<_>>()
+            .join("; "),
+    ))
 }
 
 fn config_row(name: &str, path: &Path, loaded: crate::core::error::Result<Config>) -> Row {

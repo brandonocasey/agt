@@ -11,11 +11,11 @@ use crate::review::cli::{
     AuthorArgs, Cli, Command, FindingAction, PassAction, PublishScope, ReportArgs, RunAction,
     Selection, StartArgs, StatusArgs, StatusCli, SyncArgs, SyncFirst,
 };
-use crate::store::Store;
 use crate::store::model::{
     KilledFinding, Pass, PassKind, QaRun, Reveal, Run, Severity, Target, TargetKind, Thread,
     ThreadType,
 };
+use crate::store::{Namespace, Store};
 
 mod approve;
 mod auto;
@@ -41,6 +41,18 @@ use self::approve::approve;
 use self::edit::{delete, edit};
 use self::findings::{comment, finding_kill, reply, resolve};
 pub use self::gate::branch_review;
+
+/// The key of every stored review target of this repository, read without writing.
+pub fn target_keys() -> Result<Vec<String>> {
+    let repo = Repo::discover()?;
+    let store = Store::inspect_repo(Namespace::Reviews, &repo)?;
+    let dir = store.repo_dir(&repo.repo_key()?)?;
+    Ok(store
+        .targets(&dir)?
+        .into_iter()
+        .map(|target| target.key)
+        .collect())
+}
 pub use self::qa::run_qa;
 use self::report::{Section, Shown};
 use self::run::{PassMeta, pass_abort, pass_dry_run, pass_end, pass_start, run_end, run_start};

@@ -6,3 +6,5 @@ mod files;
 pub mod prune;
 mod records;
 mod text;
+
+pub use records::ids;

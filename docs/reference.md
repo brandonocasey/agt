@@ -2656,6 +2656,13 @@ network. An unknown shell exits 2 with the accepted names. Load it from the shel
 for example `source <(agt completions zsh)` in zsh. Or write it where the shell looks for
 completions. Regenerate it after upgrading agt.
 
+The `bash`, `zsh` and `fish` scripts also complete live values.
+`agt completions --list KIND` prints them, one per line: `branches`, `worktrees` (linked worktree branches), `issues`, `tasks`, `backups` or `targets` (stored review targets).
+It reads local state only and makes no forge call.
+The scripts use it for the first argument of `branch check`, `worktree prepare|port|delete|trust|restore`, `worktree backups show|delete`, `issue show|edit|close|reopen|comment|link|delete` and `task show|edit|delete`.
+They also use it for the value of `--target` on `review`, `qa` and `status`.
+A flag or its value typed before that argument counts as a word, so complete the argument first.
+
 ## Schema
 
 `agt schema [COMMAND]` prints the JSON shape that a command prints, so a script need not guess `--pick` paths.
@@ -2676,7 +2683,7 @@ Fields that vary by case, such as the nested objects of a review thread, list on
 
 `agt doctor [--format json|table]` reports whether this host and repository are set up for agt, one row per
 check (name, `ok`/`warn`/`fail`, detail, fix hint), as a table at a terminal or, piped and with `--json`,
-`{"status", "checks": [...]}`. It is read-only: it writes nothing, reads no credentials (a forge
+`{"status", "checks": [...]}`. It writes nothing without `--fix --yes`, reads no credentials (a forge
 login is only the exit status and account name of `gh auth status` / `glab auth status`, or the account `tea logins list` names) and
 makes no forge write. Checks: `git` (>= 2.38), `gh`, `glab`, `tea` (>= 0.13.0, the first with `tea api -d`, which agt needs for request bodies; older is a warning), `mise` and their versions; the
 login for the origin forge (a fail when missing) and for the other installed forge CLIs (a
@@ -2691,10 +2698,23 @@ Patterns are compared literally, with no globs.
 A line with no slash but a trailing one matches a name at any depth.
 A line with another slash matches from the root.
 A trailing slash limits a line to directories.
+A `shell completion` row warns when the login shell (`$SHELL`) loads no completions.
+The row is ok when the bash or fish completion file exists or a bash or zsh startup file contains `agt completions`.
+An `old keys in global config` or `repo config` row warns and lists every removed config key the file still sets.
+The config row beside it fails and names only the first.
 The scratch-ignore and mise-pin checks are agt conventions, not requirements of git or
 mise: a missing `/.cache/agents/scratch/` ignore is a warning, and the version is compared only
 when mise pins `github:brandonocasey/agt` (no pin is ok). All subprocesses share a
 30-second budget. Exit status: 0 all ok or only warnings, 1 any fail.
+
+`agt doctor --fix` prints what it would change and changes nothing; `--dry-run` says the same.
+`--fix --yes` makes the changes, then runs the checks again.
+It changes only two things.
+It adds the missing lines to the global git ignore (`core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore`), appending to the file.
+It writes the bash or fish completion script, for the shell in `$SHELL`, to `$XDG_DATA_HOME/bash-completion/completions/agt` or `$XDG_CONFIG_HOME/fish/completions/agt.fish`.
+An existing completion file is never replaced, and zsh gets a hint only.
+The report adds `fixes`, each with `check`, `action` and `path`, plus `done` (and `error`) once applied.
+A plan also has `plan: true` and `next`.
 
 ## Issues
 

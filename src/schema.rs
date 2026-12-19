@@ -557,6 +557,9 @@ pub const SHAPES: &[Shape] = &[
             ("checks.*.status", "string"),
             ("checks.*.detail", "string"),
             ("checks.*.fix", "string|null"),
+            ("fixes?", "array"),
+            ("plan?", "boolean"),
+            ("next?", "string"),
         ],
     ),
     list(

@@ -179,7 +179,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "agt worktree backups delete a1b2c3d4 --yes",
     ),
     ("secrets", "agt secrets --staged"),
-    ("doctor", "agt doctor"),
+    ("doctor", "agt doctor --fix"),
     ("wait", "agt wait --exists out/done --timeout 120"),
     ("completions", "source <(agt completions zsh)"),
 ];

@@ -8,7 +8,7 @@ use crate::check;
 use crate::ci;
 use crate::cleanup;
 use crate::config;
-use crate::core::error::{Result, ctx};
+use crate::core::error::{Result, ctx, usage};
 use crate::core::help;
 use crate::core::output::{self, Format, Output, pick};
 use crate::core::shape;
@@ -23,6 +23,7 @@ use crate::task;
 use crate::wait;
 use crate::worktree;
 
+mod complete;
 mod status;
 
 /// Tools for coding agents.
@@ -100,7 +101,11 @@ enum Command {
     /// `source <(agt completions zsh)` in zsh.
     Completions {
         /// The shell to generate the script for.
-        shell: Shell,
+        #[arg(required_unless_present = "list", conflicts_with = "list")]
+        shell: Option<Shell>,
+        /// Print the live values the script completes, one per line, instead of a script.
+        #[arg(long, value_enum)]
+        list: Option<complete::Kind>,
     },
 }
 
@@ -162,13 +167,26 @@ fn shaped(output: Output) -> Output {
     }
 }
 
-/// The completion script of every command `agt` has, for `shell`.
-fn completions(shell: Shell) -> Result<Output> {
+/// The completion script of every command `agt` has, for `shell`, with the live-value hooks.
+fn completion_script(shell: Shell) -> Result<String> {
     let mut script = Vec::new();
     clap_complete::generate(shell, &mut command(), "agt", &mut script);
-    Ok(Output::Text(
-        String::from_utf8(script).map_err(ctx("read the completion script"))?,
-    ))
+    let mut text = String::from_utf8(script).map_err(ctx("read the completion script"))?;
+    text.push_str(&complete::wrapper(shell));
+    Ok(text)
+}
+
+fn completions(shell: Option<Shell>, list: Option<complete::Kind>) -> Result<Output> {
+    if let Some(kind) = list {
+        let values = kind.values()?;
+        return Ok(Output::Text(
+            values.iter().map(|value| format!("{value}\n")).collect(),
+        ));
+    }
+    let Some(shell) = shell else {
+        return usage("completions needs a shell or --list");
+    };
+    completion_script(shell).map(Output::Text)
 }
 
 fn dispatch(command: Command) -> Result<Output> {
@@ -201,11 +219,11 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Ps(args) => sessions::live::run(args),
         Command::Worktree(args) => worktree::run(args),
         Command::Secrets(args) => secrets::run(args),
-        Command::Doctor(args) => doctor::run(args),
+        Command::Doctor(args) => doctor::run(args, &completion_script),
         Command::Config(args) => config::run(args),
         Command::Schema(args) => schema::run(args),
         Command::Wait(args) => wait::run(args),
-        Command::Completions { shell } => completions(shell),
+        Command::Completions { shell, list } => completions(shell, list),
     }
 }
 

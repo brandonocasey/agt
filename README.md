@@ -100,9 +100,9 @@ Output formats, error lines and exit statuses: [Output and errors](docs/referenc
 - `agt config show` prints each setting and the file it came from; `agt config check` validates both config files.
 - `agt status` shows review and QA state, and for the branch its PR/MR, checks, pushed and landable state.
 - `agt schema <command>` prints the JSON fields and types a command prints.
-- `agt doctor` checks host tools and repository setup, with hints for problems it finds.
+- `agt doctor` checks host tools and repository setup, with hints for problems it finds. `agt doctor --fix --yes` applies the safe ones.
 - `agt check run` skips a test or lint command that already passed on the same git tree, recording a pass only if the code did not change during the run. `agt check list`, `check status` and `check clear` (with `--yes`) show and drop the recorded passes.
-- `agt completions <bash|zsh|fish|elvish|powershell>` prints a shell completion script for every command and flag.
+- `agt completions <bash|zsh|fish|elvish|powershell>` prints a shell completion script for every command and flag. It also completes live branches, worktrees, issue keys, task ids, backup ids and review targets (`agt completions --list KIND` prints them).
 - `agt wait` waits up to a timeout for one condition:
   - a path exists, or a file is non-empty or matches a regex
   - a process is gone, or no running process of this user matches a command-line regex

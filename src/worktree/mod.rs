@@ -4,6 +4,7 @@
 
 mod archive;
 mod backup;
+pub use backup::ids as backup_ids;
 pub mod cleanup;
 mod copy;
 mod create;
