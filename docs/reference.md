@@ -31,7 +31,8 @@ A `v*` tag publishes release archives through the [release workflow](../.github/
 ## Output and errors
 
 Piped output is compact JSON for each command with a JSON form.
-A terminal gets the table where a command has one, and indented JSON otherwise.
+A terminal gets a table or text from `doctor`, `secrets`, `ps`, `sessions report`, `status`, `review status` and `qa status`.
+Other commands print indented JSON, including `review list` and `qa list` unless you pass `--format table` or `text`.
 `wait`, `cleanup count`, `ci log`, `completions` and `worktree port --env` print text even when piped.
 `--format json|table|text` forces the form, and `--json` is the same as `--format json`.
 Both go before or after the subcommand.
@@ -123,21 +124,33 @@ Nothing changes without `--yes`.
 This holds for `review delete`, `qa delete`, `review pass abort`, `review finding kill`, `issue delete`, `worktree trust remove`, `worktree delete`, `worktree backups delete` and `cleanup`.
 `review delete` kept `--force` as a hidden alias of `--yes`.
 
-A command that writes to a forge takes `--dry-run`.
+A command that sends a request to a forge takes `--dry-run`.
 It prints the requests it would send and sends nothing.
 The output is `{"dry_run": true, "writes": [{"call", "input"}]}`, the shape of `review publish --dry-run`.
 `call` is the `gh`, `glab` or `tea` argument list.
+The three sync commands nest their writes instead.
+
 Reads still run, so a dry run needs a login and a network.
 Checks that a send would make still apply, and a refusal exits 6 as it would without the flag.
 A tracker whose `push` is `off` may still be previewed.
+
 The commands are `pr create`, `pr edit`, `pr upload`, `pr merge`, `pr auto-merge`, `ci retry`, `issue sync`, `review sync` and `qa sync`.
 Add `--dry-run` to `review publish`, `qa publish`, `issue push` and `review pass start` as before.
 `pr --local` takes no `--dry-run`; it sends no request.
+`issue create`, `issue edit`, `issue comment` and the publish at the end of a run take none.
+They only queue local changes.
+
 A forge may need a reply to go on, so a dry run lists the requests up to the first one that does.
 `pr auto-merge` records no paused method during a dry run.
 
 `issue sync --dry-run` and `review sync --dry-run` pull nothing and write no local record.
 They print what the push half would send, as `issue push --dry-run` and `review publish --dry-run` do.
+
+`issue sync --dry-run` prints `{"dry_run": true, "push": {"dry_run": true, "trackers": [...]}}`.
+Each tracker holds `tracker` and `writes`, and each write has `issue`, `kind`, `args` and `body`.
+
+`review sync --dry-run` and `qa sync --dry-run` print `{"dry_run": true, "synced": [], "push": {"published": [...], "kept_local": false}}`.
+Each `published` entry is the `review publish --dry-run` output for one target.
 
 ### Exit status
 

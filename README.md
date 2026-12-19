@@ -37,7 +37,8 @@ Threads support file locations, replies, questions, and resolutions.
 You can edit or delete your own comments.
 Use `agt review edit|delete` or `agt qa edit|delete`.
 `delete` prints a plan until you pass `--yes`; `--force` is a hidden alias.
-Every destructive command does the same, and every forge write takes `--dry-run`.
+Every destructive command does the same.
+Commands that send a request to a forge take `--dry-run`.
 [Confirm and preview](docs/reference.md#confirm-and-preview) lists them.
 `publish` sends the change for a posted one.
 Imported comments and ones being posted are refused.

@@ -226,6 +226,7 @@ const FORMAT_AWARE: &[&str] = &[
     "review status",
     "review list",
     "qa status",
+    "qa list",
 ];
 
 /// `command` with an example and exit codes on every leaf, and the unused global flags hidden.
