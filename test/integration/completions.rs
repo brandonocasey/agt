@@ -1,6 +1,8 @@
 //! `agt completions <shell>` prints a script for each shell, from anywhere. An unknown shell gets
 //! clap's error.
 
+use std::process::Command;
+
 use crate::support::{Env, OutputText};
 
 #[test]
@@ -134,6 +136,142 @@ complete_words agt branch check --
     // Past the first value, and on a flag, the clap script answers.
     assert!(!lines[2].contains("t1"), "{lines:?}");
     assert!(lines[3].contains("--checks"), "{lines:?}");
+}
+
+/// What the bash script offers for `words` (the last is the word being completed), one per line,
+/// run by `bash` in the repository of `env`.
+fn bash_offers(env: &Env, bash: &str, words: &[&str]) -> Vec<String> {
+    let script = r#"
+agt() { "$AGT_TEST_BIN" "$@"; }
+eval "$(agt completions bash)" || exit 9
+COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); COMPREPLY=()
+_agt_live agt
+printf '%s\n' "${COMPREPLY[@]}"
+"#;
+    let output = env
+        .command(bash, &env.repo)
+        .env("AGT_TEST_BIN", crate::support::BIN)
+        .args(["-c", script, "agt-complete"])
+        .args(words)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", output.stderr_text());
+    assert_eq!(output.stderr_text(), "");
+    output.stdout_text().lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn bash_completion_never_runs_a_branch_name() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("init");
+    let hostile = "a$(touch${IFS}PWNED)b";
+    env.git(&["branch", hostile]);
+    let offered = bash_offers(&env, "bash", &["agt", "branch", "check", "a"]);
+    assert_eq!(offered, [hostile]);
+    assert!(!env.repo.join("PWNED").exists(), "TAB ran the branch name");
+}
+
+#[test]
+fn bash_completion_finds_review_targets_for_review_qa_and_status() {
+    let env = Env::with_branch();
+    env.write("a.txt", "changed\n");
+    env.commit_all("change");
+    let started = env.run_stdin(
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        r#"[{"model":"m","harness":"codex"}]"#,
+    );
+    assert!(started["run"].is_string(), "{started}");
+    let targets = list(&env, "targets");
+    assert!(!targets.is_empty());
+    for command in ["review", "qa", "status"] {
+        let offered = bash_offers(&env, "bash", &["agt", command, "--target", ""]);
+        assert_eq!(offered, targets, "{command}");
+    }
+}
+
+#[test]
+fn bash_completion_of_worktree_trust_offers_subcommands_and_branches() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("init");
+    env.git(&["branch", "lister"]);
+    let linked = env.path("trees/wt");
+    env.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "wt",
+        &linked.to_string_lossy(),
+    ]);
+    let offered = bash_offers(&env, "bash", &["agt", "worktree", "trust", ""]);
+    assert_eq!(offered, ["list", "remove", "wt"]);
+    let offered = bash_offers(&env, "bash", &["agt", "worktree", "trust", "l"]);
+    assert_eq!(offered, ["list"]);
+}
+
+#[test]
+fn the_bash_script_loads_under_the_system_bash() {
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("init");
+    // /bin/bash is 3.2 on macOS, where `complete -o nosort` is an invalid option.
+    let offered = bash_offers(&env, "/bin/bash", &["agt", "branch", "check", "m"]);
+    assert_eq!(offered, ["main"]);
+}
+
+#[test]
+fn the_zsh_script_finds_live_values() {
+    if Command::new("zsh").arg("--version").output().is_err() {
+        eprintln!("skipped: zsh is not installed");
+        return;
+    }
+    let env = Env::new();
+    env.write("a.txt", "a\n");
+    env.commit_all("init");
+    env.git(&["branch", "feat/x"]);
+    let linked = env.path("trees/wt");
+    env.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "wt",
+        &linked.to_string_lossy(),
+    ]);
+    // `compadd` and `_agt` are stubs: the function runs outside zle, with `agt` found on PATH.
+    let script = r#"
+compdef() { :; }
+compadd() { shift; print -rl -- "${(P)1[@]}"; }
+_agt() { print "clap"; }
+eval "$(agt completions zsh)"
+words=("$@"); CURRENT=$#
+_agt_live
+"#;
+    for (words, expected) in [
+        (vec!["agt", "branch", "check", "fe"], "feat/x"),
+        (vec!["agt", "worktree", "trust", ""], "list"),
+        (vec!["agt", "worktree", "trust", ""], "wt"),
+    ] {
+        let bin = std::path::Path::new(crate::support::BIN).parent().unwrap();
+        let output = env
+            .command("zsh", &env.repo)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .args(["-f", "-c", script, "zsh-complete"])
+            .args(&words)
+            .output()
+            .unwrap();
+        let offered = output.stdout_text();
+        assert!(
+            offered.lines().any(|line| line == expected),
+            "{words:?}: {offered} {}",
+            output.stderr_text()
+        );
+    }
 }
 
 #[test]

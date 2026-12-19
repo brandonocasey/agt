@@ -57,11 +57,13 @@ impl Kind {
 }
 
 /// Where a completion is hooked: the first positional of the command `path`, or the value of
-/// `flag` on any command that starts with `path`.
+/// `flag` on any command that starts with `path`. `subcommands` are subcommands of `path` offered
+/// beside the live values.
 struct Hook {
     path: &'static [&'static str],
     flag: Option<&'static str>,
     kind: Kind,
+    subcommands: &'static [&'static str],
 }
 
 const fn positional(path: &'static [&'static str], kind: Kind) -> Hook {
@@ -69,6 +71,7 @@ const fn positional(path: &'static [&'static str], kind: Kind) -> Hook {
         path,
         flag: None,
         kind,
+        subcommands: &[],
     }
 }
 
@@ -77,6 +80,7 @@ const fn flag(path: &'static [&'static str], flag: &'static str, kind: Kind) -> 
         path,
         flag: Some(flag),
         kind,
+        subcommands: &[],
     }
 }
 
@@ -85,7 +89,10 @@ const HOOKS: &[Hook] = &[
     positional(&["worktree", "prepare"], Kind::Worktrees),
     positional(&["worktree", "port"], Kind::Worktrees),
     positional(&["worktree", "delete"], Kind::Worktrees),
-    positional(&["worktree", "trust"], Kind::Worktrees),
+    Hook {
+        subcommands: &["list", "remove"],
+        ..positional(&["worktree", "trust"], Kind::Worktrees)
+    },
     positional(&["worktree", "restore"], Kind::Backups),
     positional(&["worktree", "backups", "show"], Kind::Backups),
     positional(&["worktree", "backups", "delete"], Kind::Backups),
@@ -140,25 +147,53 @@ fn arms(indent: &str) -> String {
         .collect()
 }
 
-/// The flag hooks as `(flag, first words joined with |, kind)`.
-fn flag_hooks() -> Vec<(&'static str, String, &'static str)> {
+/// The flag hooks as `(flag, [(first words joined with |, kind)])`, one entry per flag, since a
+/// `case` runs only the first arm that matches a flag.
+fn flag_hooks() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
+    let mut flags: Vec<&str> = HOOKS.iter().filter_map(|hook| hook.flag).collect();
+    flags.sort_unstable();
+    flags.dedup();
+    flags
+        .into_iter()
+        .map(|flag| {
+            let commands = HOOKS
+                .iter()
+                .filter(|hook| hook.flag == Some(flag))
+                .map(|hook| (hook.path.join("|"), hook.kind.name()))
+                .collect();
+            (flag, commands)
+        })
+        .collect()
+}
+
+/// The `case` arms that name the subcommands offered beside the live values.
+fn subcommand_arms(indent: &str) -> String {
     HOOKS
         .iter()
-        .filter_map(|hook| Some((hook.flag?, hook.path.join("|"), hook.kind.name())))
+        .filter(|hook| !hook.subcommands.is_empty())
+        .map(|hook| {
+            let path = hook.path.join(" ");
+            let names = hook.subcommands.join(" ");
+            format!("{indent}\"{path}\") subcommands=\"{names}\";;\n")
+        })
         .collect()
 }
 
 fn bash() -> String {
     let flags: String = flag_hooks()
         .iter()
-        .map(|(flag, first, kind)| {
-            format!("        --{flag}) case \"${{path%% *}}\" in {first}) kind={kind};; esac;;\n")
+        .map(|(flag, commands)| {
+            let inner: String = commands
+                .iter()
+                .map(|(first, kind)| format!("{first}) kind={kind};; "))
+                .collect();
+            format!("        --{flag}) case \"${{path%% *}}\" in {inner}esac;;\n")
         })
         .collect();
     format!(
         r#"
 _agt_live() {{
-    local cur=${{COMP_WORDS[COMP_CWORD]}} prev=${{COMP_WORDS[COMP_CWORD-1]}} path="" word kind="" i
+    local cur=${{COMP_WORDS[COMP_CWORD]}} prev=${{COMP_WORDS[COMP_CWORD-1]}} path="" word kind="" subcommands="" i
     for ((i = 1; i < COMP_CWORD; i++)); do
         word=${{COMP_WORDS[i]}}
         [[ $word == -* ]] || path+=${{path:+ }}$word
@@ -168,42 +203,56 @@ _agt_live() {{
     if [[ -z $kind && $cur != -* ]]; then
         case "$path" in
 {arms}        esac
+        case "$path" in
+{subcommand_arms}        esac
     fi
     if [[ -n $kind ]]; then
-        COMPREPLY=($(compgen -W "$(agt completions --list "$kind" 2>/dev/null)" -- "$cur"))
+        COMPREPLY=()
+        while IFS= read -r word; do
+            [[ -n $word && $word == "$cur"* ]] && COMPREPLY+=("$word")
+        done < <(printf '%s\n' $subcommands; agt completions --list "$kind" 2>/dev/null)
         return 0
     fi
     _agt "$@"
 }}
-complete -F _agt_live -o nosort -o bashdefault -o default agt
+if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
+    complete -F _agt_live -o nosort -o bashdefault -o default agt
+else
+    complete -F _agt_live -o bashdefault -o default agt
+fi
 "#,
-        arms = arms("            ")
+        arms = arms("            "),
+        subcommand_arms = subcommand_arms("            ")
     )
 }
 
 fn zsh() -> String {
     let flags: String = flag_hooks()
         .iter()
-        .map(|(flag, first, kind)| {
-            format!(
-                "    [[ $words[CURRENT-1] == --{flag} && $path[1] == ({first}) ]] && kind={kind}\n"
-            )
+        .flat_map(|(flag, commands)| {
+            commands.iter().map(move |(first, kind)| {
+                format!(
+                    "    [[ $words[CURRENT-1] == --{flag} && $command_words[1] == ({first}) ]] && kind={kind}\n"
+                )
+            })
         })
         .collect();
     format!(
         r#"
 _agt_live() {{
-    local -a path values
-    local word kind=""
+    local -a command_words values
+    local word kind="" subcommands=""
     for word in ${{words[2,CURRENT-1]}}; do
-        [[ $word == -* ]] || path+=($word)
+        [[ $word == -* ]] || command_words+=($word)
     done
 {flags}    if [[ -z $kind && $words[CURRENT] != -* ]]; then
-        case "${{(j: :)path}}" in
+        case "${{(j: :)command_words}}" in
 {arms}        esac
+        case "${{(j: :)command_words}}" in
+{subcommand_arms}        esac
     fi
     if [[ -n $kind ]]; then
-        values=(${{(f)"$(agt completions --list $kind 2>/dev/null)"}})
+        values=(${{=subcommands}} ${{(f)"$(agt completions --list $kind 2>/dev/null)"}})
         compadd -a values
         return
     fi
@@ -211,7 +260,8 @@ _agt_live() {{
 }}
 compdef _agt_live agt
 "#,
-        arms = arms("            ")
+        arms = arms("            "),
+        subcommand_arms = subcommand_arms("            ")
     )
 }
 
@@ -281,6 +331,10 @@ mod tests {
                 hook.path,
                 hook.flag
             );
+            for name in hook.subcommands {
+                let path = [hook.path, &[name]].concat();
+                assert!(exists(&path, None), "{path:?}");
+            }
         }
     }
 }
