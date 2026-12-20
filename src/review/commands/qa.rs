@@ -93,7 +93,10 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
             let mut ended = run_end(&ctx, &run, usage)?;
             auto::publish_ended(&mut ctx, &run, Offline::current());
             let mut ended_status = status(&ctx, None)?;
-            output::shorten(&mut ended_status, output::QA_STATUS_SHORT);
+            if let Some(fields) = ended_status.as_object_mut() {
+                fields.remove("commits");
+                fields.remove("qa_runs");
+            }
             ended["status"] = ended_status;
             ended
         }

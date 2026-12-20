@@ -5,7 +5,7 @@ use clap::Args;
 use serde_json::{Value, json};
 
 use crate::core::error::{Result, usage};
-use crate::core::output::{Output, QA_STATUS_SHORT, Rule, STATUS_SHORT, Trim};
+use crate::core::output::{Output, Rule, Trim, WATCH_BODY_SHORT, WATCH_COMMENT_SHORT};
 use crate::core::shape;
 
 #[derive(Args)]
@@ -87,6 +87,30 @@ macro_rules! check_short {
             (concat!($at, ".steps"), Trim::Cut),
             (concat!($at, ".evidence"), Trim::Cut),
             (concat!($at, ".note"), Trim::Cut),
+        ]
+    };
+}
+
+/// What short output leaves out of a status at `$at` (empty, or a path and a dot): the per-commit
+/// list, runs and tree ids.
+macro_rules! status_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, "commits"), Trim::Drop),
+            (concat!($at, "runs"), Trim::Drop),
+            (concat!($at, "head_tree"), Trim::Drop),
+            (concat!($at, "worktree.tree"), Trim::Drop),
+        ]
+    };
+}
+
+/// What short output leaves out of a `qa status` at `$at` (empty, or a path and a dot): the
+/// per-commit list and the QA runs.
+macro_rules! qa_status_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, "commits"), Trim::Drop),
+            (concat!($at, "qa_runs"), Trim::Drop),
         ]
     };
 }
@@ -410,9 +434,6 @@ const STATUS: &[Field] = &[
     ("branch", "string|null"),
     ("base", "string"),
     ("head", "string"),
-    ("untested_commits", "array"),
-    ("untested_commits.*.sha", "string"),
-    ("untested_commits.*.subject", "string"),
     ("reviewed", "boolean"),
     ("reviews_at_head", "number"),
     ("last_reviewed_head", "string|null"),
@@ -466,6 +487,45 @@ const STATUS: &[Field] = &[
     ("opened_at", "string|null"),
 ];
 
+/// The commits a status lists as not yet reviewed or tested.
+const UNTESTED_COMMITS: &[Field] = &[
+    ("untested_commits", "array"),
+    ("untested_commits.*.sha", "string"),
+    ("untested_commits.*.subject", "string"),
+];
+
+/// The target, review and run that a run or pass command reports.
+const RUN_REF: &[Field] = &[("target", "string"), ("id", "string"), ("run", "string")];
+
+/// The per-commit list and the runs of `qa status`, which short output leaves out.
+const QA_COMMITS: &[Field] = &[
+    ("commits", "array"),
+    ("commits.*.sha", "string"),
+    ("commits.*.subject", "string"),
+    ("commits.*.tested?", "boolean"),
+    ("qa_runs", "array"),
+    ("qa_runs.*.**", "object"),
+];
+
+/// What `qa status` prints.
+const QA_STATUS: &[Field] = &[
+    ("qa", "object|null"),
+    ("head", "string"),
+    ("target", "string"),
+    ("tested_head", "string|null"),
+    ("opened_at", "string|null"),
+    ("fixed", "object"),
+    ("fixed.checks", "array"),
+    ("fixed.threads", "array"),
+];
+
+/// The free text of a QA check, which short output cuts.
+const CHECK_TEXT: &[Field] = &[
+    ("steps?", "string|null"),
+    ("evidence?", "array"),
+    ("note?", "string|null"),
+];
+
 /// Short output cuts the free text of a task and leaves out the inputs of its checks.
 const TASK_SHORT: &[Rule] = &[
     ("objective", Trim::Cut),
@@ -513,9 +573,6 @@ pub const SHAPES: &[Shape] = &[
     json(
         &["review run end"],
         &[
-            ("target", "string"),
-            ("id", "string"),
-            ("run", "string"),
             ("ended_at", "string"),
             ("recorded", "array"),
             ("repaired_head", "string"),
@@ -523,19 +580,30 @@ pub const SHAPES: &[Shape] = &[
             ("spent", "object"),
             ("status", "object"),
         ],
-    ),
+    )
+    .with(RUN_REF)
+    .mount(&[
+        ("status", STATUS),
+        ("status", UNTESTED_COMMITS),
+        ("status.qa.checks.*", CHECK_TEXT),
+    ])
+    .short(&[check_short!("status.qa.checks.*")]),
     json(
         &["qa run end"],
         &[
             ("target", "string"),
             ("id", "string"),
             ("run", "object"),
-            ("run.checks.*.steps", "string|null"),
-            ("run.checks.*.evidence", "array"),
-            ("run.checks.*.note", "string|null"),
             ("status", "object"),
         ],
     )
+    .mount(&[
+        ("run.checks.*", CHECK_TEXT),
+        ("status", QA_STATUS),
+        ("status", UNTESTED_COMMITS),
+        ("status", QA_COMMITS),
+        ("status.qa.checks.*", CHECK_TEXT),
+    ])
     .short(&[
         check_short!("run.checks.*"),
         check_short!("status.qa.checks.*"),
@@ -543,9 +611,6 @@ pub const SHAPES: &[Shape] = &[
     json(
         &["review run start", "review pass start"],
         &[
-            ("target", "string"),
-            ("id", "string"),
-            ("run", "string"),
             ("pass", "object"),
             ("pass.id", "string"),
             ("pass.kind", "string"),
@@ -576,13 +641,11 @@ pub const SHAPES: &[Shape] = &[
             ("already_reviewed.hint", "string|null"),
             ("already_reviewed.unreviewed", "array"),
         ],
-    ),
+    )
+    .with(RUN_REF),
     json(
         &["review pass end"],
         &[
-            ("target", "string"),
-            ("id", "string"),
-            ("run", "string"),
             ("pass", "object"),
             ("added", "array"),
             ("killed", "array"),
@@ -591,6 +654,7 @@ pub const SHAPES: &[Shape] = &[
             ("pass.killed.*.tests_run", "array"),
         ],
     )
+    .with(RUN_REF)
     .short(&[killed_short!("pass.killed.*")]),
     json(
         &[
@@ -632,13 +696,13 @@ pub const SHAPES: &[Shape] = &[
             ("count", "number"),
             ("threads", "array"),
             ("threads.*.body", "string|null"),
-            ("checks.*.steps?", "string|null"),
-            ("checks.*.evidence", "array"),
-            ("checks.*.note", "string|null"),
         ],
     )
+    .mount(&[("checks.*", CHECK_TEXT)])
     .short(&[&[("threads.*.body", Trim::Cut)], check_short!("checks.*")]),
-    json(&["review status"], STATUS).short(&[check_short!("qa.checks.*"), STATUS_SHORT]),
+    json(&["review status"], STATUS)
+        .mount(&[("", UNTESTED_COMMITS), ("qa.checks.*", CHECK_TEXT)])
+        .short(&[check_short!("qa.checks.*"), status_short!("")]),
     Shape {
         also: &[
             ("pr", "object|null"),
@@ -648,37 +712,23 @@ pub const SHAPES: &[Shape] = &[
         ],
         ..json(&["status"], STATUS)
     }
-    .short(&[check_short!("qa.checks.*"), STATUS_SHORT])
+    .short(&[check_short!("qa.checks.*"), status_short!("")])
     .mount(&[
+        ("", UNTESTED_COMMITS),
+        ("qa.checks.*", CHECK_TEXT),
         ("pr", PR),
         ("ci", CI_STATE),
         ("pushed", PUSHED),
         ("pushed.report.pr", PUSHED_PR),
         ("landable", LANDABLE),
     ]),
-    json(
-        &["qa status"],
-        &[
-            ("target", "string"),
-            ("head", "string"),
-            ("qa", "object|null"),
-            ("opened_at", "string|null"),
-            ("untested_commits", "array"),
-            ("tested_head", "string|null"),
-            ("untested_commits.*.sha", "string"),
-            ("untested_commits.*.subject", "string"),
-            ("fixed", "object"),
-            ("fixed.checks", "array"),
-            ("fixed.threads", "array"),
-            ("commits", "array"),
-            ("commits.*.sha", "string"),
-            ("commits.*.subject", "string"),
-            ("commits.*.tested?", "boolean"),
-            ("qa_runs", "array"),
-            ("qa_runs.*.**", "object"),
-        ],
-    )
-    .short(&[check_short!("qa.checks.*"), QA_STATUS_SHORT]),
+    json(&["qa status"], QA_STATUS)
+        .mount(&[
+            ("", UNTESTED_COMMITS),
+            ("", QA_COMMITS),
+            ("qa.checks.*", CHECK_TEXT),
+        ])
+        .short(&[check_short!("qa.checks.*"), qa_status_short!("")]),
     json(&["task show"], TASK),
     json(&["task create", "task edit"], TASK).short(&[TASK_SHORT]),
     json(
@@ -964,7 +1014,7 @@ pub const SHAPES: &[Shape] = &[
     )
     .with(CI_STATE_KEYS)
     .mount(&[("", WATCH_CHANGE), ("results.*", WATCH_RESULT)])
-    .short(&[&[("body", Trim::Cut), ("from", Trim::Cut), ("to", Trim::Cut)]]),
+    .short(&[WATCH_COMMENT_SHORT, WATCH_BODY_SHORT]),
     text(&[
         "ci failures",
         "ci log",

@@ -119,11 +119,7 @@ pub const SUMMARY_WIDTH: usize = 100;
 /// The first non-empty line of `text`, trimmed and cut to [`SUMMARY_WIDTH`]; `None` for blank text.
 pub fn summary(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
-    if line.chars().count() <= SUMMARY_WIDTH {
-        return Some(line.to_owned());
-    }
-    let cut: String = line.chars().take(SUMMARY_WIDTH - 1).collect();
-    Some(format!("{cut}…"))
+    Some(super::text::cut(line, SUMMARY_WIDTH, SUMMARY_WIDTH - 1))
 }
 
 /// What short output does to a long field.
@@ -138,16 +134,11 @@ pub enum Trim {
 /// A dotted path (`*` maps an array, as in `--pick`) and what short output does there.
 pub type Rule = (&'static str, Trim);
 
-/// Short `status` output leaves out the per-commit list, runs and tree ids.
-pub const STATUS_SHORT: &[Rule] = &[
-    ("commits", Trim::Drop),
-    ("runs", Trim::Drop),
-    ("head_tree", Trim::Drop),
-    ("worktree.tree", Trim::Drop),
-];
+/// The `ci watch` change lines of a comment or review cut their `body`.
+pub const WATCH_COMMENT_SHORT: &[Rule] = &[("body", Trim::Cut)];
 
-/// Short `qa status` output leaves out the per-commit list and the QA runs.
-pub const QA_STATUS_SHORT: &[Rule] = &[("commits", Trim::Drop), ("qa_runs", Trim::Drop)];
+/// The `ci watch` change line of a body edit cuts its `from` and `to` text.
+pub const WATCH_BODY_SHORT: &[Rule] = &[("from", Trim::Cut), ("to", Trim::Cut)];
 
 /// Applies `rules` to `value` unless `--full` was given. A JSON object that lost anything gets
 /// `"trimmed": true`.
@@ -186,7 +177,7 @@ fn trim_at(value: &mut Value, keys: &[&str], how: Trim) -> bool {
 }
 
 /// Replaces the text at `key` (or each text of a list of texts) with its summary where that is
-/// shorter, and records the length of the original text, or the sum for a list.
+/// shorter, and records the length of the original text, or the sum over every text of a list.
 fn cut_field(map: &mut serde_json::Map<String, Value>, key: &str) -> bool {
     let (cut, chars) = match map.get(key) {
         Some(Value::String(text)) => match short_text(text) {
@@ -194,22 +185,19 @@ fn cut_field(map: &mut serde_json::Map<String, Value>, key: &str) -> bool {
             None => return false,
         },
         Some(Value::Array(items)) => {
-            let mut chars = 0;
-            let mut changed = false;
+            let chars = items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|text| text.chars().count())
+                .sum();
             let cut: Vec<Value> = items
                 .iter()
-                .map(
-                    |item| match item.as_str().map(|text| (text, short_text(text))) {
-                        Some((text, Some(short))) => {
-                            chars += text.chars().count();
-                            changed = true;
-                            json!(short)
-                        }
-                        _ => item.clone(),
-                    },
-                )
+                .map(|item| match item.as_str().and_then(short_text) {
+                    Some(short) => json!(short),
+                    None => item.clone(),
+                })
                 .collect();
-            if !changed {
+            if &cut == items {
                 return false;
             }
             (json!(cut), chars)
@@ -221,10 +209,11 @@ fn cut_field(map: &mut serde_json::Map<String, Value>, key: &str) -> bool {
     true
 }
 
-/// The summary of `text` when it leaves something out: more lines or more characters.
+/// The summary of `text` when it leaves something out: more lines, more characters, or a
+/// blank text longer than a summary.
 fn short_text(text: &str) -> Option<String> {
     let short = summary(text).unwrap_or_default();
-    (short != text.trim()).then_some(short)
+    (short != text.trim() || text.chars().count() > SUMMARY_WIDTH).then_some(short)
 }
 
 /// The format the user asked for, `None` when they left it to the terminal check.
@@ -308,12 +297,38 @@ fn pick_value(value: &Value, path: &str) -> Result<String> {
     })
 }
 
-/// One line per comma-separated path in `paths`, in order.
+/// Whether the text at `keys` was cut: the object that holds it has a `<key>_chars` sibling.
+fn is_cut(value: &Value, keys: &[&str]) -> bool {
+    let Some((key, rest)) = keys.split_first() else {
+        return false;
+    };
+    match value {
+        Value::Array(items) if *key == "*" => items.iter().any(|item| is_cut(item, rest)),
+        Value::Array(items) => key
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| items.get(index))
+            .is_some_and(|item| is_cut(item, rest)),
+        Value::Object(map) if rest.is_empty() => map.contains_key(&format!("{key}_chars")),
+        Value::Object(map) => map.get(*key).is_some_and(|next| is_cut(next, rest)),
+        _ => false,
+    }
+}
+
+/// One line per comma-separated path in `paths`, in order. A path that picks a cut text prints
+/// its summary, and one note on stderr says so.
 fn pick_values(value: &Value, paths: &str) -> Result<String> {
-    paths
+    let text = paths
         .split(',')
         .map(|path| pick_value(value, path.trim()))
-        .collect()
+        .collect::<Result<String>>()?;
+    let cut = paths
+        .split(',')
+        .any(|path| is_cut(value, &path.trim().split('.').collect::<Vec<_>>()));
+    if cut {
+        eprintln!("agt: note: --pick printed a cut summary; add --full for the whole text");
+    }
+    Ok(text)
 }
 
 /// Reduces `output` to the value at each path of `paths` (comma separated).
@@ -408,6 +423,40 @@ mod tests {
             &[("title", Trim::Cut), ("rows.*.args", Trim::Drop)],
         );
         assert_eq!(value, json!({"title": "short", "rows": []}));
+    }
+
+    #[test]
+    fn shorten_counts_every_text_of_a_list() {
+        let long = "y".repeat(150);
+        let mut value = json!({"tests": ["short", long, "mid"]});
+        shorten(&mut value, &[("tests", Trim::Cut)]);
+        assert_eq!(value["tests_chars"], 5 + 150 + 3);
+        assert_eq!(value["tests"][0], "short");
+        assert_eq!(value["tests"][2], "mid");
+        assert_eq!(value["trimmed"], true);
+    }
+
+    #[test]
+    fn shorten_cuts_a_long_blank_text() {
+        let mut value = json!({"note": " ".repeat(300)});
+        shorten(&mut value, &[("note", Trim::Cut)]);
+        assert_eq!(value["note"], "");
+        assert_eq!(value["note_chars"], 300);
+    }
+
+    #[test]
+    fn is_cut_finds_the_sibling_length_through_a_list() {
+        let value = json!({"rows": [{"id": 1}, {"body": "x", "body_chars": 400}]});
+        assert!(is_cut(&value, &["rows", "*", "body"]));
+        assert!(!is_cut(&value, &["rows", "*", "id"]));
+    }
+
+    #[test]
+    fn is_cut_follows_a_numeric_index_to_that_item_only() {
+        let value = json!({"rows": [{"id": 1}, {"body": "x", "body_chars": 400}]});
+        assert!(is_cut(&value, &["rows", "1", "body"]));
+        assert!(!is_cut(&value, &["rows", "0", "body"]));
+        assert!(!is_cut(&value, &["rows", "9", "body"]));
     }
 
     #[test]

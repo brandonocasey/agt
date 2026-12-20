@@ -142,7 +142,7 @@ It goes before or after the subcommand.
 Relative path arguments are taken from `DIR`.
 `agt worktree delete` and `agt cleanup --kind worktrees` protect the worktree agt started in.
 
-Every command prints short output: counts, ids, titles and one-line summaries. The global `--full` flag prints bodies,
+Most commands print short output: counts, ids, titles and one-line summaries. The global `--full` flag prints bodies,
 request arguments and stored records whole; a JSON result that left something out has `"trimmed": true`, and
 `agt schema <command>` marks the fields that need `--full`.
 

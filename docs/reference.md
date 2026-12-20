@@ -114,21 +114,22 @@ So do `worktree trust remove`, `worktree backups list`, `cleanup count` and `ses
 Every leaf command has an example and its exit codes in `--help`.
 A global flag that does nothing for a command is hidden from its help.
 `--format` and `--json` show only on commands with a table or text form.
-`--full` shows on every command; see Short output and `--full`.
+`--full` shows on every command, including ones that print the same text with it; see Short output and `--full`.
 `--pick` is hidden on commands with no JSON output, such as `completions`, `ci log` and `cleanup count`.
 
 ### Short output and `--full`
 
-Every command prints short output: counts, ids, titles, states and one-line summaries.
+Most commands print short output: counts, ids, titles, states and one-line summaries.
 The global `--full` flag prints the long text as well: bodies, request arguments, logs and stored records.
-`--full` output is the output of agt before this flag existed.
+`--full` prints the text whole, as agt did before this flag existed. `agt schema` lists `needs_full` marks with or without the flag.
 
 A text that short output cuts becomes its first non-empty line, at most 100 characters and ending in `…` when cut.
-A sibling `<field>_chars` gives the length of the whole text, and the sum for a list of texts.
+A sibling `<field>_chars` gives the length of the whole text. For a list of texts it is the total length of every string in the list, cut or not.
 Short output leaves some fields out, such as the list of tests a finding ran.
 A JSON object that left out or cut anything has `"trimmed": true` at the top.
 Field paths do not change, so `--pick thread.id` works in both forms.
 A `--pick` of a path that short output left out fails with an error that names `--full`.
+A `--pick` of a cut text prints the summary and notes on stderr that `--full` prints the whole text.
 `agt schema <command>` marks each field that needs `--full` with `needs_full`: `dropped` for a field left out, `cut` for a text cut to a summary.
 
 These commands print the long text without `--full`: `issue show`, `review show`, `qa show`, `qa check`, `task show`, `ci log`, `config show`, `sessions search`, `sessions show`, `sessions report`, and `review list --format text|prompt` and `qa list --format text`.
@@ -141,12 +142,14 @@ These need `--full` for the whole text:
 | `review comment`, `reply`, `edit`, `resolve`, `qa comment`, `reply`, `edit`, `resolve`, `qa finding` | the thread with comment bodies and finding evidence cut and the test list left out |
 | `review list`, `qa list` (JSON) | rows with comment bodies, finding evidence, check steps, evidence and notes cut |
 | `review pass end`, `review finding kill` | the killed findings with scenario and evidence cut |
-| `qa run end`, `qa status`, `review status`, `status` | QA checks with evidence and notes cut |
-| `task create`, `task edit`, `task list`, `task delete` | objective, next step, boundary, corrections and check results cut |
-| `ci watch` | `body` of comment, review and body events cut |
+| `qa run end`, `qa status`, `review status`, `status` | QA checks with steps, evidence and notes cut |
+| `task create`, `task edit` | objective, next step, boundary, corrections and check results cut, check inputs left out |
+| `task list`, `task delete` | `objective` cut |
+| `ci watch` | `body` of comment and review events, and `from` and `to` of body events, cut; `agt schema ci watch` marks all three for every event |
 | `worktree backups show` | `file_mode_count` and `deleted_count` in place of `file_modes` and `deleted` |
 
-`review status` and `qa status` also print every commit and run only with `--full`.
+`review status`, `qa status` and `status` also print every commit and run only with `--full`. The nested `status` of `review run end` and `qa run end` never prints them, with or without `--full`.
+A plan printed without `--yes`, such as `task delete` and `review finding kill`, is cut the same way.
 
 ### Confirm and preview
 

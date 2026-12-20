@@ -32,11 +32,13 @@ import a domain module and domain modules never import each other;
 
 ## Short output
 
-Every command prints short output; the global `--full` (`src/cli.rs`, `core::output::full`) restores the long text. A command
+Most commands print short output; the global `--full` (`src/cli.rs`, `core::output::full`) restores the long text. A command
 needs no code for it when its long fields are paths of its JSON: add `.short(&[...])` rules (`Trim::Drop` or `Trim::Cut`) to its
-`src/schema.rs` entry, and `cli::run` applies them, marks `"trimmed": true` and lets `agt schema` show `needs_full`. A command that
-prints lines or text reads `output::full()` itself (`src/ci/events.rs`, `src/worktree/backup.rs`). `--dry-run` output, `show`
-commands and error text stay whole.
+`src/schema.rs` entry, and `cli::run` applies them to the whole output, nested objects included, marks `"trimmed": true` and lets
+`agt schema` show `needs_full`. A command that prints lines or text applies the rules or reads `output::full()` itself:
+`src/ci/watch.rs` calls `output::shorten` with the rules of `Kind::long_fields` (`src/ci/events.rs`), which `src/schema.rs` reads
+from `core::output`, and `src/worktree/backup.rs` reads `output::full()`. `--dry-run` output, `show` commands and error text stay
+whole; a plan printed without `--yes` is cut like the result.
 
 ## Auto-sync
 

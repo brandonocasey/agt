@@ -382,6 +382,53 @@ fn full_is_a_global_flag_before_the_subcommand() {
 }
 
 /// `agt <domain> status` with `--pick`, giving the process output.
+/// `run end --full` prints the brief nested `status` as `run end` always has: whole check text,
+/// without the per-commit list, runs and tree ids, and without `trimmed`.
+#[test]
+fn run_end_full_keeps_the_brief_nested_status() {
+    let env = branch();
+    let (id, _) = qa_run(&env, &long("Steps"), &long("Evidence"), &long("Note"));
+    let qa = run(&env, "qa", &["run", "end", "--run", &id, "--full"]);
+    assert!(qa.get("trimmed").is_none(), "{qa}");
+    assert_eq!(
+        qa["status"]["qa"]["checks"][0]["note"],
+        long("Note").as_str()
+    );
+    for key in ["commits", "qa_runs"] {
+        assert!(qa["status"].get(key).is_none(), "{key}: {qa}");
+    }
+
+    let started = run_stdin(
+        &env,
+        "review",
+        &["pass", "start", "--kind", "full", "--reviewers", "-"],
+        REVIEWERS,
+    );
+    let id = started["run"].as_str().unwrap().to_owned();
+    run_stdin(
+        &env,
+        "review",
+        &[
+            "pass",
+            "end",
+            "--run",
+            &id,
+            "--pass",
+            "c1p0",
+            "--findings",
+            "-",
+            "--reviewer",
+            "r1",
+        ],
+        "[]",
+    );
+    let review = run(&env, "review", &["run", "end", "--run", &id, "--full"]);
+    for path in ["commits", "runs", "head_tree", "worktree.tree"] {
+        assert!(at(&review["status"], path).is_null(), "{path}: {review}");
+    }
+    assert_eq!(review["status"]["target"], review["target"], "{review}");
+}
+
 fn pick_status(env: &Env, domain: &str, path: &str, extra: &[&str]) -> std::process::Output {
     env.bin(&env.repo)
         .args([domain, "status", "--pick", path])

@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{Map, Value, json};
 
 use super::snapshot::{Comment, Review, Snapshot};
-use crate::core::output::{Rule, Trim};
+use crate::core::output::{Rule, WATCH_BODY_SHORT, WATCH_COMMENT_SHORT};
 use crate::store::model::ReviewState;
 
 /// What an event reports a change of.
@@ -62,8 +62,8 @@ impl Kind {
     /// The fields of an event of this kind that short output cuts to a summary.
     pub fn long_fields(self) -> &'static [Rule] {
         match self {
-            Self::Comment | Self::Review => &[("body", Trim::Cut)],
-            Self::Body => &[("from", Trim::Cut), ("to", Trim::Cut)],
+            Self::Comment | Self::Review => WATCH_COMMENT_SHORT,
+            Self::Body => WATCH_BODY_SHORT,
             _ => &[],
         }
     }
