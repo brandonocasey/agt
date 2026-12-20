@@ -381,7 +381,6 @@ fn full_is_a_global_flag_before_the_subcommand() {
     assert_eq!(value["thread"]["comments"][0]["body"], body.as_str());
 }
 
-/// `agt <domain> status` with `--pick`, giving the process output.
 /// `run end --full` prints the brief nested `status` as `run end` always has: whole check text,
 /// without the per-commit list, runs and tree ids, and without `trimmed`.
 #[test]
@@ -429,6 +428,7 @@ fn run_end_full_keeps_the_brief_nested_status() {
     assert_eq!(review["status"]["target"], review["target"], "{review}");
 }
 
+/// `agt <domain> status` with `--pick`, giving the process output.
 fn pick_status(env: &Env, domain: &str, path: &str, extra: &[&str]) -> std::process::Output {
     env.bin(&env.repo)
         .args([domain, "status", "--pick", path])
@@ -466,5 +466,31 @@ fn status_commands_mark_the_fields_short_output_leaves_out() {
         );
         let shown = pick_status(&env, domain, picked, &["--full"]);
         assert!(shown.status.success(), "{}", shown.stderr_text());
+    }
+}
+
+#[test]
+fn picking_cut_check_text_notes_on_stderr_that_full_has_the_whole() {
+    let env = branch();
+    qa_run(&env, &long("Steps"), &long("Evidence"), &long("Note"));
+    let pick = |path: &str, extra: &[&str]| {
+        env.bin(&env.repo)
+            .args(["qa", "list", "--pick", path])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    for path in [
+        "checks.0.note",
+        "checks.0.evidence.0",
+        "checks.0.evidence.*",
+    ] {
+        let short = pick(path, &[]);
+        assert!(short.status.success(), "{}", short.stderr_text());
+        let note = short.stderr_text();
+        assert!(note.contains("--full"), "{path}: {note}");
+        let full = pick(path, &["--full"]);
+        assert!(full.status.success(), "{}", full.stderr_text());
+        assert!(!full.stderr_text().contains("--full"), "{path}");
     }
 }

@@ -48,9 +48,10 @@ pub struct Cli {
     /// Same as `--format json`.
     #[arg(long, global = true)]
     json: bool,
-    /// Print long text whole: bodies, request arguments and stored records. By default a command
-    /// prints counts, ids, titles and one-line summaries, and a JSON result that left something
-    /// out carries `"trimmed": true`. `agt schema` marks the fields that need `--full`.
+    /// Print long text whole: bodies, request arguments and stored records.
+    /// By default a command prints counts, ids, titles and one-line summaries.
+    /// A JSON result that left something out carries `"trimmed": true`.
+    /// `agt schema` marks the fields that need `--full`.
     #[arg(long, global = true)]
     full: bool,
     /// The subcommands that were named, such as `issue push`, for [`schema::find`].

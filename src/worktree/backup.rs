@@ -167,7 +167,7 @@ fn list(limit: Option<u32>) -> Result<Output> {
     Ok(Output::Json(shape::list("backups", backups)))
 }
 
-/// The old `backups ID`: the one backup, inside the list shape.
+/// The `backups ID` form: the one backup, inside the list shape.
 fn one_listed(id: &str) -> Result<Output> {
     let (record, dir) = find(id)?;
     let mut list = shape::list("backups", vec![summary(&record, &dir, !output::full())]);

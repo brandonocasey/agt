@@ -140,6 +140,27 @@ pub const WATCH_COMMENT_SHORT: &[Rule] = &[("body", Trim::Cut)];
 /// The `ci watch` change line of a body edit cuts its `from` and `to` text.
 pub const WATCH_BODY_SHORT: &[Rule] = &[("from", Trim::Cut), ("to", Trim::Cut)];
 
+/// What short output leaves out of a status: the per-commit list, runs and tree ids. `run end`
+/// leaves them out with `--full` too.
+pub const STATUS_SHORT: &[Rule] = &[
+    ("commits", Trim::Drop),
+    ("runs", Trim::Drop),
+    ("head_tree", Trim::Drop),
+    ("worktree.tree", Trim::Drop),
+];
+
+/// What short output leaves out of a `qa status`: the per-commit list and the QA runs. `qa run
+/// end` leaves them out with `--full` too.
+pub const QA_STATUS_SHORT: &[Rule] = &[("commits", Trim::Drop), ("qa_runs", Trim::Drop)];
+
+/// Applies `rules` to `value` whether or not `--full` was given, and does not mark the value.
+pub fn leave_out(value: &mut Value, rules: &[Rule]) {
+    for (path, how) in rules {
+        let keys: Vec<&str> = path.split('.').collect();
+        trim_at(value, &keys, *how);
+    }
+}
+
 /// Applies `rules` to `value` unless `--full` was given. A JSON object that lost anything gets
 /// `"trimmed": true`.
 pub fn shorten(value: &mut Value, rules: &[Rule]) {
@@ -213,7 +234,8 @@ fn cut_field(map: &mut serde_json::Map<String, Value>, key: &str) -> bool {
 /// blank text longer than a summary.
 fn short_text(text: &str) -> Option<String> {
     let short = summary(text).unwrap_or_default();
-    (short != text.trim() || text.chars().count() > SUMMARY_WIDTH).then_some(short)
+    (short != text.trim() || (short.is_empty() && text.chars().count() > SUMMARY_WIDTH))
+        .then_some(short)
 }
 
 /// The format the user asked for, `None` when they left it to the terminal check.
@@ -310,7 +332,14 @@ fn is_cut(value: &Value, keys: &[&str]) -> bool {
             .and_then(|index| items.get(index))
             .is_some_and(|item| is_cut(item, rest)),
         Value::Object(map) if rest.is_empty() => map.contains_key(&format!("{key}_chars")),
-        Value::Object(map) => map.get(*key).is_some_and(|next| is_cut(next, rest)),
+        Value::Object(map) => map.get(*key).is_some_and(|next| {
+            let item_of_cut_list = rest.len() == 1
+                && map.contains_key(&format!("{key}_chars"))
+                && next
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string));
+            item_of_cut_list || is_cut(next, rest)
+        }),
         _ => false,
     }
 }
@@ -457,6 +486,30 @@ mod tests {
         assert!(is_cut(&value, &["rows", "1", "body"]));
         assert!(!is_cut(&value, &["rows", "0", "body"]));
         assert!(!is_cut(&value, &["rows", "9", "body"]));
+    }
+
+    #[test]
+    fn is_cut_covers_an_item_of_a_cut_list_of_texts() {
+        let value = json!({"checks": [{"evidence": ["a", "b"], "evidence_chars": 400}]});
+        assert!(is_cut(&value, &["checks", "0", "evidence", "0"]));
+        assert!(is_cut(&value, &["checks", "*", "evidence", "*"]));
+        assert!(!is_cut(&value, &["checks", "0", "evidence", "0", "x"]));
+        let whole = json!({"checks": [{"evidence": ["a"]}]});
+        assert!(!is_cut(&whole, &["checks", "0", "evidence", "0"]));
+    }
+
+    #[test]
+    fn short_text_leaves_a_line_that_fits_whole_however_many_newlines_follow() {
+        let line = "x".repeat(95);
+        assert_eq!(short_text(&format!("{line}{}", "\n".repeat(6))), None);
+        assert_eq!(short_text(&format!("{}\n", "y".repeat(100))), None);
+    }
+
+    #[test]
+    fn leave_out_drops_without_marking() {
+        let mut value = json!({"commits": [1], "worktree": {"tree": "t", "dirty": false}});
+        leave_out(&mut value, STATUS_SHORT);
+        assert_eq!(value, json!({"worktree": {"dirty": false}}));
     }
 
     #[test]

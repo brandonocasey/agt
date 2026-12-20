@@ -1,6 +1,8 @@
 //! `agt schema`: the table MUST describe what the commands print.
 
 use std::collections::BTreeSet;
+use std::io::Write;
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 
@@ -222,6 +224,55 @@ fn the_table_matches_the_local_commands() {
     conforms("config show", &agt(&env, &["config", "show"]));
     conforms("config check", &agt(&env, &["config", "check"]));
     conforms("schema", &agt(&env, &["schema", "pr", "list"]));
+}
+
+#[test]
+fn the_table_matches_run_end() {
+    let env = repo();
+    let started = agt(&env, &["review", "run", "start"]);
+    let run = started["run"].as_str().unwrap().to_owned();
+    let mut pass_end = env
+        .bin(&env.repo)
+        .args(["review", "pass", "end", "--run", &run, "--pass", "c1p0"])
+        .args(["--findings", "-", "--reviewer", "r1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    pass_end.stdin.take().unwrap().write_all(b"[]").unwrap();
+    let output = pass_end.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let ended = agt(&env, &["review", "run", "end", "--run", &run]);
+    conforms("review run end", &ended);
+    let started = agt(
+        &env,
+        &[
+            "qa",
+            "run",
+            "start",
+            "--model",
+            "m1",
+            "--harness",
+            "claude-code",
+        ],
+    );
+    let run = started["run"].as_str().unwrap().to_owned();
+    agt(
+        &env,
+        &[
+            "qa",
+            "check",
+            "--run",
+            &run,
+            "--name",
+            "login",
+            "--outcome",
+            "fail",
+        ],
+    );
+    let ended = agt(&env, &["qa", "run", "end", "--run", &run]);
+    conforms("qa run end", &ended);
 }
 
 #[test]
