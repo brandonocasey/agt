@@ -1230,7 +1230,7 @@ fn a_remote_unresolve_clears_the_fixed_outcome(svc: Svc) {
         .as_str()
         .unwrap_or_else(|| panic!("{list}"))
         .to_owned();
-    let fixed = env.run(&["resolve", &f1, "--fixed", &setup.head]);
+    let fixed = env.run(&["resolve", &f1, "--fixed", &setup.head, "--full"]);
     let reply = fixed["thread"]["comments"]
         .as_array()
         .unwrap()

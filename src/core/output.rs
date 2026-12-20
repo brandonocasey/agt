@@ -98,10 +98,122 @@ pub enum Format {
 /// The `--format` or `--json` the user gave, and whether `--pick` is in use.
 static CHOICE: OnceLock<(Option<Format>, bool)> = OnceLock::new();
 
+/// Whether `--full` asked for the long text that output leaves out by default.
+static FULL: OnceLock<bool> = OnceLock::new();
+
 /// Records the output flags once, before the command runs. `--json` is `--format json`.
-pub fn choose(format: Option<Format>, json: bool, picking: bool) {
+pub fn choose(format: Option<Format>, json: bool, picking: bool, full: bool) {
     let explicit = if json { Some(Format::Json) } else { format };
     let _ = CHOICE.set((explicit, picking));
+    let _ = FULL.set(full);
+}
+
+/// Whether `--full` was given: bodies, request arguments and stored records print whole.
+pub fn full() -> bool {
+    FULL.get().copied().unwrap_or(false)
+}
+
+/// Width of a one-line summary: a longer line is cut and ends in `…`.
+pub const SUMMARY_WIDTH: usize = 100;
+
+/// The first non-empty line of `text`, trimmed and cut to [`SUMMARY_WIDTH`]; `None` for blank text.
+pub fn summary(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    if line.chars().count() <= SUMMARY_WIDTH {
+        return Some(line.to_owned());
+    }
+    let cut: String = line.chars().take(SUMMARY_WIDTH - 1).collect();
+    Some(format!("{cut}…"))
+}
+
+/// What short output does to a long field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trim {
+    /// Leave the field out.
+    Drop,
+    /// Replace the text with its [`summary`] and add the sibling `<field>_chars` with its length.
+    Cut,
+}
+
+/// A dotted path (`*` maps an array, as in `--pick`) and what short output does there.
+pub type Rule = (&'static str, Trim);
+
+/// Applies `rules` to `value` unless `--full` was given. A JSON object that lost anything gets
+/// `"trimmed": true`.
+pub fn shorten(value: &mut Value, rules: &[Rule]) {
+    if full() {
+        return;
+    }
+    let mut changed = false;
+    for (path, how) in rules {
+        let keys: Vec<&str> = path.split('.').collect();
+        changed |= trim_at(value, &keys, *how);
+    }
+    if let (true, Some(fields)) = (changed, value.as_object_mut()) {
+        fields.insert("trimmed".to_owned(), json!(true));
+    }
+}
+
+fn trim_at(value: &mut Value, keys: &[&str], how: Trim) -> bool {
+    let Some((key, rest)) = keys.split_first() else {
+        return false;
+    };
+    match value {
+        Value::Array(items) if *key == "*" => items
+            .iter_mut()
+            .map(|item| trim_at(item, rest, how))
+            .fold(false, |changed, one| changed | one),
+        Value::Object(map) if rest.is_empty() => match how {
+            Trim::Drop => map.remove(*key).is_some(),
+            Trim::Cut => cut_field(map, key),
+        },
+        Value::Object(map) => map
+            .get_mut(*key)
+            .is_some_and(|next| trim_at(next, rest, how)),
+        _ => false,
+    }
+}
+
+/// Replaces the text at `key` (or each text of a list of texts) with its summary where that is
+/// shorter, and records the length of the original text, or the sum for a list.
+fn cut_field(map: &mut serde_json::Map<String, Value>, key: &str) -> bool {
+    let (cut, chars) = match map.get(key) {
+        Some(Value::String(text)) => match short_text(text) {
+            Some(short) => (json!(short), text.chars().count()),
+            None => return false,
+        },
+        Some(Value::Array(items)) => {
+            let mut chars = 0;
+            let mut changed = false;
+            let cut: Vec<Value> = items
+                .iter()
+                .map(
+                    |item| match item.as_str().map(|text| (text, short_text(text))) {
+                        Some((text, Some(short))) => {
+                            chars += text.chars().count();
+                            changed = true;
+                            json!(short)
+                        }
+                        _ => item.clone(),
+                    },
+                )
+                .collect();
+            if !changed {
+                return false;
+            }
+            (json!(cut), chars)
+        }
+        _ => return false,
+    };
+    map.insert(key.to_owned(), cut);
+    map.insert(format!("{key}_chars"), json!(chars));
+    true
+}
+
+/// The summary of `text` when it leaves something out: more lines or more characters.
+fn short_text(text: &str) -> Option<String> {
+    let short = summary(text).unwrap_or_default();
+    (short != text.trim()).then_some(short)
 }
 
 /// The format the user asked for, `None` when they left it to the terminal check.
@@ -169,9 +281,14 @@ fn pick_value(value: &Value, path: &str) -> Result<String> {
             }
             _ => "the output is not an object".to_owned(),
         };
+        let hint = if value.get("trimmed") == Some(&Value::Bool(true)) {
+            "; the short output left out long fields, add --full to include them"
+        } else {
+            ""
+        };
         return Err(Error::of(
             ErrorKind::NotFound,
-            format!("--pick {path} not found; {keys}"),
+            format!("--pick {path} not found; {keys}{hint}"),
         ));
     };
     Ok(match found {
@@ -253,6 +370,40 @@ pub fn write_stdout(bytes: &[u8]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorten_drops_and_cuts_and_marks_the_output() {
+        let long = "x".repeat(150);
+        let mut value = json!({"rows": [{"body": long, "args": ["a"], "id": 1}]});
+        shorten(
+            &mut value,
+            &[("rows.*.body", Trim::Cut), ("rows.*.args", Trim::Drop)],
+        );
+        let row = &value["rows"][0];
+        assert_eq!(
+            row["body"].as_str().map(|text| text.chars().count()),
+            Some(SUMMARY_WIDTH)
+        );
+        assert_eq!(row["body_chars"], 150);
+        assert!(row.get("args").is_none());
+        assert_eq!(value["trimmed"], true);
+    }
+
+    #[test]
+    fn shorten_leaves_short_text_and_unmatched_output_alone() {
+        let mut value = json!({"title": "short", "rows": []});
+        shorten(
+            &mut value,
+            &[("title", Trim::Cut), ("rows.*.args", Trim::Drop)],
+        );
+        assert_eq!(value, json!({"title": "short", "rows": []}));
+    }
+
+    #[test]
+    fn summary_takes_the_first_non_empty_line() {
+        assert_eq!(summary("\n  first \nsecond").as_deref(), Some("first"));
+        assert_eq!(summary("  \n"), None);
+    }
 
     #[test]
     fn error_line_is_json_for_json_format_or_a_pipe_only() {

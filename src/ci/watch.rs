@@ -11,6 +11,7 @@ use super::poll::{Checked, failure, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
 use super::snapshot::{Conversation, Snapshot};
 use super::target::Resolved;
+use crate::core::output;
 use crate::forge::service::{ReviewService, ReviewSubject, kind as service_kind};
 use crate::forge::transport::TransportError;
 use crate::store::model::ReviewState;
@@ -294,7 +295,9 @@ fn change_event(key: &str, change: &Event) -> Value {
     fields.insert("target".to_owned(), key.into());
     fields.insert("kind".to_owned(), change.kind.name().into());
     fields.extend(change.fields.clone());
-    Value::Object(fields)
+    let mut line = Value::Object(fields);
+    output::shorten(&mut line, change.kind.long_fields());
+    line
 }
 
 impl Options {

@@ -161,6 +161,7 @@ fn creates_checks_updates_and_lists_a_private_task() {
         "pass",
         "--check-inputs",
         "fixture",
+        "--full",
     ]);
     assert_eq!(checked["revision"], 2);
     assert_eq!(checked["checks"][0]["inputs"], "fixture");

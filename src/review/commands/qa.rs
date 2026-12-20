@@ -106,16 +106,13 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::Resolve(args) => findings::resolve(&ctx, &args, true)?,
         QaCommand::List(args) => return list(&ctx, &args),
         QaCommand::Show { id } => view::show(&ctx, &id)?,
-        QaCommand::Status {
-            head, full, report, ..
-        } => {
+        QaCommand::Status { head, report, .. } => {
             return report::run(
                 &mut ctx,
                 &report,
                 Section::Qa,
                 report::Shown {
                     head: head.as_deref(),
-                    full,
                     ..report::Shown::default()
                 },
             );

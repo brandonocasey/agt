@@ -46,6 +46,7 @@ mod schema;
 mod secrets;
 mod session_index;
 mod sessions;
+mod short_output;
 mod status;
 mod support;
 mod sync;

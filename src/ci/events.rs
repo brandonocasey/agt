@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{Map, Value, json};
 
 use super::snapshot::{Comment, Review, Snapshot};
+use crate::core::output::{Rule, Trim};
 use crate::store::model::ReviewState;
 
 /// What an event reports a change of.
@@ -56,6 +57,15 @@ impl Kind {
 
     pub fn parse(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == text)
+    }
+
+    /// The fields of an event of this kind that short output cuts to a summary.
+    pub fn long_fields(self) -> &'static [Rule] {
+        match self {
+            Self::Comment | Self::Review => &[("body", Trim::Cut)],
+            Self::Body => &[("from", Trim::Cut), ("to", Trim::Cut)],
+            _ => &[],
+        }
     }
 
     /// Every kind name, for a message.

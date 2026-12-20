@@ -91,6 +91,8 @@ fn conforms(command: &str, actual: &Value) {
         .iter()
         .filter(|path| {
             !table.contains(path.as_str())
+                && path.as_str() != "trimmed"
+                && !path.ends_with("_chars")
                 && !records
                     .iter()
                     .any(|record| path.starts_with(&format!("{record}.")))
@@ -364,5 +366,91 @@ fn the_table_matches_ci_watch_lines() {
             printed.contains(path),
             "no line printed {path}: {printed:?}"
         );
+    }
+}
+
+/// The fields of `command` that the table marks `needs_full`, with how short output treats them.
+fn marked(command: &str) -> Vec<(String, String)> {
+    let env = Env::new().offline();
+    let mut args = vec!["schema"];
+    args.extend(command.split(' '));
+    agt(&env, &args)["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|field| {
+            Some((
+                field["path"].as_str()?.trim_end_matches('?').to_owned(),
+                field["needs_full"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn the_table_marks_the_fields_that_need_full() {
+    let marks = marked("review comment");
+    assert!(marks.contains(&("thread.comments.*.body".to_owned(), "cut".to_owned())));
+    assert!(marks.contains(&("thread.finding.tests_run".to_owned(), "dropped".to_owned())));
+    assert!(marked("issue show").is_empty());
+}
+
+/// Short output keeps every listed field that the table does not mark `dropped`, and adds
+/// nothing but `trimmed` and the `_chars` lengths of the fields it cut.
+#[test]
+fn short_output_keeps_the_unmarked_fields_of_the_table() {
+    let env = repo();
+    let short = |args: &[&str]| -> Value {
+        let output = env.bin(&env.repo).args(args).output().unwrap();
+        assert!(output.status.success(), "{}", output.stderr_text());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let commented = short(&[
+        "review",
+        "comment",
+        "--body",
+        &"b\n".repeat(80),
+        "--author",
+        "me",
+        "--path",
+        "b.txt",
+        "--line",
+        "1",
+    ]);
+    assert_eq!(commented["trimmed"], true, "{commented}");
+    let table = describe("review comment");
+    let dropped: Vec<String> = marked("review comment")
+        .into_iter()
+        .filter(|(_, form)| form == "dropped")
+        .map(|(path, _)| path)
+        .collect();
+    let mut printed = BTreeSet::new();
+    printed_paths(&commented, "", &mut printed);
+    for (path, _) in &table {
+        if path.ends_with(".**") || path.ends_with('?') {
+            continue;
+        }
+        let under_null = path.match_indices('.').any(|(end, _)| {
+            commented.pointer(&format!("/{}", path[..end].replace('.', "/"))) == Some(&Value::Null)
+        });
+        if under_null {
+            continue;
+        }
+        let gone = dropped
+            .iter()
+            .any(|at| path == at || path.starts_with(&format!("{at}.")));
+        assert_eq!(printed.contains(path), !gone, "{path}: {commented}");
+    }
+    let known: BTreeSet<&str> = table
+        .iter()
+        .map(|(path, _)| path.trim_end_matches('?'))
+        .collect();
+    for path in &printed {
+        let extra = path == "trimmed" || path.ends_with("_chars");
+        let listed = known.contains(path.as_str())
+            || known
+                .iter()
+                .any(|at| at.ends_with(".**") && path.starts_with(&at[..at.len() - 2]));
+        assert!(extra || listed, "{path} is not in the table: {commented}");
     }
 }

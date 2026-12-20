@@ -167,18 +167,29 @@ fn list(limit: Option<u32>) -> Result<Output> {
     Ok(Output::Json(shape::list("backups", backups)))
 }
 
-/// The old `backups ID`: the one backup in full, inside the list shape.
+/// The old `backups ID`: the one backup, inside the list shape.
 fn one_listed(id: &str) -> Result<Output> {
     let (record, dir) = find(id)?;
-    Ok(Output::Json(shape::list(
-        "backups",
-        vec![summary(&record, &dir, false)],
-    )))
+    let mut list = shape::list("backups", vec![summary(&record, &dir, !output::full())]);
+    mark_counted(&mut list);
+    Ok(Output::Json(list))
 }
 
+/// One backup; its `file_modes` and `deleted` lists print only with `--full`.
 fn show(id: &str) -> Result<Output> {
     let (record, dir) = find(id)?;
-    Ok(Output::Json(summary(&record, &dir, false)))
+    let mut backup = summary(&record, &dir, !output::full());
+    mark_counted(&mut backup);
+    Ok(Output::Json(backup))
+}
+
+/// Adds `"trimmed": true` to `value` when it holds counts in place of the lists.
+fn mark_counted(value: &mut Value) {
+    let counted = value.pointer("/backups/0/file_mode_count").is_some()
+        || value.get("file_mode_count").is_some();
+    if let (true, Some(fields)) = (counted, value.as_object_mut()) {
+        fields.insert("trimmed".to_owned(), json!(true));
+    }
 }
 
 /// Where a backup lives: its archive, or an older backup's directory and ref.
@@ -200,7 +211,7 @@ pub(super) fn delete(record: &Record, path: &Path) -> Result<()> {
     fs::remove_dir_all(path).map_err(ctx(format!("remove {}", path.display())))
 }
 
-/// One backup's record plus where it lives. In the list view, `file_mode_count` and
+/// One backup's record plus where it lives. With `listing`, `file_mode_count` and
 /// `deleted_count` replace `file_modes` and `deleted`. Those two can run to megabytes across
 /// many backups.
 fn summary(record: &Record, path: &Path, listing: bool) -> Value {
