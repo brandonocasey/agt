@@ -54,7 +54,7 @@ pub struct Cli {
     /// `agt schema` marks the fields that need `--full`.
     #[arg(long, global = true)]
     full: bool,
-    /// The subcommands that were named, such as `issue push`, for [`schema::find`].
+    /// The subcommands named on the command line, such as `issue push`.
     #[arg(skip)]
     command_path: String,
     #[command(subcommand)]

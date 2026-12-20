@@ -197,8 +197,8 @@ fn trim_at(value: &mut Value, keys: &[&str], how: Trim) -> bool {
     }
 }
 
-/// Replaces the text at `key` (or each text of a list of texts) with its summary where that is
-/// shorter, and records the length of the original text, or the sum over every text of a list.
+/// Replaces each text at `key` with its summary where that is shorter.
+/// Records the length beside it, or the sum over a list.
 fn cut_field(map: &mut serde_json::Map<String, Value>, key: &str) -> bool {
     let (cut, chars) = match map.get(key) {
         Some(Value::String(text)) => match short_text(text) {

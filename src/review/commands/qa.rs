@@ -578,8 +578,7 @@ fn evaluated(ctx: &Ctx, head: Option<&str>) -> Result<Option<(String, String)>> 
     Ok(Some((scope.head, tree)))
 }
 
-/// The QA status, with every commit and whether a check covers it, and every QA run with its
-/// checks.
+/// The QA status: every commit with its check coverage, and every QA run with its checks.
 pub(super) fn status(ctx: &Ctx, head: Option<&str>) -> Result<Value> {
     let scope = ctx.scope()?;
     let evaluated = evaluated(ctx, head)?;

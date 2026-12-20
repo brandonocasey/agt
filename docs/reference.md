@@ -120,14 +120,14 @@ A global flag that does nothing for a command is hidden from its help.
 ### Short output and `--full`
 
 Most commands print short output: counts, ids, titles, states and one-line summaries.
-The global `--full` flag prints the long text as well: bodies, request arguments, logs and stored records.
+The global `--full` flag prints the long text whole: bodies, request arguments, logs and stored records.
 `agt schema` lists `needs_full` marks with or without the flag.
 
 A text that short output cuts becomes its first non-empty line.
 A line over 100 characters is cut to 99 and ends in `…`.
 A line that fits has no mark.
 The sibling `<field>_chars` gives the length of the whole text.
-For a list of texts it is the total length of every string in the list, cut or not.
+For a list of texts, it totals every string's length, cut or not.
 Short output leaves some fields out, such as the list of tests a finding ran.
 A JSON object that left out or cut anything has `"trimmed": true` at the top.
 Field paths do not change, so `--pick thread.id` works in both forms.
@@ -161,7 +161,7 @@ These need `--full` for the whole text:
 | `worktree backups show` | `file_mode_count` and `deleted_count` in place of `file_modes` and `deleted` |
 
 `review status`, `qa status` and `status` print every commit and run only with `--full`.
-The nested `status` of `review run end` and `qa run end` never prints them, with or without `--full`.
+The nested `status` of `review run end` and `qa run end` omits them, even with `--full`.
 A plan printed without `--yes`, such as `task delete` and `review finding kill`, is cut the same way.
 
 ### Confirm and preview
@@ -309,7 +309,6 @@ A top-level array has no keys to name.
 The exit status is 6. Do not retry such a write.
 A `*` path fails when one item lacks the key.
 
-A `--pick` path that short output left out fails and names `--full`; see Short output and `--full`.
 
 `--pick` on a command that prints text (a table, a prompt, a message) prints nothing.
 It says so on stderr and exits 6.

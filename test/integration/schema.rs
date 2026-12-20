@@ -477,8 +477,8 @@ fn the_table_marks_the_fields_that_need_full() {
     assert!(marked("issue show").is_empty());
 }
 
-/// Short output keeps every listed field that the table does not mark `dropped`, and adds
-/// nothing but `trimmed` and the `_chars` lengths of the fields it cut.
+/// Short output keeps every listed field the table does not mark `dropped`.
+/// It adds only `trimmed` and the `_chars` lengths of cut fields.
 #[test]
 fn short_output_keeps_the_unmarked_fields_of_the_table() {
     let env = repo();

@@ -142,10 +142,8 @@ It goes before or after the subcommand.
 Relative path arguments are taken from `DIR`.
 `agt worktree delete` and `agt cleanup --kind worktrees` protect the worktree agt started in.
 
-Most commands print short output: counts, ids, titles and one-line summaries.
-The global `--full` flag prints bodies, request arguments and stored records whole.
-A JSON result that left something out has `"trimmed": true`.
-`agt schema <command>` marks the fields that need `--full`.
+Most commands print short output.
+The global `--full` flag prints the long text whole; see [Short output](docs/reference.md#short-output-and---full).
 
 `--offline` (also `AGT_OFFLINE=1`) is a global flag that blocks network access.
 The reference lists each command's behavior.

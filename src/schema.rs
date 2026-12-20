@@ -59,8 +59,8 @@ pub struct Shape {
     pub trim: &'static [&'static [Rule]],
 }
 
-/// What short output does to the thread at `$at` of the output: comment bodies and the finding's
-/// evidence are cut and the test list is left out.
+/// Short output cuts the comment bodies and finding evidence of the thread at `$at`.
+/// It leaves out the test list.
 macro_rules! thread_short {
     ($at:literal) => {
         &[

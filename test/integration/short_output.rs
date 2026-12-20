@@ -1,5 +1,5 @@
-//! Short output by default and `--full` for the long text: each changed command prints a
-//! one-line summary of its long fields and `trimmed: true`, and `--full` prints the whole text.
+//! Short output cuts long fields to summaries and marks `trimmed: true`.
+//! `--full` prints them whole.
 
 use std::io::Write;
 use std::process::Stdio;
@@ -381,7 +381,7 @@ fn full_is_a_global_flag_before_the_subcommand() {
     assert_eq!(value["thread"]["comments"][0]["body"], body.as_str());
 }
 
-/// `run end --full` prints the brief nested `status` as `run end` always has: whole check text,
+/// `run end --full` prints the brief nested `status`: whole check text,
 /// without the per-commit list, runs and tree ids, and without `trimmed`.
 #[test]
 fn run_end_full_keeps_the_brief_nested_status() {
