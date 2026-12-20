@@ -304,7 +304,7 @@ fn pick_value(value: &Value, path: &str) -> Result<String> {
             _ => "the output is not an object".to_owned(),
         };
         let hint = if value.get("trimmed") == Some(&Value::Bool(true)) {
-            "; the short output left out long fields, add --full to include them"
+            "; if it is a long field that short output leaves out, add --full"
         } else {
             ""
         };
