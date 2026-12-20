@@ -247,6 +247,15 @@ const CHECK_ROW: &[Field] = &[
     ("checks.*.log_exists", "boolean"),
 ];
 
+/// How `check run` ran a check: the command, its exit code, when, for how long, and where it logged.
+const CHECK_RAN: &[Field] = &[
+    ("command", "array"),
+    ("exit", "number"),
+    ("ran_at", "string"),
+    ("duration_ms", "number"),
+    ("log", "string"),
+];
+
 /// The state of a PR/MR's checks, as `agt status` adds it.
 const CI_STATE: &[Field] = &[("status", "string"), ("reason", "string|null")];
 
@@ -461,8 +470,8 @@ const STATUS: &[Field] = &[
     ("opened_at", "string|null"),
 ];
 
-/// What `review status` and `status` print that `run end` and short output leave out.
-const STATUS_LEFT_OUT: &[Field] = &[
+/// The per-commit list that `review status` and `status` print and short output leaves out.
+const STATUS_COMMITS: &[Field] = &[
     ("commits", "array"),
     ("commits.*.sha", "string"),
     ("commits.*.subject", "string"),
@@ -470,6 +479,10 @@ const STATUS_LEFT_OUT: &[Field] = &[
     ("commits.*.reviewed", "boolean"),
     ("commits.*.match", "string|null"),
     ("commits.*.by", "array"),
+];
+
+/// The runs and trees that `review status` and `status` print and short output leaves out.
+const STATUS_RUNS: &[Field] = &[
     ("runs", "array"),
     ("runs.*.id", "string"),
     ("runs.*.started_at", "string"),
@@ -703,7 +716,8 @@ pub const SHAPES: &[Shape] = &[
     .short(&[&[("threads.*.body", Trim::Cut)], check_short!("checks.*")]),
     json(&["review status"], STATUS)
         .mount(&[
-            ("", STATUS_LEFT_OUT),
+            ("", STATUS_COMMITS),
+            ("", STATUS_RUNS),
             ("", UNTESTED_COMMITS),
             ("qa.checks.*", CHECK_TEXT),
         ])
@@ -719,7 +733,8 @@ pub const SHAPES: &[Shape] = &[
     }
     .short(&[check_short!("qa.checks.*"), STATUS_SHORT])
     .mount(&[
-        ("", STATUS_LEFT_OUT),
+        ("", STATUS_COMMITS),
+        ("", STATUS_RUNS),
         ("", UNTESTED_COMMITS),
         ("qa.checks.*", CHECK_TEXT),
         ("pr", PR),
@@ -935,13 +950,9 @@ pub const SHAPES: &[Shape] = &[
             ("recorded", "boolean"),
             ("reason", "string|null"),
             ("warnings", "array"),
-            ("command", "array"),
-            ("exit", "number"),
-            ("ran_at", "string"),
-            ("duration_ms", "number"),
-            ("log", "string"),
         ],
-    ),
+    )
+    .with(CHECK_RAN),
     json(
         &["check list"],
         &[
