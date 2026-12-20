@@ -380,3 +380,44 @@ fn full_is_a_global_flag_before_the_subcommand() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["thread"]["comments"][0]["body"], body.as_str());
 }
+
+/// `agt <domain> status` with `--pick`, giving the process output.
+fn pick_status(env: &Env, domain: &str, path: &str, extra: &[&str]) -> std::process::Output {
+    env.bin(&env.repo)
+        .args([domain, "status", "--pick", path])
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn status_commands_mark_the_fields_short_output_leaves_out() {
+    let env = branch();
+    let cases: [(&str, &[&str], &str); 2] = [
+        (
+            "review",
+            &["commits", "runs", "head_tree", "worktree.tree"],
+            "commits",
+        ),
+        ("qa", &["commits", "qa_runs"], "qa_runs"),
+    ];
+    for (domain, left_out, picked) in cases {
+        let short = run(&env, domain, &["status"]);
+        assert_eq!(short["trimmed"], true, "{domain}: {short}");
+        let full = run(&env, domain, &["status", "--full"]);
+        assert!(full.get("trimmed").is_none(), "{domain}: {full}");
+        for path in left_out {
+            assert!(at(&short, path).is_null(), "{domain} {path}: {short}");
+            assert!(!at(&full, path).is_null(), "{domain} {path}: {full}");
+        }
+        let failed = pick_status(&env, domain, picked, &[]);
+        assert_eq!(failed.status.code(), Some(6), "{}", failed.stderr_text());
+        assert!(
+            failed.stderr_text().contains("--full"),
+            "{}",
+            failed.stderr_text()
+        );
+        let shown = pick_status(&env, domain, picked, &["--full"]);
+        assert!(shown.status.success(), "{}", shown.stderr_text());
+    }
+}

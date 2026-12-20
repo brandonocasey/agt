@@ -18,7 +18,7 @@ use crate::review::cli::ReportArgs;
 use crate::store::model::{Check, Forge, Outcome, Resolution, Target, TargetKind, Thread};
 
 use super::run::check_review_name;
-use super::status::{brief_status, earlier_versions, review_entry, status};
+use super::status::{earlier_versions, review_entry, status};
 use super::{Ctx, qa};
 
 /// Which part of a target's state a command reports.
@@ -121,15 +121,13 @@ pub(super) fn run(
         )));
     }
     Ok(Output::Json(if section == Section::Qa {
-        qa::status(ctx, head, output::full())?
+        qa::status(ctx, head)?
     } else {
         let mut status = status(ctx, head)?;
         if output::full() {
             earlier_versions(ctx, &mut status)?;
-            status
-        } else {
-            brief_status(status)
         }
+        status
     }))
 }
 

@@ -138,6 +138,17 @@ pub enum Trim {
 /// A dotted path (`*` maps an array, as in `--pick`) and what short output does there.
 pub type Rule = (&'static str, Trim);
 
+/// Short `status` output leaves out the per-commit list, runs and tree ids.
+pub const STATUS_SHORT: &[Rule] = &[
+    ("commits", Trim::Drop),
+    ("runs", Trim::Drop),
+    ("head_tree", Trim::Drop),
+    ("worktree.tree", Trim::Drop),
+];
+
+/// Short `qa status` output leaves out the per-commit list and the QA runs.
+pub const QA_STATUS_SHORT: &[Rule] = &[("commits", Trim::Drop), ("qa_runs", Trim::Drop)];
+
 /// Applies `rules` to `value` unless `--full` was given. A JSON object that lost anything gets
 /// `"trimmed": true`.
 pub fn shorten(value: &mut Value, rules: &[Rule]) {

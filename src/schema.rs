@@ -5,7 +5,7 @@ use clap::Args;
 use serde_json::{Value, json};
 
 use crate::core::error::{Result, usage};
-use crate::core::output::{Output, Rule, Trim};
+use crate::core::output::{Output, QA_STATUS_SHORT, Rule, STATUS_SHORT, Trim};
 use crate::core::shape;
 
 #[derive(Args)]
@@ -419,8 +419,24 @@ const STATUS: &[Field] = &[
     ("review_from", "string"),
     ("covered_by", "array"),
     ("imported_records", "array"),
+    ("commits", "array"),
+    ("commits.*.sha", "string"),
+    ("commits.*.subject", "string"),
+    ("commits.*.patch_id", "string|null"),
+    ("commits.*.reviewed", "boolean"),
+    ("commits.*.match", "string|null"),
+    ("commits.*.by", "array"),
+    ("runs", "array"),
+    ("runs.*.id", "string"),
+    ("runs.*.started_at", "string"),
+    ("runs.*.ended_at", "string|null"),
+    ("runs.*.passes", "array"),
+    ("runs.*.record", "string|null"),
+    ("runs.*.repaired_head", "string|null"),
+    ("head_tree", "string|null"),
     ("worktree", "object"),
     ("worktree.dirty", "boolean"),
+    ("worktree.tree", "string"),
     ("worktree.covered_by", "array"),
     ("worktree.reviewed", "boolean"),
     ("worktree.reviews", "number"),
@@ -622,7 +638,7 @@ pub const SHAPES: &[Shape] = &[
         ],
     )
     .short(&[&[("threads.*.body", Trim::Cut)], check_short!("checks.*")]),
-    json(&["review status"], STATUS).short(&[check_short!("qa.checks.*")]),
+    json(&["review status"], STATUS).short(&[check_short!("qa.checks.*"), STATUS_SHORT]),
     Shape {
         also: &[
             ("pr", "object|null"),
@@ -632,7 +648,7 @@ pub const SHAPES: &[Shape] = &[
         ],
         ..json(&["status"], STATUS)
     }
-    .short(&[check_short!("qa.checks.*")])
+    .short(&[check_short!("qa.checks.*"), STATUS_SHORT])
     .mount(&[
         ("pr", PR),
         ("ci", CI_STATE),
@@ -645,14 +661,24 @@ pub const SHAPES: &[Shape] = &[
         &[
             ("target", "string"),
             ("head", "string"),
-            ("qa", "object"),
+            ("qa", "object|null"),
             ("opened_at", "string|null"),
             ("untested_commits", "array"),
             ("tested_head", "string|null"),
+            ("untested_commits.*.sha", "string"),
+            ("untested_commits.*.subject", "string"),
             ("fixed", "object"),
+            ("fixed.checks", "array"),
+            ("fixed.threads", "array"),
+            ("commits", "array"),
+            ("commits.*.sha", "string"),
+            ("commits.*.subject", "string"),
+            ("commits.*.tested?", "boolean"),
+            ("qa_runs", "array"),
+            ("qa_runs.*.**", "object"),
         ],
     )
-    .short(&[check_short!("qa.checks.*")]),
+    .short(&[check_short!("qa.checks.*"), QA_STATUS_SHORT]),
     json(&["task show"], TASK),
     json(&["task create", "task edit"], TASK).short(&[TASK_SHORT]),
     json(

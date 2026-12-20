@@ -74,9 +74,19 @@ fn printed_paths(value: &Value, prefix: &str, found: &mut BTreeSet<String>) {
 
 /// The table's paths for `command`, checked against `actual`: every key path the command printed
 /// is listed (or lies below a `.**` record), and every listed path is there with a listed type.
+/// A path the table marks `dropped` may be missing from trimmed short output.
 #[track_caller]
 fn conforms(command: &str, actual: &Value) {
     let shape = describe(command);
+    let dropped: Vec<String> = if actual["trimmed"] == true {
+        marked(command)
+            .into_iter()
+            .filter(|(_, form)| form == "dropped")
+            .map(|(path, _)| path)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut printed = BTreeSet::new();
     printed_paths(actual, "", &mut printed);
     let table: BTreeSet<&str> = shape
@@ -110,7 +120,8 @@ fn conforms(command: &str, actual: &Value) {
         }
         let parts: Vec<&str> = path.split('.').collect();
         let Some(found) = reach(actual, &parts) else {
-            assert!(optional, "`{command}` lacks {path}: {actual}");
+            let is_dropped = dropped.iter().any(|at| at == path);
+            assert!(optional || is_dropped, "`{command}` lacks {path}: {actual}");
             continue;
         };
         for value in found {
@@ -177,6 +188,9 @@ fn the_table_matches_the_local_commands() {
     conforms("review show", &agt(&env, &["review", "show", "h1"]));
     conforms("review list", &agt(&env, &["review", "list"]));
     conforms("review status", &agt(&env, &["review", "status"]));
+    conforms("review status", &agt(&env, &["review", "status", "--full"]));
+    conforms("qa status", &agt(&env, &["qa", "status"]));
+    conforms("qa status", &agt(&env, &["qa", "status", "--full"]));
     conforms("status", &agt(&env, &["status"]));
 
     let linked = env.path("linked");
@@ -389,6 +403,23 @@ fn marked(command: &str) -> Vec<(String, String)> {
 
 #[test]
 fn the_table_marks_the_fields_that_need_full() {
+    let status_marks = |command| -> BTreeSet<String> {
+        marked(command)
+            .into_iter()
+            .filter(|(_, form)| form == "dropped")
+            .map(|(path, _)| path)
+            .collect()
+    };
+    assert!(
+        ["commits", "runs", "head_tree", "worktree.tree"]
+            .iter()
+            .all(|path| status_marks("review status").contains(*path))
+    );
+    assert!(
+        ["commits", "qa_runs"]
+            .iter()
+            .all(|path| status_marks("qa status").contains(*path))
+    );
     let marks = marked("review comment");
     assert!(marks.contains(&("thread.comments.*.body".to_owned(), "cut".to_owned())));
     assert!(marks.contains(&("thread.finding.tests_run".to_owned(), "dropped".to_owned())));
