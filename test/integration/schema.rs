@@ -475,6 +475,9 @@ fn the_table_marks_the_fields_that_need_full() {
     assert!(marks.contains(&("thread.comments.*.body".to_owned(), "cut".to_owned())));
     assert!(marks.contains(&("thread.finding.tests_run".to_owned(), "dropped".to_owned())));
     assert!(marked("issue show").is_empty());
+    let dropped = |path: &str| (path.to_owned(), "dropped".to_owned());
+    assert!(marked("issue push").contains(&dropped("trackers.*.writes.*.args")));
+    assert!(marked("issue sync").contains(&dropped("push.trackers.*.writes.*.body")));
 }
 
 /// Short output keeps every listed field the table does not mark `dropped`.

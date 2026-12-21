@@ -3089,8 +3089,8 @@ A never-pushed parent with children cannot be discarded; detach or reparent its 
 Other issues are untouched.
 
 `push [--dry-run] [--force]` sends the queue, per issue in this order: create, then
-one update with changed issue fields, then a parent update, then each comment. `--dry-run` prints the exact
-`gh`/`glab` argument list and body of every write (`writes`) and reads only.
+one update with changed issue fields, then a parent update, then each comment. `--dry-run` lists every write (`writes`) and reads only;
+with `--full` each write has the exact `gh`/`glab` argument list and body.
 Each tracker appears once, including any local issues destined for it. With local issues
 and several destinations, previews also require `--tracker`. A real run lists each issue
 once under `sent`, retaining its first operation's `kind` and create/claim `number`.

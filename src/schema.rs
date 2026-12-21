@@ -104,6 +104,15 @@ macro_rules! write_short {
     };
 }
 
+/// One write of an `issue push` or `issue sync` dry run.
+const DRY_WRITE: &[Field] = &[
+    ("issue", "string"),
+    ("kind", "string"),
+    ("title", "string"),
+    ("args?", "array"),
+    ("body?", "string"),
+];
+
 /// What an issue has in a list and in `issue show`.
 const ISSUE_SHARED: &[Field] = &[
     ("key", "string"),
@@ -795,12 +804,21 @@ pub const SHAPES: &[Shape] = &[
     json(&["qa finding"], THREAD_RESULT)
         .mount(&[("thread", THREAD)])
         .short(&[thread_short!("thread")]),
-    json(&["issue sync"], &[("trackers", "array")])
-        .short(&[write_short!("push.trackers.*.writes.*")]),
+    json(
+        &["issue sync"],
+        &[
+            ("trackers?", "array"),
+            ("dry_run?", "boolean"),
+            ("push?", "object"),
+        ],
+    )
+    .mount(&[("push.trackers.*.writes.*", DRY_WRITE)])
+    .short(&[write_short!("push.trackers.*.writes.*")]),
     json(
         &["issue push"],
         &[("dry_run", "boolean"), ("trackers", "array")],
     )
+    .mount(&[("trackers.*.writes.*", DRY_WRITE)])
     .short(&[write_short!("trackers.*.writes.*")]),
     list(
         &["pr upload"],
