@@ -1,6 +1,8 @@
 //! `agt schema`: the table MUST describe what the commands print.
 
 use std::collections::BTreeSet;
+use std::io::Write;
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 
@@ -74,9 +76,19 @@ fn printed_paths(value: &Value, prefix: &str, found: &mut BTreeSet<String>) {
 
 /// The table's paths for `command`, checked against `actual`: every key path the command printed
 /// is listed (or lies below a `.**` record), and every listed path is there with a listed type.
+/// A path the table marks `dropped` may be missing from trimmed short output.
 #[track_caller]
 fn conforms(command: &str, actual: &Value) {
     let shape = describe(command);
+    let dropped: Vec<String> = if actual["trimmed"] == true {
+        marked(command)
+            .into_iter()
+            .filter(|(_, form)| form == "dropped")
+            .map(|(path, _)| path)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut printed = BTreeSet::new();
     printed_paths(actual, "", &mut printed);
     let table: BTreeSet<&str> = shape
@@ -91,6 +103,8 @@ fn conforms(command: &str, actual: &Value) {
         .iter()
         .filter(|path| {
             !table.contains(path.as_str())
+                && path.as_str() != "trimmed"
+                && !path.ends_with("_chars")
                 && !records
                     .iter()
                     .any(|record| path.starts_with(&format!("{record}.")))
@@ -108,7 +122,8 @@ fn conforms(command: &str, actual: &Value) {
         }
         let parts: Vec<&str> = path.split('.').collect();
         let Some(found) = reach(actual, &parts) else {
-            assert!(optional, "`{command}` lacks {path}: {actual}");
+            let is_dropped = dropped.iter().any(|at| at == path);
+            assert!(optional || is_dropped, "`{command}` lacks {path}: {actual}");
             continue;
         };
         for value in found {
@@ -175,6 +190,9 @@ fn the_table_matches_the_local_commands() {
     conforms("review show", &agt(&env, &["review", "show", "h1"]));
     conforms("review list", &agt(&env, &["review", "list"]));
     conforms("review status", &agt(&env, &["review", "status"]));
+    conforms("review status", &agt(&env, &["review", "status", "--full"]));
+    conforms("qa status", &agt(&env, &["qa", "status"]));
+    conforms("qa status", &agt(&env, &["qa", "status", "--full"]));
     conforms("status", &agt(&env, &["status"]));
 
     let linked = env.path("linked");
@@ -206,6 +224,55 @@ fn the_table_matches_the_local_commands() {
     conforms("config show", &agt(&env, &["config", "show"]));
     conforms("config check", &agt(&env, &["config", "check"]));
     conforms("schema", &agt(&env, &["schema", "pr", "list"]));
+}
+
+#[test]
+fn the_table_matches_run_end() {
+    let env = repo();
+    let started = agt(&env, &["review", "run", "start"]);
+    let run = started["run"].as_str().unwrap().to_owned();
+    let mut pass_end = env
+        .bin(&env.repo)
+        .args(["review", "pass", "end", "--run", &run, "--pass", "c1p0"])
+        .args(["--findings", "-", "--reviewer", "r1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    pass_end.stdin.take().unwrap().write_all(b"[]").unwrap();
+    let output = pass_end.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", output.stderr_text());
+    let ended = agt(&env, &["review", "run", "end", "--run", &run]);
+    conforms("review run end", &ended);
+    let started = agt(
+        &env,
+        &[
+            "qa",
+            "run",
+            "start",
+            "--model",
+            "m1",
+            "--harness",
+            "claude-code",
+        ],
+    );
+    let run = started["run"].as_str().unwrap().to_owned();
+    agt(
+        &env,
+        &[
+            "qa",
+            "check",
+            "--run",
+            &run,
+            "--name",
+            "login",
+            "--outcome",
+            "fail",
+        ],
+    );
+    let ended = agt(&env, &["qa", "run", "end", "--run", &run]);
+    conforms("qa run end", &ended);
 }
 
 #[test]
@@ -364,5 +431,111 @@ fn the_table_matches_ci_watch_lines() {
             printed.contains(path),
             "no line printed {path}: {printed:?}"
         );
+    }
+}
+
+/// The fields of `command` that the table marks `needs_full`, with how short output treats them.
+fn marked(command: &str) -> Vec<(String, String)> {
+    let env = Env::new().offline();
+    let mut args = vec!["schema"];
+    args.extend(command.split(' '));
+    agt(&env, &args)["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|field| {
+            Some((
+                field["path"].as_str()?.trim_end_matches('?').to_owned(),
+                field["needs_full"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn the_table_marks_the_fields_that_need_full() {
+    let status_marks = |command| -> BTreeSet<String> {
+        marked(command)
+            .into_iter()
+            .filter(|(_, form)| form == "dropped")
+            .map(|(path, _)| path)
+            .collect()
+    };
+    assert!(
+        ["commits", "runs", "head_tree", "worktree.tree"]
+            .iter()
+            .all(|path| status_marks("review status").contains(*path))
+    );
+    assert!(
+        ["commits", "qa_runs"]
+            .iter()
+            .all(|path| status_marks("qa status").contains(*path))
+    );
+    let marks = marked("review comment");
+    assert!(marks.contains(&("thread.comments.*.body".to_owned(), "cut".to_owned())));
+    assert!(marks.contains(&("thread.finding.tests_run".to_owned(), "dropped".to_owned())));
+    assert!(marked("issue show").is_empty());
+    let dropped = |path: &str| (path.to_owned(), "dropped".to_owned());
+    assert!(marked("issue push").contains(&dropped("trackers.*.writes.*.args")));
+    assert!(marked("issue sync").contains(&dropped("push.trackers.*.writes.*.body")));
+}
+
+/// Short output keeps every listed field the table does not mark `dropped`.
+/// It adds only `trimmed` and the `_chars` lengths of cut fields.
+#[test]
+fn short_output_keeps_the_unmarked_fields_of_the_table() {
+    let env = repo();
+    let short = |args: &[&str]| -> Value {
+        let output = env.bin(&env.repo).args(args).output().unwrap();
+        assert!(output.status.success(), "{}", output.stderr_text());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let commented = short(&[
+        "review",
+        "comment",
+        "--body",
+        &"b\n".repeat(80),
+        "--author",
+        "me",
+        "--path",
+        "b.txt",
+        "--line",
+        "1",
+    ]);
+    assert_eq!(commented["trimmed"], true, "{commented}");
+    let table = describe("review comment");
+    let dropped: Vec<String> = marked("review comment")
+        .into_iter()
+        .filter(|(_, form)| form == "dropped")
+        .map(|(path, _)| path)
+        .collect();
+    let mut printed = BTreeSet::new();
+    printed_paths(&commented, "", &mut printed);
+    for (path, _) in &table {
+        if path.ends_with(".**") || path.ends_with('?') {
+            continue;
+        }
+        let under_null = path.match_indices('.').any(|(end, _)| {
+            commented.pointer(&format!("/{}", path[..end].replace('.', "/"))) == Some(&Value::Null)
+        });
+        if under_null {
+            continue;
+        }
+        let gone = dropped
+            .iter()
+            .any(|at| path == at || path.starts_with(&format!("{at}.")));
+        assert_eq!(printed.contains(path), !gone, "{path}: {commented}");
+    }
+    let known: BTreeSet<&str> = table
+        .iter()
+        .map(|(path, _)| path.trim_end_matches('?'))
+        .collect();
+    for path in &printed {
+        let extra = path == "trimmed" || path.ends_with("_chars");
+        let listed = known.contains(path.as_str())
+            || known
+                .iter()
+                .any(|at| at.ends_with(".**") && path.starts_with(&at[..at.len() - 2]));
+        assert!(extra || listed, "{path} is not in the table: {commented}");
     }
 }

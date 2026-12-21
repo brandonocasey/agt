@@ -5,7 +5,9 @@ use clap::Args;
 use serde_json::{Value, json};
 
 use crate::core::error::{Result, usage};
-use crate::core::output::Output;
+use crate::core::output::{
+    Output, QA_STATUS_SHORT, Rule, STATUS_SHORT, Trim, WATCH_BODY_SHORT, WATCH_COMMENT_SHORT,
+};
 use crate::core::shape;
 
 #[derive(Args)]
@@ -53,7 +55,63 @@ pub struct Shape {
     /// Field lists that sit below a path of the output: `("pr", PR)` lists `pr.number`, and so on.
     /// An empty path adds the list at the top.
     pub mounts: &'static [(&'static str, &'static [Field])],
+    /// The long fields the command prints only with `--full`; see [`output::shorten`].
+    pub trim: &'static [&'static [Rule]],
 }
+
+/// Short output cuts the comment bodies and finding evidence of the thread at `$at`.
+/// It leaves out the test list.
+macro_rules! thread_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, ".comments.*.body"), Trim::Cut),
+            (concat!($at, ".finding.evidence"), Trim::Cut),
+            (concat!($at, ".finding.tests_run"), Trim::Drop),
+        ]
+    };
+}
+
+/// What short output does to the killed finding at `$at`: its text is cut, its test list left out.
+macro_rules! killed_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, ".scenario"), Trim::Cut),
+            (concat!($at, ".evidence"), Trim::Cut),
+            (concat!($at, ".tests_run"), Trim::Drop),
+        ]
+    };
+}
+
+/// What short output does to the QA check at `$at`: its steps, evidence and note are cut.
+macro_rules! check_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, ".steps"), Trim::Cut),
+            (concat!($at, ".evidence"), Trim::Cut),
+            (concat!($at, ".note"), Trim::Cut),
+        ]
+    };
+}
+
+/// What short output does to the dry-run write at `$at`: its request arguments and body are
+/// dropped.
+macro_rules! write_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, ".args"), Trim::Drop),
+            (concat!($at, ".body"), Trim::Drop),
+        ]
+    };
+}
+
+/// One write of an `issue push` or `issue sync` dry run.
+const DRY_WRITE: &[Field] = &[
+    ("issue", "string"),
+    ("kind", "string"),
+    ("title", "string"),
+    ("args?", "array"),
+    ("body?", "string"),
+];
 
 /// What an issue has in a list and in `issue show`.
 const ISSUE_SHARED: &[Field] = &[
@@ -207,6 +265,15 @@ const CHECK_ROW: &[Field] = &[
     ("checks.*.duration_ms", "number"),
     ("checks.*.log", "string"),
     ("checks.*.log_exists", "boolean"),
+];
+
+/// How `check run` ran a check: the command, its exit code, when, for how long, and where it logged.
+const CHECK_RAN: &[Field] = &[
+    ("command", "array"),
+    ("exit", "number"),
+    ("ran_at", "string"),
+    ("duration_ms", "number"),
+    ("log", "string"),
 ];
 
 /// The state of a PR/MR's checks, as `agt status` adds it.
@@ -374,18 +441,27 @@ const STATUS: &[Field] = &[
     ("branch", "string|null"),
     ("base", "string"),
     ("head", "string"),
-    ("untested_commits", "array"),
-    ("untested_commits.*.sha", "string"),
-    ("untested_commits.*.subject", "string"),
     ("reviewed", "boolean"),
     ("reviews_at_head", "number"),
     ("last_reviewed_head", "string|null"),
     ("review_from", "string"),
     ("covered_by", "array"),
+    ("covered_by.*.target", "string"),
+    ("covered_by.*.run", "string"),
+    ("covered_by.*.pass", "string"),
+    ("covered_by.*.kind", "string"),
+    ("covered_by.*.major_found", "boolean"),
+    ("covered_by.*.match", "array"),
     ("imported_records", "array"),
     ("worktree", "object"),
     ("worktree.dirty", "boolean"),
     ("worktree.covered_by", "array"),
+    ("worktree.covered_by.*.target", "string"),
+    ("worktree.covered_by.*.run", "string"),
+    ("worktree.covered_by.*.pass", "string"),
+    ("worktree.covered_by.*.kind", "string"),
+    ("worktree.covered_by.*.major_found", "boolean"),
+    ("worktree.covered_by.*.match", "array"),
     ("worktree.reviewed", "boolean"),
     ("worktree.reviews", "number"),
     ("fixed", "object"),
@@ -412,6 +488,80 @@ const STATUS: &[Field] = &[
     ("tested_head", "string|null"),
     ("qa", "object|null"),
     ("opened_at", "string|null"),
+];
+
+/// The per-commit list that `review status` and `status` print and short output leaves out.
+const STATUS_COMMITS: &[Field] = &[
+    ("commits", "array"),
+    ("commits.*.sha", "string"),
+    ("commits.*.subject", "string"),
+    ("commits.*.patch_id", "string|null"),
+    ("commits.*.reviewed", "boolean"),
+    ("commits.*.match", "string|null"),
+    ("commits.*.by", "array"),
+];
+
+/// The runs and trees that `review status` and `status` print and short output leaves out.
+const STATUS_RUNS: &[Field] = &[
+    ("runs", "array"),
+    ("runs.*.id", "string"),
+    ("runs.*.started_at", "string"),
+    ("runs.*.ended_at", "string|null"),
+    ("runs.*.passes", "array"),
+    ("runs.*.record", "string|null"),
+    ("runs.*.repaired_head", "string|null"),
+    ("head_tree", "string|null"),
+    ("worktree.tree", "string"),
+];
+
+/// The commits a status lists as not yet reviewed or tested.
+const UNTESTED_COMMITS: &[Field] = &[
+    ("untested_commits", "array"),
+    ("untested_commits.*.sha", "string"),
+    ("untested_commits.*.subject", "string"),
+];
+
+/// The target, review and run that a run or pass command reports.
+const RUN_REF: &[Field] = &[("target", "string"), ("id", "string"), ("run", "string")];
+
+/// The per-commit list and the runs of `qa status`, which short output leaves out.
+const QA_COMMITS: &[Field] = &[
+    ("commits", "array"),
+    ("commits.*.sha", "string"),
+    ("commits.*.subject", "string"),
+    ("commits.*.tested?", "boolean"),
+    ("qa_runs", "array"),
+    ("qa_runs.*.**", "object"),
+];
+
+/// What `qa status` prints.
+const QA_STATUS: &[Field] = &[
+    ("qa", "object|null"),
+    ("head", "string"),
+    ("target", "string"),
+    ("tested_head", "string|null"),
+    ("opened_at", "string|null"),
+    ("fixed", "object"),
+    ("fixed.checks", "array"),
+    ("fixed.threads", "array"),
+];
+
+/// The free text of a QA check, which short output cuts.
+const CHECK_TEXT: &[Field] = &[
+    ("steps?", "string|null"),
+    ("evidence?", "array"),
+    ("note?", "string|null"),
+];
+
+/// Short output cuts the free text of a task and leaves out the inputs of its checks.
+const TASK_SHORT: &[Rule] = &[
+    ("objective", Trim::Cut),
+    ("task_boundary", Trim::Cut),
+    ("next_step", Trim::Cut),
+    ("corrections.*.text", Trim::Cut),
+    ("checks.*.result", Trim::Cut),
+    ("checks.*.environment", Trim::Cut),
+    ("checks.*.inputs", Trim::Drop),
 ];
 
 const TASK: &[Field] = &[
@@ -450,32 +600,51 @@ pub const SHAPES: &[Shape] = &[
     json(
         &["review run end"],
         &[
-            ("target", "string"),
-            ("id", "string"),
-            ("run", "string"),
             ("ended_at", "string"),
             ("recorded", "array"),
             ("repaired_head", "string"),
             ("pruned", "array"),
             ("spent", "object"),
+            ("spent.total_secs", "number"),
+            ("spent.reviewing_secs", "number"),
+            ("spent.fixing_secs", "number"),
+            ("spent.reviewer_tokens", "number|null"),
+            ("spent.main_tokens", "number|null"),
+            ("spent.roles", "array"),
             ("status", "object"),
         ],
-    ),
+    )
+    .with(RUN_REF)
+    .mount(&[
+        ("status", STATUS),
+        ("status", UNTESTED_COMMITS),
+        ("status.qa.checks.*", CHECK_TEXT),
+    ])
+    .short(&[check_short!("status.qa.checks.*")]),
     json(
         &["qa run end"],
         &[
             ("target", "string"),
             ("id", "string"),
             ("run", "object"),
+            ("run.**", "object"),
             ("status", "object"),
+            ("status.qa.**", "object"),
         ],
-    ),
+    )
+    .mount(&[
+        ("run.checks.*", CHECK_TEXT),
+        ("status", QA_STATUS),
+        ("status", UNTESTED_COMMITS),
+        ("status.qa.checks.*", CHECK_TEXT),
+    ])
+    .short(&[
+        check_short!("run.checks.*"),
+        check_short!("status.qa.checks.*"),
+    ]),
     json(
         &["review run start", "review pass start"],
         &[
-            ("target", "string"),
-            ("id", "string"),
-            ("run", "string"),
             ("pass", "object"),
             ("pass.id", "string"),
             ("pass.kind", "string"),
@@ -506,18 +675,21 @@ pub const SHAPES: &[Shape] = &[
             ("already_reviewed.hint", "string|null"),
             ("already_reviewed.unreviewed", "array"),
         ],
-    ),
+    )
+    .with(RUN_REF),
     json(
         &["review pass end"],
         &[
-            ("target", "string"),
-            ("id", "string"),
-            ("run", "string"),
             ("pass", "object"),
             ("added", "array"),
             ("killed", "array"),
+            ("pass.killed.*.scenario", "string"),
+            ("pass.killed.*.evidence", "string|null"),
+            ("pass.killed.*.tests_run", "array"),
         ],
-    ),
+    )
+    .with(RUN_REF)
+    .short(&[killed_short!("pass.killed.*")]),
     json(
         &[
             "review comment",
@@ -531,7 +703,8 @@ pub const SHAPES: &[Shape] = &[
         ],
         THREAD_RESULT,
     )
-    .mount(&[("thread", THREAD)]),
+    .mount(&[("thread", THREAD)])
+    .short(&[thread_short!("thread")]),
     json(&["review show", "qa show"], THREAD_VIEW).mount(&[("thread", THREAD)]),
     json(
         &["review delete", "qa delete"],
@@ -546,7 +719,8 @@ pub const SHAPES: &[Shape] = &[
     Shape {
         fields: &[("target", "string|null"), ("killed", "array")],
         ..list(&["review list"], "threads", THREAD)
-    },
+    }
+    .short(&[thread_short!("threads.*"), killed_short!("killed.*")]),
     json(
         &["qa list"],
         &[
@@ -555,9 +729,19 @@ pub const SHAPES: &[Shape] = &[
             ("checks", "array"),
             ("count", "number"),
             ("threads", "array"),
+            ("threads.*.body", "string|null"),
         ],
-    ),
-    json(&["review status"], STATUS),
+    )
+    .mount(&[("checks.*", CHECK_TEXT)])
+    .short(&[&[("threads.*.body", Trim::Cut)], check_short!("checks.*")]),
+    json(&["review status"], STATUS)
+        .mount(&[
+            ("", STATUS_COMMITS),
+            ("", STATUS_RUNS),
+            ("", UNTESTED_COMMITS),
+            ("qa.checks.*", CHECK_TEXT),
+        ])
+        .short(&[check_short!("qa.checks.*"), STATUS_SHORT]),
     Shape {
         also: &[
             ("pr", "object|null"),
@@ -567,26 +751,27 @@ pub const SHAPES: &[Shape] = &[
         ],
         ..json(&["status"], STATUS)
     }
+    .short(&[check_short!("qa.checks.*"), STATUS_SHORT])
     .mount(&[
+        ("", STATUS_COMMITS),
+        ("", STATUS_RUNS),
+        ("", UNTESTED_COMMITS),
+        ("qa.checks.*", CHECK_TEXT),
         ("pr", PR),
         ("ci", CI_STATE),
         ("pushed", PUSHED),
         ("pushed.report.pr", PUSHED_PR),
         ("landable", LANDABLE),
     ]),
-    json(
-        &["qa status"],
-        &[
-            ("target", "string"),
-            ("head", "string"),
-            ("qa", "object"),
-            ("opened_at", "string|null"),
-            ("untested_commits", "array"),
-            ("tested_head", "string|null"),
-            ("fixed", "object"),
-        ],
-    ),
-    json(&["task create", "task show", "task edit"], TASK),
+    json(&["qa status"], QA_STATUS)
+        .mount(&[
+            ("", UNTESTED_COMMITS),
+            ("", QA_COMMITS),
+            ("qa.checks.*", CHECK_TEXT),
+        ])
+        .short(&[check_short!("qa.checks.*"), QA_STATUS_SHORT]),
+    json(&["task show"], TASK),
+    json(&["task create", "task edit"], TASK).short(&[TASK_SHORT]),
     json(
         &["review pass abort"],
         &[("plan?", "boolean"), ("next?", "string")],
@@ -600,7 +785,8 @@ pub const SHAPES: &[Shape] = &[
             ("id", "string"),
             ("killed", "object|array|string"),
         ],
-    ),
+    )
+    .short(&[killed_short!("killed")]),
     json(&["review sync", "qa sync"], &[("trackers", "array")]),
     json(
         &[
@@ -615,12 +801,25 @@ pub const SHAPES: &[Shape] = &[
         &["qa check"],
         &[("target", "string"), ("id", "string"), ("check", "object")],
     ),
-    json(&["qa finding"], THREAD_RESULT).mount(&[("thread", THREAD)]),
-    json(&["issue sync"], &[("trackers", "array")]),
+    json(&["qa finding"], THREAD_RESULT)
+        .mount(&[("thread", THREAD)])
+        .short(&[thread_short!("thread")]),
+    json(
+        &["issue sync"],
+        &[
+            ("trackers?", "array"),
+            ("dry_run?", "boolean"),
+            ("push?", "object"),
+        ],
+    )
+    .mount(&[("push.trackers.*.writes.*", DRY_WRITE)])
+    .short(&[write_short!("push.trackers.*.writes.*")]),
     json(
         &["issue push"],
         &[("dry_run", "boolean"), ("trackers", "array")],
-    ),
+    )
+    .mount(&[("trackers.*.writes.*", DRY_WRITE)])
+    .short(&[write_short!("trackers.*.writes.*")]),
     list(
         &["pr upload"],
         "images",
@@ -668,8 +867,13 @@ pub const SHAPES: &[Shape] = &[
             ("branch", "string|null"),
             ("head", "string"),
             ("created_at", "string"),
+            ("file_modes?", "array"),
+            ("deleted?", "array"),
+            ("file_mode_count?", "number"),
+            ("deleted_count?", "number"),
         ],
-    ),
+    )
+    .short(&[&[("file_modes", Trim::Drop), ("deleted", Trim::Drop)]]),
     json(
         &["worktree setup"],
         &[
@@ -688,7 +892,8 @@ pub const SHAPES: &[Shape] = &[
             ("status", "string"),
             ("updated_at", "string"),
         ],
-    ),
+    )
+    .short(&[&[("tasks.*.objective", Trim::Cut)]]),
     json(
         &["task delete"],
         &[
@@ -700,7 +905,8 @@ pub const SHAPES: &[Shape] = &[
             ("status", "string"),
             ("objective", "string"),
         ],
-    ),
+    )
+    .short(&[&[("objective", Trim::Cut)]]),
     json(
         &[
             "issue create",
@@ -775,13 +981,9 @@ pub const SHAPES: &[Shape] = &[
             ("recorded", "boolean"),
             ("reason", "string|null"),
             ("warnings", "array"),
-            ("command", "array"),
-            ("exit", "number"),
-            ("ran_at", "string"),
-            ("duration_ms", "number"),
-            ("log", "string"),
         ],
-    ),
+    )
+    .with(CHECK_RAN),
     json(
         &["check list"],
         &[
@@ -859,7 +1061,8 @@ pub const SHAPES: &[Shape] = &[
         ],
     )
     .with(CI_STATE_KEYS)
-    .mount(&[("", WATCH_CHANGE), ("results.*", WATCH_RESULT)]),
+    .mount(&[("", WATCH_CHANGE), ("results.*", WATCH_RESULT)])
+    .short(&[WATCH_COMMENT_SHORT, WATCH_BODY_SHORT]),
     text(&[
         "ci failures",
         "ci log",
@@ -1040,6 +1243,7 @@ const fn json(commands: &'static [&'static str], fields: &'static [Field]) -> Sh
         rows: None,
         also: &[],
         mounts: &[],
+        trim: &[],
     }
 }
 
@@ -1051,6 +1255,7 @@ const fn lines(commands: &'static [&'static str], fields: &'static [Field]) -> S
         rows: None,
         also: &[],
         mounts: &[],
+        trim: &[],
     }
 }
 
@@ -1062,6 +1267,7 @@ const fn text(commands: &'static [&'static str]) -> Shape {
         rows: None,
         also: &[],
         mounts: &[],
+        trim: &[],
     }
 }
 
@@ -1077,6 +1283,7 @@ const fn list(
         rows: Some((plural, rows)),
         also: &[],
         mounts: &[],
+        trim: &[],
     }
 }
 
@@ -1087,10 +1294,32 @@ impl Shape {
         self
     }
 
+    /// This shape with the fields that short output drops or cuts.
+    const fn short(mut self, trim: &'static [&'static [Rule]]) -> Self {
+        self.trim = trim;
+        self
+    }
+
     /// This shape with the fields `also` shared with another one.
     const fn with(mut self, also: &'static [Field]) -> Self {
         self.also = also;
         self
+    }
+
+    /// How short output treats the field at `path`: `dropped` or `cut`, `None` when it prints
+    /// whole. A drop rule on an object covers the fields below it; a cut rule covers its own path only.
+    pub fn short_form(&self, path: &str) -> Option<&'static str> {
+        let path = path.trim_end_matches('?');
+        self.trim
+            .iter()
+            .flat_map(|rules| rules.iter())
+            .find(|(at, how)| {
+                path == *at || (*how == Trim::Drop && path.starts_with(&format!("{at}.")))
+            })
+            .map(|(_, how)| match how {
+                Trim::Drop => "dropped",
+                Trim::Cut => "cut",
+            })
     }
 
     /// Every path of the output with its type: the top-level fields, the mounted lists, and the
@@ -1156,7 +1385,10 @@ fn describe(command: &str, found: &Shape) -> Value {
     let fields: Vec<Value> = found
         .paths()
         .iter()
-        .map(|(path, kind)| json!({"path": path, "type": kind}))
+        .map(|(path, kind)| match found.short_form(path) {
+            Some(form) => json!({"path": path, "type": kind, "needs_full": form}),
+            None => json!({"path": path, "type": kind}),
+        })
         .collect();
     json!({"command": command, "output": found.kind.name(), "fields": fields})
 }

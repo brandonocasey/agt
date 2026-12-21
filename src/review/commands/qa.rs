@@ -92,7 +92,9 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
             let usage = usage::read_role_usage_opt(usage.as_deref())?;
             let mut ended = run_end(&ctx, &run, usage)?;
             auto::publish_ended(&mut ctx, &run, Offline::current());
-            ended["status"] = status(&ctx, None, false)?;
+            let mut ended_status = status(&ctx, None)?;
+            output::leave_out(&mut ended_status, output::QA_STATUS_SHORT);
+            ended["status"] = ended_status;
             ended
         }
         QaCommand::Check(args) => check(&ctx, args)?,
@@ -106,16 +108,13 @@ pub fn run_qa(cli: QaCli) -> Result<Output> {
         QaCommand::Resolve(args) => findings::resolve(&ctx, &args, true)?,
         QaCommand::List(args) => return list(&ctx, &args),
         QaCommand::Show { id } => view::show(&ctx, &id)?,
-        QaCommand::Status {
-            head, full, report, ..
-        } => {
+        QaCommand::Status { head, report, .. } => {
             return report::run(
                 &mut ctx,
                 &report,
                 Section::Qa,
                 report::Shown {
                     head: head.as_deref(),
-                    full,
                     ..report::Shown::default()
                 },
             );
@@ -579,9 +578,8 @@ fn evaluated(ctx: &Ctx, head: Option<&str>) -> Result<Option<(String, String)>> 
     Ok(Some((scope.head, tree)))
 }
 
-/// The QA status; with `full`, also every commit with whether a check covers it, and every QA
-/// run with its checks.
-pub(super) fn status(ctx: &Ctx, head: Option<&str>, full: bool) -> Result<Value> {
+/// The QA status: every commit with its check coverage, and every QA run with its checks.
+pub(super) fn status(ctx: &Ctx, head: Option<&str>) -> Result<Value> {
     let scope = ctx.scope()?;
     let evaluated = evaluated(ctx, head)?;
     let (head, tree) = match &evaluated {
@@ -599,15 +597,13 @@ pub(super) fn status(ctx: &Ctx, head: Option<&str>, full: bool) -> Result<Value>
         "qa": qa_state(scope.existing.as_ref(), head, tree),
     });
     report::extend(&mut status, ctx, scope.existing.as_ref(), &history);
-    if full {
-        report::add_commits(&mut status, &history);
-        status["qa_runs"] = json!(
-            scope
-                .existing
-                .as_ref()
-                .map_or(&[][..], |target| &target.qa_runs)
-        );
-    }
+    report::add_commits(&mut status, &history);
+    status["qa_runs"] = json!(
+        scope
+            .existing
+            .as_ref()
+            .map_or(&[][..], |target| &target.qa_runs)
+    );
     Ok(status)
 }
 

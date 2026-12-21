@@ -18,10 +18,8 @@ use crate::review::cli::ReportArgs;
 use crate::store::model::{Check, Forge, Outcome, Resolution, Target, TargetKind, Thread};
 
 use super::run::check_review_name;
-use super::status::{brief_status, earlier_versions, review_entry, status};
+use super::status::{earlier_versions, review_entry, status};
 use super::{Ctx, qa};
-
-const SUMMARY_WIDTH: usize = 100;
 
 /// Which part of a target's state a command reports.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,7 +87,6 @@ pub(super) fn reselect(ctx: &mut Ctx, report: &ReportArgs) -> Result<()> {
 #[derive(Default)]
 pub(super) struct Shown<'a> {
     pub(super) head: Option<&'a str>,
-    pub(super) full: bool,
     /// Print only this review's entry.
     pub(super) review: Option<&'a str>,
 }
@@ -100,7 +97,7 @@ pub(super) fn run(
     section: Section,
     shown: Shown,
 ) -> Result<Output> {
-    let Shown { head, full, review } = shown;
+    let Shown { head, review } = shown;
     if let Some(name) = review {
         check_review_name(name)?;
         return Ok(Output::Json(review_entry(ctx, head, name)?));
@@ -124,32 +121,19 @@ pub(super) fn run(
         )));
     }
     Ok(Output::Json(if section == Section::Qa {
-        qa::status(ctx, head, full)?
+        qa::status(ctx, head)?
     } else {
         let mut status = status(ctx, head)?;
-        if full {
+        if output::full() {
             earlier_versions(ctx, &mut status)?;
-            status
-        } else {
-            brief_status(status)
         }
+        status
     }))
 }
 
 /// The first line of a thread's opening comment, shortened.
 pub(super) fn summary_line(thread: &Thread) -> Option<String> {
-    let line = thread
-        .comments
-        .first()?
-        .body
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
-    if line.chars().count() <= SUMMARY_WIDTH {
-        return Some(line.to_owned());
-    }
-    let cut: String = line.chars().take(SUMMARY_WIDTH - 1).collect();
-    Some(format!("{cut}…"))
+    output::summary(&thread.comments.first()?.body)
 }
 
 /// The commits of `history` that are not reachable from the newest commit a check ran on,

@@ -404,6 +404,7 @@ impl Push<'_> {
         let mut write = json!({
             "issue": doc.key,
             "kind": kind,
+            "title": doc.fields.title,
             "args": self.service().render(request),
             "body": request.body,
         });
@@ -440,13 +441,13 @@ impl Push<'_> {
         {
             if self.options.dry_run {
                 self.writes
-                    .push(json!({"issue": doc.key, "kind": "claim", "number": found.number}));
+                    .push(json!({"issue": doc.key, "kind": "claim", "title": doc.fields.title, "number": found.number}));
                 doc.number = Some(found.number);
                 return Ok(Step::Done);
             }
             self.adopt_and_reload(name, doc, &found)?;
             self.writes
-                .push(json!({"issue": doc.key, "kind": "claim", "number": found.number}));
+                .push(json!({"issue": doc.key, "kind": "claim", "title": doc.fields.title, "number": found.number}));
             return Ok(Step::Done);
         }
         if self.sent_recently(doc)? {

@@ -34,6 +34,7 @@ matrix!(
     local_and_tracker_issues_share_one_preview,
     a_successful_create_stays_reported_when_its_comment_fails,
     sync_dry_run_pulls_nothing_and_shows_the_push,
+    a_dry_run_names_each_write_and_leaves_out_its_request_unless_full,
 );
 
 fn issue() -> Spec {
@@ -57,6 +58,33 @@ fn sync_dry_run_pulls_nothing_and_shows_the_push(fake: Fake) {
     assert_eq!(kinds(&writes(&dry["push"], "writes")), ["comment"], "{dry}");
     assert_eq!(env.issue_files(), before);
     assert!(env.forge_writes(fake).is_empty());
+}
+
+fn a_dry_run_names_each_write_and_leaves_out_its_request_unless_full(fake: Fake) {
+    let env = pushable(fake, &[issue()]);
+    env.issue(&["comment", "1", "Thanks"]);
+    let short = env.issue(&["push", "--dry-run"]);
+    assert_eq!(short["trimmed"], true, "{short}");
+    assert_eq!(
+        short["trackers"][0]["writes"],
+        json!([{"issue": format!("{}#1", fake.repo()), "kind": "comment", "title": "Login fails", "comment": "c1"}]),
+    );
+    let sync = env.issue(&["sync", "--dry-run"]);
+    assert_eq!(sync["trimmed"], true, "{sync}");
+    assert_eq!(
+        sync["push"]["trackers"][0]["writes"],
+        short["trackers"][0]["writes"]
+    );
+    let full = env.issue(&["push", "--dry-run", "--full"]);
+    assert!(full.get("trimmed").is_none(), "{full}");
+    let write = &full["trackers"][0]["writes"][0];
+    assert_eq!(write["args"], json!(fake.comment_call(1)));
+    assert!(text(&write["body"]).starts_with("Thanks"), "{write}");
+    let sync = env.issue(&["sync", "--dry-run", "--full"]);
+    assert_eq!(
+        sync["push"]["trackers"][0]["writes"][0]["args"],
+        write["args"]
+    );
 }
 
 fn local_and_tracker_issues_share_one_preview(fake: Fake) {
@@ -158,7 +186,7 @@ fn a_dry_run_renders_every_write_and_sends_none(fake: Fake) {
     let env = pushable(fake, &[issue()]);
     queue_everything(&env, fake);
     let before = doc(&env, fake, "1");
-    let report = env.issue(&["push", "--dry-run"]);
+    let report = env.issue(&["push", "--dry-run", "--full"]);
     assert_eq!(report["dry_run"], true);
     let planned = writes(&report, "writes");
     assert_eq!(kinds(&planned), ["update", "comment", "comment"]);
@@ -453,7 +481,7 @@ fn a_created_issue_is_sent_then_known_by_its_number(fake: Fake) {
     let key = create_brand_new(&env, fake);
     env.issue(&["comment", &key, "First!"]);
     log_in(&env, fake);
-    let dry = env.issue(&["push", "--dry-run"]);
+    let dry = env.issue(&["push", "--dry-run", "--full"]);
     let planned = writes(&dry, "writes");
     assert_eq!(kinds(&planned), ["create"]);
     assert_eq!(planned[0]["args"], json!(fake.create_call()));
@@ -694,7 +722,7 @@ fn reopening_after_a_pushed_close_is_no_conflict(fake: Fake) {
     remote.reason = Some("completed");
     fake.serve_issue(&env, &remote);
     env.issue(&["edit", "1", "--state", "open"]);
-    let report = env.issue(&["push", "--dry-run"]);
+    let report = env.issue(&["push", "--dry-run", "--full"]);
     assert!(writes(&report, "conflicts").is_empty(), "{report}");
     assert_eq!(kinds(&writes(&report, "writes")), ["update"]);
     assert_eq!(

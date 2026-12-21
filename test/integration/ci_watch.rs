@@ -311,6 +311,45 @@ fn assert_github_pull_fields(outcome: &Outcome) {
 }
 
 #[test]
+fn long_bodies_are_cut_to_a_summary_unless_full() {
+    let long = format!("first line\n{}", "x".repeat(300));
+    let before: Vec<Step> = github_poll(&json!({}), &pending(), &Talk::default());
+    let talk = Talk {
+        comments: vec![github_comment(601, &long)],
+        ..Talk::default()
+    };
+    let after = github_poll(
+        &json!({
+            "body": long, "state": "MERGED", "mergedAt": "2026-10-02T00:00:00Z", "closed": true,
+        }),
+        &pending(),
+        &talk,
+    );
+    let steps: Vec<Step> = before.into_iter().chain(after).collect();
+    let events = |extra: &[&str]| {
+        let outcome = watch(&steps, GITHUB_TARGET, extra, &[]);
+        assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+        outcome
+    };
+
+    let short = events(&[]);
+    let body = short.change("body");
+    assert_eq!(body["to"], "first line");
+    assert_eq!(body["to_chars"], long.chars().count());
+    assert_eq!(body["from"], "old", "a text that is already short stays");
+    assert_eq!(body["trimmed"], true);
+    let comment = short.change("comment");
+    assert_eq!(comment["body"], "first line");
+    assert_eq!(comment["body_chars"], long.chars().count());
+    assert_eq!(comment["trimmed"], true);
+
+    let full = events(&["--full"]);
+    assert_eq!(full.change("body")["to"], long);
+    assert_eq!(full.change("comment")["body"], long);
+    assert!(full.change("comment").get("trimmed").is_none());
+}
+
+#[test]
 fn github_reports_every_kind_within_one_poll() {
     let steps: Vec<Step> = github_before().into_iter().chain(github_after()).collect();
     let outcome = watch(&steps, GITHUB_TARGET, &[], &[]);

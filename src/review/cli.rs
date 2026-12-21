@@ -184,9 +184,6 @@ pub struct StatusArgs {
     /// on a branch target.
     #[arg(long)]
     pub head: Option<String>,
-    /// Also print every commit, run and imported record.
-    #[arg(long)]
-    pub full: bool,
     /// Print only the review NAME's view of the head, such as `code` or `writing`.
     /// It lists `reviewed`, `reviews_at_head`, `last_reviewed_head`, `review_from` and
     /// `unreviewed_commits`.
@@ -642,9 +639,6 @@ pub enum QaCommand {
         /// Commit to evaluate instead of the current head and work tree.
         #[arg(long)]
         head: Option<String>,
-        /// Also print every commit with whether a check covers it, and every QA run in full.
-        #[arg(long)]
-        full: bool,
         #[command(flatten)]
         sync: SyncFirst,
         #[command(flatten)]

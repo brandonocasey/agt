@@ -407,6 +407,32 @@ fn restore_refuses_archive_entries_that_leave_the_worktree() {
 }
 
 #[test]
+fn backups_show_prints_counts_unless_full() {
+    let f = Fixture::new();
+    f.dirty();
+    let removed = f.remove();
+    let id = removed["id"].as_str().unwrap();
+    let full = f.json(&["backups", "show", id, "--full"]);
+    assert!(full["file_modes"].is_array(), "{full}");
+    assert!(full["deleted"].is_array(), "{full}");
+    assert!(full.get("trimmed").is_none(), "{full}");
+    assert!(full.get("file_mode_count").is_none(), "{full}");
+
+    let short = f.json(&["backups", "show", id]);
+    assert!(short.get("file_modes").is_none(), "{short}");
+    assert!(short.get("deleted").is_none(), "{short}");
+    assert_eq!(
+        short["file_mode_count"],
+        full["file_modes"].as_array().unwrap().len()
+    );
+    assert_eq!(
+        short["deleted_count"],
+        full["deleted"].as_array().unwrap().len()
+    );
+    assert_eq!(short["trimmed"], true, "{short}");
+}
+
+#[test]
 fn a_renamed_archive_is_its_own_backup() {
     let f = Fixture::new();
     let removed = f.remove();
@@ -1002,7 +1028,7 @@ fn the_backup_list_counts_file_modes_and_the_view_by_id_lists_them() {
     let entry = listed["backups"][0].as_object().unwrap();
     assert!(!entry.contains_key("file_modes"), "{entry:?}");
     assert_eq!(entry["file_mode_count"], 2);
-    let shown = f.json(&["backups", &id]);
+    let shown = f.json(&["backups", &id, "--full"]);
     assert_eq!(shown["backups"][0]["file_modes"], modes);
     for (key, value) in entry {
         if key != "file_mode_count" && key != "deleted_count" {
@@ -1022,7 +1048,7 @@ fn the_backup_list_counts_deleted_paths_and_the_view_by_id_lists_them() {
     let entry = listed["backups"][0].as_object().unwrap();
     assert!(!entry.contains_key("deleted"), "{entry:?}");
     assert_eq!(entry["deleted_count"], 1);
-    let shown = f.json(&["backups", id]);
+    let shown = f.json(&["backups", id, "--full"]);
     assert_eq!(shown["backups"][0]["deleted"], json!(["c.txt"]));
 }
 

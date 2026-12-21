@@ -293,7 +293,6 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         Command::Show { id } => show(&ctx, &id)?,
         Command::Status(StatusArgs {
             head,
-            full,
             review,
             report,
             ..
@@ -304,7 +303,6 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
                 section,
                 Shown {
                     head: head.as_deref(),
-                    full,
                     review: review.as_deref(),
                 },
             );

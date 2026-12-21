@@ -48,6 +48,15 @@ pub struct Cli {
     /// Same as `--format json`.
     #[arg(long, global = true)]
     json: bool,
+    /// Print long text whole: bodies, request arguments and stored records.
+    /// By default a command prints counts, ids, titles and one-line summaries.
+    /// A JSON result that left something out carries `"trimmed": true`.
+    /// `agt schema` marks the fields that need `--full`.
+    #[arg(long, global = true)]
+    full: bool,
+    /// The subcommands named on the command line, such as `issue push`.
+    #[arg(skip)]
+    command_path: String,
     #[command(subcommand)]
     command: Command,
 }
@@ -129,14 +138,15 @@ impl pr::Gates for DomainGates {
 }
 
 pub fn run(cli: Cli) -> Result<Output> {
-    output::choose(cli.format, cli.json, cli.pick.is_some());
+    output::choose(cli.format, cli.json, cli.pick.is_some(), cli.full);
     cli.offline.install();
     crate::core::cwd::record_start();
     if let Some(directory) = &cli.directory {
         std::env::set_current_dir(directory)
             .map_err(ctx(format!("cannot change to {}", directory.display())))?;
     }
-    let output = shaped(dispatch(cli.command)?);
+    let rules = schema::find(&cli.command_path).map_or(&[][..], |shape| shape.trim);
+    let output = short(shaped(dispatch(cli.command)?), rules);
     Ok(match &cli.pick {
         Some(path) => pick(output, path),
         None => output,
@@ -155,7 +165,29 @@ where
     T: Into<std::ffi::OsString> + Clone,
 {
     let mut matches = command().try_get_matches_from(args)?;
-    Cli::from_arg_matches_mut(&mut matches)
+    let mut names = Vec::new();
+    let mut level = &matches;
+    while let Some((name, next)) = level.subcommand() {
+        names.push(name.to_owned());
+        level = next;
+    }
+    let mut cli = Cli::from_arg_matches_mut(&mut matches)?;
+    cli.command_path = names.join(" ");
+    Ok(cli)
+}
+
+/// `output` with the long fields of `rules` dropped or cut (see [`output::shorten`]).
+fn short(output: Output, rules: &[&[output::Rule]]) -> Output {
+    match output {
+        Output::Json(mut value) => {
+            for group in rules {
+                output::shorten(&mut value, group);
+            }
+            Output::Json(value)
+        }
+        Output::Report(inner, code) => Output::Report(Box::new(short(*inner, rules)), code),
+        other => other,
+    }
 }
 
 /// `output` with every time key in the one form (see [`shape::times`]).

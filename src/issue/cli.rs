@@ -26,7 +26,7 @@ pub enum Command {
     /// then push queued changes to each tracker whose `push` is `manual` or `auto`. With `push`
     /// `off`, the default, only the pull happens and the changes stay local.
     Sync {
-        /// Pull nothing and show the requests the push would send, as `push --dry-run` does.
+        /// Pull nothing and list the writes the push would send, as `push --dry-run` does.
         #[arg(long)]
         dry_run: bool,
     },
@@ -85,7 +85,7 @@ pub enum Command {
     /// Only push: send queued changes to each tracker whose `push` is `manual` or `auto`
     /// (`[issues]`, `[sync]` or the `[[tracker]]`); with `off`, the default, they stay local.
     Push {
-        /// Show the requests without sending anything.
+        /// List the writes without sending anything; `--full` adds each request's arguments and body.
         #[arg(long)]
         dry_run: bool,
         /// Send local values that conflict with a newer remote value.

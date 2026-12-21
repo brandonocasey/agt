@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::{Map, Value, json};
 
 use crate::core::error::Result;
+use crate::core::output;
 use crate::core::parallel::{parallel, workers};
 use crate::git::{CommitInfo, LogEntry, Repo};
 use crate::store::model::{
@@ -824,17 +825,10 @@ pub(super) fn earlier_versions(ctx: &Ctx, status: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// `status` without the per-commit list, runs, imported records and tree ids; `--full`
-/// prints them.
+/// `status` without the per-commit list, runs and tree ids, as `run end` prints it. The
+/// `imported_records` stay.
 pub(super) fn brief_status(mut status: Value) -> Value {
-    if let Some(fields) = status.as_object_mut() {
-        for field in ["commits", "runs", "head_tree"] {
-            fields.remove(field);
-        }
-        if let Some(worktree) = fields.get_mut("worktree").and_then(Value::as_object_mut) {
-            worktree.remove("tree");
-        }
-    }
+    output::leave_out(&mut status, output::STATUS_SHORT);
     status
 }
 
