@@ -41,7 +41,7 @@ A command that prints lines or text applies the rules or reads `output::full()` 
 `src/ci/watch.rs` calls `output::shorten` with the rules of `Kind::long_fields` (`src/ci/events.rs`), which `src/schema.rs` reads from `core::output`.
 `src/worktree/backup.rs` reads `output::full()`.
 The nested `status` of `review run end` and `qa run end` always leaves out the fields in `output::STATUS_SHORT` and `QA_STATUS_SHORT`, applied with `output::leave_out`.
-`--dry-run` output and error text stay whole.
+`--dry-run` output and error text stay whole, except that the dry runs of `issue push` and `issue sync` leave out each write's `args` and `body`.
 Most `show` commands stay whole, but `worktree backups show` is cut without `--full`: `file_modes` and `deleted` become counts.
 A plan printed without `--yes` is cut like the result.
 

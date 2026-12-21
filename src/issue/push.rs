@@ -404,6 +404,7 @@ impl Push<'_> {
         let mut write = json!({
             "issue": doc.key,
             "kind": kind,
+            "title": doc.fields.title,
             "args": self.service().render(request),
             "body": request.body,
         });

@@ -145,6 +145,7 @@ These commands print the long text without `--full`:
 - `review list --format text|prompt` and `qa list --format text`
 
 A `--dry-run` shows the requests it would send, and prints them in either form.
+The dry runs of `issue push` and `issue sync` are the exception; the table lists them.
 
 These need `--full` for the whole text:
 
@@ -158,6 +159,7 @@ These need `--full` for the whole text:
 | `task create`, `task edit` | objective, next step, boundary, corrections and check results cut, check inputs left out |
 | `task list`, `task delete` | `objective` cut |
 | `ci watch` | `body` of comment and review events, and `from` and `to` of body events, cut; `agt schema ci watch` marks all three for every event |
+| `issue push --dry-run`, `issue sync --dry-run` | each write with `issue`, `kind` and `title`; `args` and `body` left out |
 | `worktree backups show` | `file_mode_count` and `deleted_count` in place of `file_modes` and `deleted` |
 
 `review status`, `qa status` and `status` print every commit and run only with `--full`.
@@ -197,7 +199,8 @@ A forge may need a reply to go on, so a dry run lists the requests up to the fir
 They print what the push half would send, as `issue push --dry-run` and `review publish --dry-run` do.
 
 `issue sync --dry-run` prints `{"dry_run": true, "push": {"dry_run": true, "trackers": [...]}}`.
-Each tracker holds `tracker` and `writes`, and each write has `issue`, `kind`, `args` and `body`.
+Each tracker holds `tracker` and `writes`, and each write has `issue`, `kind` and `title`.
+With `--full` a write also has `args` and `body`.
 
 `review sync --dry-run` and `qa sync --dry-run` print `{"dry_run": true, "synced": [], "push": {"published": [...], "kept_local": false}}`.
 Each `published` entry is the `review publish --dry-run` output for one target.

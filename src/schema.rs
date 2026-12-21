@@ -93,6 +93,17 @@ macro_rules! check_short {
     };
 }
 
+/// What short output does to the dry-run write at `$at`: its request arguments and body are
+/// dropped.
+macro_rules! write_short {
+    ($at:literal) => {
+        &[
+            (concat!($at, ".args"), Trim::Drop),
+            (concat!($at, ".body"), Trim::Drop),
+        ]
+    };
+}
+
 /// What an issue has in a list and in `issue show`.
 const ISSUE_SHARED: &[Field] = &[
     ("key", "string"),
@@ -784,11 +795,13 @@ pub const SHAPES: &[Shape] = &[
     json(&["qa finding"], THREAD_RESULT)
         .mount(&[("thread", THREAD)])
         .short(&[thread_short!("thread")]),
-    json(&["issue sync"], &[("trackers", "array")]),
+    json(&["issue sync"], &[("trackers", "array")])
+        .short(&[write_short!("push.trackers.*.writes.*")]),
     json(
         &["issue push"],
         &[("dry_run", "boolean"), ("trackers", "array")],
-    ),
+    )
+    .short(&[write_short!("trackers.*.writes.*")]),
     list(
         &["pr upload"],
         "images",
