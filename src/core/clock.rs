@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -24,6 +24,20 @@ pub fn sleep(duration: Duration) {
         );
     } else {
         std::thread::sleep(duration);
+    }
+}
+
+/// Waits `duration` of real time, also with an overridden clock, and returns early once
+/// `is_cancelled` holds. For a loop that counts down to an `Instant`.
+pub fn sleep_unless(duration: Duration, is_cancelled: impl Fn() -> bool) {
+    const CANCEL_CHECK: Duration = Duration::from_millis(20);
+    let until = Instant::now() + duration;
+    while !is_cancelled() {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        std::thread::sleep(remaining.min(CANCEL_CHECK));
     }
 }
 
