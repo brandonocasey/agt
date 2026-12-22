@@ -1,6 +1,6 @@
 # Architecture
 
-A map of `src/`: what each module owns and where a change belongs.
+A map of the main modules of `src/`: what each owns and where a change belongs.
 
 ## Layers
 
@@ -16,7 +16,7 @@ the offending line; it classifies every top-level module as a foundation, a doma
 
 ### `src/core`
 
-- Errors, clock and output. `clock.rs` also holds the waits of commands: `sleep`, which tests skip
+- Errors, clock and output. `clock.rs` also holds the sleeps between checks: `sleep`, which tests skip
   with `AGT_NOW`, and `sleep_unless`, which stays real and can be cancelled.
 - `cwd.rs`: the directory agt started in, once `-C` has moved it.
 - `json_keys.rs`: the snake_case keys `agt task` and `agt sessions search` print.
@@ -51,7 +51,8 @@ Locked documents and the persisted `model`.
 ### `src/forge`
 
 - Services, transports, anchors and markers.
-- `landed.rs`: the read-only PR/MR lookup behind cleanup's forge evidence.
+- `landed.rs`: the read-only PR/MR lookup behind cleanup's forge evidence, with its `Lookup` trait
+  and factory. `landed/` has one implementation per forge.
 - `select.rs`: picks the tracker for one PR/MR.
 - `auto.rs`: the shared auto-sync policy and the deadline of automatic calls.
 - `github/ci.rs`, `gitlab/ci.rs`, `forgejo/ci.rs`: the reads behind `agt ci`.
@@ -100,7 +101,9 @@ Locked documents and the persisted `model`.
 - `watch` reports any change of a PR or MR: `snapshot.rs` (what a poll read), `events.rs` (the diff
   between two snapshots and the event kinds) and `watch.rs`.
 - `poller.rs`: the loop `wait` and `watch` share (threaded reads, retries, event lines, signals).
-- `poll.rs`: one read of a target's checks.
+- `provider.rs`: the `Provider` trait for what `agt ci` asks a forge, and its one factory.
+  `provider/` has one implementation per forge, with that forge's poll, logs and retries.
+- `poll.rs`: what one poll of a target returns, and the parts of it every forge shares.
 - `failures.rs` (an MR) and `pull_failures.rs` (a GitHub or Forgejo PR): `agt ci failures`.
 - `job.rs`: `log` and `retry` for one job or run.
 

@@ -109,9 +109,15 @@ impl Repo {
             &heads,
         ])?;
         let default_branch = symref_default_branch(&listing).map(str::to_owned);
-        let has_branch = listing
-            .lines()
-            .any(|line| line.split_once('\t').is_some_and(|(_, name)| name == heads));
+        let advertised = |name: &str| {
+            listing
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find(|(commit, found)| *found == name && !commit.starts_with("ref: "))
+                .map(|(commit, _)| commit.to_owned())
+        };
+        let branch_tip = advertised(&heads);
+        let has_branch = branch_tip.is_some();
         let mut wanted: Vec<&str> = Vec::new();
         if has_branch {
             wanted.push(branch);
@@ -127,15 +133,8 @@ impl Repo {
                 branch: None,
             });
         }
-        let advertised = |name: &str| {
-            listing
-                .lines()
-                .filter_map(|line| line.split_once('\t'))
-                .find(|(commit, found)| *found == name && !commit.starts_with("ref: "))
-                .map(|(commit, _)| commit.to_owned())
-        };
         let tips = RemoteTips {
-            branch: advertised(&heads),
+            branch: branch_tip,
             default: default_branch
                 .clone()
                 .and_then(|name| Some((name, advertised("HEAD")?))),

@@ -9,9 +9,6 @@ use super::provider::provider;
 use super::table::{Out, table};
 use super::target::Resolved;
 
-/// Jobs whose logs are read at once.
-pub(super) const LOG_THREADS: usize = 8;
-
 pub fn run(target: &Resolved, out: &Out) -> Result<()> {
     let forge = provider(target.target.platform);
     let (view, checks) = forge.pull_checks(target)?;

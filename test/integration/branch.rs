@@ -556,13 +556,20 @@ fn check_fetches_once_and_only_for_a_commit_no_tracking_branch_holds() {
     site.env.git(&["push", "-q", "origin", "topic"]);
     assert_eq!(remote_calls(&site, &["check"]), ["ls-remote"]);
     for tracking in ["refs/remotes/origin/topic", "refs/remotes/origin/main"] {
-        site.env.git(&["update-ref", "-d", tracking]);
-        assert_eq!(
-            remote_calls(&site, &["check"]),
-            ["ls-remote", "fetch"],
-            "{tracking}"
-        );
-        site.env.git(&["fetch", "-q", "origin"]);
+        let current = site.env.git(&["rev-parse", tracking]);
+        let stale = site.env.git(&["commit-tree", "-m", "stale", "main^{tree}"]);
+        for lose in [
+            vec!["update-ref", "-d", tracking],
+            vec!["update-ref", tracking, &stale],
+        ] {
+            site.env.git(&lose);
+            assert_eq!(
+                remote_calls(&site, &["check"]),
+                ["ls-remote", "fetch"],
+                "{lose:?}"
+            );
+        }
+        site.env.git(&["update-ref", tracking, &current]);
     }
     // A branch the remote lacks costs no more.
     site.env.git(&["checkout", "-q", "-b", "local-only"]);

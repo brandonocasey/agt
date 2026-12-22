@@ -23,7 +23,7 @@ mise run test
 ## Layout
 
 Read [docs/architecture.md](docs/architecture.md) before you add, move or split a module, or when
-you do not know which module owns something. It maps every module of `src/`. Update it in the same change.
+you do not know which module owns something. It maps the main modules of `src/`. Update it in the same change.
 
 - Foundations (`src/core`, `src/store`, `src/git`, `src/forge`) never import a domain module, and
   domain modules never import each other. `test/integration/layering.rs` scans `src/` and fails on

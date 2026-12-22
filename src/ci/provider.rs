@@ -15,6 +15,9 @@ use crate::forge::checks::{Check, PullView};
 use crate::forge::transport::TransportError;
 use crate::store::model::Forge;
 
+/// Jobs whose logs are read at once.
+const LOG_THREADS: usize = 8;
+
 pub(super) trait Provider {
     /// One read of `target` and the state it adds up to. `head` is the pin, as given to
     /// [`super::poll::snapshot`].

@@ -1,13 +1,12 @@
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::Provider;
+use super::{LOG_THREADS, Provider};
 use crate::ci::classify::{Head, classify, select_named};
 use crate::ci::job::{
     Located, NO_LOG, Scope, Subject, explain, explain_missing, run_job_elsewhere, subject_name,
 };
 use crate::ci::poll::{Found, Missing, Progress, hold_missing, pin};
-use crate::ci::pull_failures::LOG_THREADS;
 use crate::ci::table::{Out, table};
 use crate::ci::target::{Resolved, actions_url, forgejo_job_path};
 use crate::core::error::{Error, Result, usage};

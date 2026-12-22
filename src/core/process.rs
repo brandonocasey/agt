@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fast_command_under_a_deadline_adds_no_polling_delay() {
+    fn a_wait_under_a_deadline_checks_at_once_then_backs_off_from_microseconds() {
         let pauses_until_exit = |running_probes: usize| {
             let mut left = running_probes;
             let mut pauses = Vec::new();

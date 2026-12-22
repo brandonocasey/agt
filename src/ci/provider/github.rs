@@ -3,11 +3,10 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::Provider;
+use super::{LOG_THREADS, Provider};
 use crate::ci::classify::{Head, State, classify, select_named, status, with};
 use crate::ci::job::{Located, NO_LOG, Scope, Subject, explain, run_job_elsewhere};
 use crate::ci::poll::{Found, Missing, Progress, hold_missing, pin};
-use crate::ci::pull_failures::LOG_THREADS;
 use crate::ci::specs::parse_github_specs;
 use crate::ci::table::{Out, table};
 use crate::ci::target::Resolved;
