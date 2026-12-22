@@ -1,11 +1,18 @@
 use std::collections::HashSet;
 
+use indexmap::IndexMap;
 use serde_json::json;
 
 use super::Provider;
 use crate::ci::classify::{Head, State, classify, select_named, status, with};
 use crate::ci::poll::{Found, Missing, Progress, hold_missing, pin};
+use crate::ci::pull_failures::LOG_THREADS;
+use crate::ci::specs::parse_github_specs;
+use crate::ci::table::{Out, table};
 use crate::ci::target::Resolved;
+use crate::core::error::Result;
+use crate::core::parallel::parallel;
+use crate::forge::checks::{Check, PullView};
 use crate::forge::github;
 use crate::forge::transport::TransportError;
 
@@ -17,7 +24,7 @@ impl Provider for Github {
         target: &Resolved,
         head: Option<String>,
         progress: Progress,
-    ) -> Result<Found, TransportError> {
+    ) -> std::result::Result<Found, TransportError> {
         let Progress {
             awaiting,
             waited_secs,
@@ -75,6 +82,15 @@ impl Provider for Github {
             pull: pull.node,
         })
     }
+
+    fn pull_checks(&self, target: &Resolved) -> Result<(PullView, Vec<Check>)> {
+        let pull = github::connect(&target.host).pull_checks(&target.repo, target.target.number)?;
+        Ok((pull.view, pull.all_checks))
+    }
+
+    fn failure_details(&self, target: &Resolved, blocking: &[&Check], out: &Out) {
+        specs(target, blocking, out);
+    }
 }
 
 /// An unfinished run is pending even when its jobs so far passed.
@@ -128,7 +144,7 @@ fn require_reported(
     head: &Head,
     state: State,
     clock: (i64, Option<i64>),
-) -> Result<(State, Option<i64>), TransportError> {
+) -> std::result::Result<(State, Option<i64>), TransportError> {
     let (waited_secs, idle_since) = clock;
     let base = pull.base.as_str();
     let fallback = pull.checks.is_empty();
@@ -192,4 +208,45 @@ fn unreadable(error: &TransportError) -> bool {
             .message
             .to_lowercase()
             .contains("resource not accessible")
+}
+
+/// Prints the failing specs of the failed Actions jobs. A cancelled job's log is not read.
+fn specs(target: &Resolved, blocking: &[&Check], out: &Out) {
+    let jobs: Vec<(&str, u64)> = blocking
+        .iter()
+        .filter(|check| check.bucket == "fail")
+        .filter(|check| check.link().contains("/actions/runs/"))
+        .filter_map(|check| Some((check.name(), check.id?)))
+        .collect();
+    let logs = parallel(&jobs, LOG_THREADS, |(_, id)| {
+        github::connect(&target.host).job_log(&target.repo, *id)
+    });
+    let mut found: IndexMap<String, Vec<&str>> = IndexMap::new();
+    for ((name, id), log) in jobs.iter().zip(logs) {
+        match log {
+            Ok(log) => {
+                for spec in failing_specs(&log, &target.repo) {
+                    found.entry(spec).or_default().push(name);
+                }
+            }
+            Err(error) => eprintln!("agt: could not read the log of job {id} ({name}): {error}"),
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    out.line("");
+    let rows: Vec<Vec<String>> = found
+        .into_iter()
+        .map(|(spec, jobs)| vec![spec, jobs.join(", ")])
+        .collect();
+    table(out, &["spec", "jobs"], &rows);
+}
+
+fn failing_specs(log: &str, repo: &str) -> Vec<String> {
+    parse_github_specs(log, repo)
+        .into_iter()
+        .filter(|(_, state)| *state == "failed")
+        .map(|(spec, _)| spec)
+        .collect()
 }

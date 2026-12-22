@@ -5,7 +5,10 @@ mod github;
 mod gitlab;
 
 use super::poll::{Found, Progress};
+use super::table::Out;
 use super::target::Resolved;
+use crate::core::error::Result;
+use crate::forge::checks::{Check, PullView};
 use crate::forge::transport::TransportError;
 use crate::store::model::Forge;
 
@@ -17,7 +20,13 @@ pub(super) trait Provider {
         target: &Resolved,
         head: Option<String>,
         progress: Progress,
-    ) -> Result<Found, TransportError>;
+    ) -> std::result::Result<Found, TransportError>;
+
+    /// The PR and its checks, for `agt ci failures`.
+    fn pull_checks(&self, target: &Resolved) -> Result<(PullView, Vec<Check>)>;
+
+    /// Prints what the forge tells about the jobs behind the `blocking` checks.
+    fn failure_details(&self, _target: &Resolved, _blocking: &[&Check], _out: &Out) {}
 }
 
 pub(super) fn provider(forge: Forge) -> &'static dyn Provider {

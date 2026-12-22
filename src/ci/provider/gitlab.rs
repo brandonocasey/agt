@@ -7,7 +7,9 @@ use crate::ci::classify::{
 };
 use crate::ci::poll::{Found, Progress, pin};
 use crate::ci::target::Resolved;
+use crate::core::error::{Error, Result};
 use crate::forge::PullNode;
+use crate::forge::checks::{Check, PullView};
 use crate::forge::gitlab::{self, project_path};
 use crate::forge::transport::TransportError;
 
@@ -19,7 +21,7 @@ impl Provider for Gitlab {
         target: &Resolved,
         head: Option<String>,
         progress: Progress,
-    ) -> Result<Found, TransportError> {
+    ) -> std::result::Result<Found, TransportError> {
         let Progress {
             awaiting,
             waited_secs,
@@ -36,11 +38,15 @@ impl Provider for Gitlab {
             })
         }
     }
+
+    fn pull_checks(&self, _target: &Resolved) -> Result<(PullView, Vec<Check>)> {
+        Err(Error::new("a GitLab MR is read by its own path"))
+    }
 }
 
-type Polled = Result<(State, Option<String>), TransportError>;
+type Polled = std::result::Result<(State, Option<String>), TransportError>;
 
-fn pipeline(target: &Resolved) -> Result<State, TransportError> {
+fn pipeline(target: &Resolved) -> std::result::Result<State, TransportError> {
     let gitlab = gitlab::connect(&target.host);
     let base = project_path(&target.repo);
     let pipeline = gitlab.pipeline(&base, target.target.number)?;
@@ -70,7 +76,7 @@ fn gitlab_commit(target: &Resolved, head: Option<String>, waited_secs: i64) -> P
     Ok((state, Some(full)))
 }
 
-type GitlabRead = Result<(State, Option<String>, Option<PullNode>), TransportError>;
+type GitlabRead = std::result::Result<(State, Option<String>, Option<PullNode>), TransportError>;
 
 fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: i64) -> GitlabRead {
     let gitlab = gitlab::connect(&target.host);
