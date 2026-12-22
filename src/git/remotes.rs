@@ -95,9 +95,9 @@ impl Repo {
         self.git(&args).map(drop)
     }
 
-    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`. Then
-    /// fetches both refs with one `fetch`. Their commits are read from FETCH_HEAD at once, before
-    /// another fetch replaces it.
+    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`. One `fetch`
+    /// gets both unless the remote-tracking branches hold their commits; FETCH_HEAD is read at
+    /// once, before another fetch replaces it.
     pub fn remote_tips(&self, remote: &str, branch: &str) -> Result<RemoteTips> {
         let heads = format!("refs/heads/{branch}");
         let listing = self.git(&[
@@ -109,9 +109,15 @@ impl Repo {
             &heads,
         ])?;
         let default_branch = symref_default_branch(&listing).map(str::to_owned);
-        let has_branch = listing
-            .lines()
-            .any(|line| line.split_once('\t').is_some_and(|(_, name)| name == heads));
+        let advertised = |name: &str| {
+            listing
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find(|(commit, found)| *found == name && !commit.starts_with("ref: "))
+                .map(|(commit, _)| commit.to_owned())
+        };
+        let branch_tip = advertised(&heads);
+        let has_branch = branch_tip.is_some();
         let mut wanted: Vec<&str> = Vec::new();
         if has_branch {
             wanted.push(branch);
@@ -126,6 +132,16 @@ impl Repo {
                 default: None,
                 branch: None,
             });
+        }
+        let tips = RemoteTips {
+            branch: branch_tip,
+            default: default_branch
+                .clone()
+                .and_then(|name| Some((name, advertised("HEAD")?))),
+        };
+        let is_complete = tips.default.is_some() == default_branch.is_some();
+        if is_complete && self.tracks(remote, branch, &tips)? {
+            return Ok(tips);
         }
         let refspecs: Vec<String> = wanted
             .iter()
@@ -163,6 +179,23 @@ impl Repo {
             default,
             branch: branch_commit,
         })
+    }
+
+    /// Whether the remote-tracking branches of `remote` hold every commit of `tips`, whose
+    /// branch is `branch`.
+    fn tracks(&self, remote: &str, branch: &str, tips: &RemoteTips) -> Result<bool> {
+        let tracked: Vec<(String, &str)> = tips
+            .default
+            .iter()
+            .map(|(name, commit)| (name.as_str(), commit))
+            .chain(tips.branch.iter().map(|commit| (branch, commit)))
+            .map(|(name, commit)| (format!("refs/remotes/{remote}/{name}"), commit.as_str()))
+            .collect();
+        let refs: Vec<&str> = tracked.iter().map(|(name, _)| name.as_str()).collect();
+        let held = self.commit_ids(&refs)?;
+        Ok(tracked
+            .iter()
+            .all(|(name, commit)| held.get(name.as_str()).is_some_and(|id| id == commit)))
     }
 
     /// Whether the repository has a remote called `name`, whatever its URL.

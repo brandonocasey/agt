@@ -10,6 +10,7 @@ use clap::Args;
 use regex::{Regex, RegexBuilder};
 
 use crate::core::agents::{self, Proc};
+use crate::core::clock;
 use crate::core::error::{Error, Result};
 use crate::core::output::Output;
 use crate::core::process::{self, Polled};
@@ -159,7 +160,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     }
     let (condition, timeout, interval) = cli.condition();
     if matches!(condition, Condition::Sleep) {
-        std::thread::sleep(timeout);
+        clock::sleep(timeout);
         return Ok(Output::Text(format!(
             "agt wait: slept {}s\n",
             timeout.as_secs_f64()

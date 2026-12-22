@@ -72,17 +72,6 @@ fn backoff(attempt: u32, interval: Duration, max: Duration) -> Duration {
         .min(max)
 }
 
-fn sleep(duration: Duration) {
-    let until = Instant::now() + duration;
-    while !cancelled() {
-        let now = Instant::now();
-        if now >= until {
-            return;
-        }
-        thread::sleep((until - now).min(Duration::from_millis(20)));
-    }
-}
-
 /// One target and what its polls carry from one to the next.
 pub trait Subject: Clone + Send + 'static {
     /// What a read of the target found.
@@ -301,7 +290,8 @@ pub fn run<M: Mode>(mode: &M, subjects: Vec<M::Subject>, limits: &Limits) -> u8 
             return code;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        sleep(backoff(attempt, limits.interval, limits.max_interval).min(remaining));
+        let pause = backoff(attempt, limits.interval, limits.max_interval);
+        clock::sleep_unless(pause.min(remaining), cancelled);
     }
     unreachable!("the loop only returns")
 }

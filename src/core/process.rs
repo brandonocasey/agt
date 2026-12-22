@@ -1,6 +1,9 @@
+use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub struct Captured {
@@ -168,16 +171,26 @@ fn wait(child: &mut Child, deadline: Option<Instant>) -> io::Result<ExitStatus> 
     let Some(end) = deadline else {
         return child.wait();
     };
+    poll_exit(end, || child.try_wait(), std::thread::sleep)
+}
+
+/// Calls `probe` until it returns `Some`, pausing through `sleep` on the backoff schedule and
+/// never past `end`.
+fn poll_exit<T>(
+    end: Instant,
+    mut probe: impl FnMut() -> io::Result<Option<T>>,
+    mut sleep: impl FnMut(Duration),
+) -> io::Result<T> {
     let mut pause = FIRST_POLL;
     loop {
         let remaining = end.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(timeout());
         }
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = probe()? {
             return Ok(status);
         }
-        std::thread::sleep(pause.min(remaining));
+        sleep(pause.min(remaining));
         pause = (pause * 2).min(LONGEST_POLL);
     }
 }
@@ -206,6 +219,61 @@ fn collect(
             .transpose()?
             .unwrap_or(Ok(())),
     })
+}
+
+/// Copies both piped streams of `child` to stderr and `log`. Copying stops at most `grace` after
+/// the child exits, because a descendant can hold the pipes open. The second result is the error
+/// of a stream that could not be read.
+pub fn tee(
+    child: &mut Child,
+    log: File,
+    grace: Duration,
+) -> io::Result<(ExitStatus, io::Result<()>)> {
+    let log = Arc::new(Mutex::new(log));
+    let streams = [
+        child.stdout.take().map(|out| copier(out, &log)),
+        child.stderr.take().map(|err| copier(err, &log)),
+    ];
+    let status = child.wait()?;
+    let end = Instant::now() + grace;
+    let copied =
+        streams
+            .into_iter()
+            .flatten()
+            .try_for_each(|stream| match receive(stream, Some(end)) {
+                Err(error) if error.kind() == ErrorKind::TimedOut => Ok(()),
+                result => result?,
+            });
+    Ok((status, copied))
+}
+
+fn copier(
+    mut from: impl Read + Send + 'static,
+    log: &Arc<Mutex<File>>,
+) -> Receiver<io::Result<()>> {
+    let log = Arc::clone(log);
+    worker(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            let read = from.read(&mut buffer)?;
+            if read == 0 {
+                return Ok(());
+            }
+            let chunk = &buffer[..read];
+            let _ = io::stderr().lock().write_all(chunk);
+            if let Ok(mut log) = log.lock() {
+                let _ = log.write_all(chunk);
+            }
+        }
+    })
+}
+
+/// The status a shell reports: the exit code, or 128 plus the signal that ended the command.
+pub fn shell_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(1)
 }
 
 fn worker<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
@@ -279,24 +347,28 @@ mod tests {
     }
 
     #[test]
-    fn a_fast_command_under_a_deadline_adds_no_polling_delay() {
-        let root = Sandbox::with_repo();
-        let mut added = Vec::new();
-        for _ in 0..30 {
-            let mut command = root.command("true");
-            let started = Instant::now();
-            output(&mut command, None, None).unwrap();
-            let plain = started.elapsed();
-            let mut command = root.command("true");
-            let started = Instant::now();
-            output(&mut command, None, Some(started + Duration::from_secs(30))).unwrap();
-            added.push(started.elapsed().saturating_sub(plain));
-        }
-        added.sort();
-        // The median, so one slow scheduling slice on a busy machine does not decide.
-        assert!(
-            added[added.len() / 2] < Duration::from_millis(2),
-            "{added:?}"
+    fn a_wait_under_a_deadline_checks_at_once_then_backs_off_from_microseconds() {
+        let pauses_until_exit = |running_probes: usize| {
+            let mut left = running_probes;
+            let mut pauses = Vec::new();
+            poll_exit(
+                Instant::now() + Duration::from_secs(30),
+                || match left.checked_sub(1) {
+                    Some(fewer) => {
+                        left = fewer;
+                        Ok(None)
+                    }
+                    None => Ok(Some(())),
+                },
+                |pause| pauses.push(pause.as_micros()),
+            )
+            .unwrap();
+            pauses
+        };
+        assert_eq!(pauses_until_exit(0), []);
+        assert_eq!(
+            pauses_until_exit(9),
+            [50, 100, 200, 400, 800, 1600, 3200, 5000, 5000]
         );
     }
 

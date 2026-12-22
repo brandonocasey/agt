@@ -7,6 +7,7 @@ mod failures;
 mod job;
 mod poll;
 mod poller;
+mod provider;
 mod pull_failures;
 mod snapshot;
 mod specs;

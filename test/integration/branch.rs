@@ -549,15 +549,31 @@ fn remote_calls(site: &Site, args: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn check_makes_one_ls_remote_and_one_fetch_for_both_checks() {
+fn check_fetches_once_and_only_for_a_commit_no_tracking_branch_holds() {
     let site = Site::new();
     site.pulls(&[]);
     site.commit("a");
     site.env.git(&["push", "-q", "origin", "topic"]);
-    assert_eq!(remote_calls(&site, &["check"]), ["ls-remote", "fetch"]);
+    assert_eq!(remote_calls(&site, &["check"]), ["ls-remote"]);
+    for tracking in ["refs/remotes/origin/topic", "refs/remotes/origin/main"] {
+        let current = site.env.git(&["rev-parse", tracking]);
+        let stale = site.env.git(&["commit-tree", "-m", "stale", "main^{tree}"]);
+        for lose in [
+            vec!["update-ref", "-d", tracking],
+            vec!["update-ref", tracking, &stale],
+        ] {
+            site.env.git(&lose);
+            assert_eq!(
+                remote_calls(&site, &["check"]),
+                ["ls-remote", "fetch"],
+                "{lose:?}"
+            );
+        }
+        site.env.git(&["update-ref", tracking, &current]);
+    }
     // A branch the remote lacks costs no more.
     site.env.git(&["checkout", "-q", "-b", "local-only"]);
-    assert_eq!(remote_calls(&site, &["check"]), ["ls-remote", "fetch"]);
+    assert_eq!(remote_calls(&site, &["check"]), ["ls-remote"]);
 }
 
 #[test]

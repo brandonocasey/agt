@@ -1,4 +1,5 @@
-#!/bin/sh
+#!/bin/dash
+# dash, not sh: tests make hundreds of calls, and macOS /bin/sh starts about three times slower.
 # Fake gh/glab for tests. Replays $FAKE_FORGE_DIR/<key>.<n>.json for the n-th call with a key,
 # else <key>.json, where the key is the git hash-object of the argument list. A GraphQL
 # `query=query Name(...)` or `query=mutation Name(...)` argument is keyed as `query=Name` and a
@@ -102,10 +103,12 @@ announce() {
 }
 [ ! -f "$dir/$key.hook" ] || sh "$dir/$key.hook" >&2
 if [ -f "$dir/$key.fail" ]; then
-  code=$(sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' "$dir/$key.fail" | head -n 1)
-  if [ -n "${FAKE_FORGE_TEA:-}" ] && [ "$include" = 1 ] && [ -n "$code" ]; then
-    printf 'HTTP/1.1 %s %s\n\n' "$code" "$(cat "$dir/$key.fail")" >&2
-    exit 0
+  if [ -n "${FAKE_FORGE_TEA:-}" ] && [ "$include" = 1 ]; then
+    code=$(sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' "$dir/$key.fail" | head -n 1)
+    if [ -n "$code" ]; then
+      printf 'HTTP/1.1 %s %s\n\n' "$code" "$(cat "$dir/$key.fail")" >&2
+      exit 0
+    fi
   fi
   if [ -s "$dir/$key.fail" ]; then
     cat "$dir/$key.fail" >&2

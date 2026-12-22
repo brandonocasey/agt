@@ -1808,7 +1808,11 @@ fn auto_merge_off_stops_a_waiter_and_on_restores_the_method_it_recorded() {
     add_worktree(&env, "work", &["feat"]);
     let waiter = start_waiter(
         &env,
-        &merge_args(&sha, "feat", &["--auto", "--method", "rebase"]),
+        &merge_args(
+            &sha,
+            "feat",
+            &["--auto", "--method", "rebase", "--interval", "1"],
+        ),
     );
     wait_until_on(&env, "feat");
 
@@ -1833,7 +1837,10 @@ fn auto_merge_off_stops_a_waiter_and_on_restores_the_method_it_recorded() {
 fn a_waiter_reports_the_merge_when_a_plain_merge_landed_its_branch() {
     let env = setup();
     let sha = add_branch(&env, "feat", "b.txt", "b\n");
-    let waiter = start_waiter(&env, &merge_args(&sha, "feat", &["--auto"]));
+    let waiter = start_waiter(
+        &env,
+        &merge_args(&sha, "feat", &["--auto", "--interval", "1"]),
+    );
     wait_until_on(&env, "feat");
 
     ok(&env, &merge_args(&sha, "feat", &[]));
@@ -1869,7 +1876,10 @@ fn a_second_waiter_replaces_the_first() {
     let env = setup();
     let sha = add_branch(&env, "feat", "b.txt", "b\n");
     let args = merge_args(&sha, "feat", &["--auto"]);
-    let first = start_waiter(&env, &args);
+    let first = start_waiter(
+        &env,
+        &merge_args(&sha, "feat", &["--auto", "--interval", "1"]),
+    );
     wait_until_on(&env, "feat");
 
     let second = waiting(&env, &args);
@@ -1888,7 +1898,10 @@ fn a_second_waiter_replaces_the_first() {
 fn a_waiter_whose_branch_moved_fails_and_clears_the_intent() {
     let env = setup();
     let sha = add_branch(&env, "feat", "b.txt", "b\n");
-    let waiter = start_waiter(&env, &merge_args(&sha, "feat", &["--auto"]));
+    let waiter = start_waiter(
+        &env,
+        &merge_args(&sha, "feat", &["--auto", "--interval", "1"]),
+    );
     wait_until_on(&env, "feat");
 
     let moved = commit_on(&env, &sha, "c.txt", "c\n");
@@ -1910,7 +1923,10 @@ fn a_waiter_whose_branch_moved_fails_and_clears_the_intent() {
 fn a_waiter_whose_intent_was_cleared_by_a_moved_branch_says_it_moved() {
     let env = setup();
     let sha = add_branch(&env, "feat", "b.txt", "b\n");
-    let waiter = start_waiter(&env, &merge_args(&sha, "feat", &["--auto"]));
+    let waiter = start_waiter(
+        &env,
+        &merge_args(&sha, "feat", &["--auto", "--interval", "2"]),
+    );
     wait_until_on(&env, "feat");
 
     let moved = commit_on(&env, &sha, "c.txt", "c\n");

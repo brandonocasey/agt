@@ -1,22 +1,17 @@
 //! Read-only evidence that a branch landed: the PRs/MRs of a repository whose source branch is
 //! that branch, in every state.
 
-use serde_json::Value;
+mod forgejo;
+mod github;
+mod gitlab;
 
 use crate::core::config::{Config, Kind};
 use crate::core::error::{Error, Result};
 use crate::forge::select::{self, Selected};
-use crate::forge::service::{self, Pagination, Request, Var};
-use crate::forge::transport::{GraphqlPager, Transport, TransportError};
-use crate::forge::{self, PullNode, encode, forgejo, github, gitlab, hosts};
+use crate::forge::transport::Transport;
+use crate::forge::{self, PullNode, hosts, service};
 use crate::git::Repo;
 use crate::store::model::{Forge, ReviewState};
-
-const GITHUB_QUERY: &str = "query LandedPulls($owner:String!,$name:String!,$branch:String!,$cursor:String){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,states:[OPEN,CLOSED,MERGED],first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{number url title state mergedAt closedAt baseRefName headRefName headRefOid isCrossRepository createdAt author{login} isDraft}}}}";
-
-const GITHUB_OPEN_QUERY: &str = "query OpenPulls($owner:String!,$name:String!,$cursor:String){repository(owner:$owner,name:$name){pullRequests(states:[OPEN],first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{number url title state mergedAt closedAt baseRefName headRefName headRefOid isCrossRepository createdAt author{login} isDraft}}}}";
-
-const GITHUB_ONE_QUERY: &str = "query OnePull($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){number url title state mergedAt closedAt baseRefName headRefName headRefOid isCrossRepository createdAt author{login} isDraft}}}";
 
 /// A forge repository that serves pull requests, and the git remote that fetches from it.
 pub struct Source {
@@ -43,6 +38,33 @@ pub struct Pull {
     pub created_at: Option<String>,
     pub author: Option<String>,
     pub draft: bool,
+}
+
+/// The PR/MR reads of one forge.
+trait Lookup {
+    /// Like [`Source::pulls`]; without a `branch`, like [`Source::open_pulls`].
+    fn list(
+        &self,
+        transport: &dyn Transport,
+        repo: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<Pull>>;
+
+    /// Like [`Source::pull`].
+    fn one(&self, transport: &dyn Transport, repo: &str, number: u64) -> Result<Option<Pull>>;
+
+    /// Like [`Source::counts`].
+    fn counts(&self, _pull: &Pull) -> bool {
+        true
+    }
+}
+
+fn lookup(forge: Forge) -> &'static dyn Lookup {
+    match forge {
+        Forge::Github => &github::Github,
+        Forge::Gitlab => &gitlab::Gitlab,
+        Forge::Forgejo => &forgejo::Forgejo,
+    }
 }
 
 impl Source {
@@ -113,77 +135,30 @@ impl Source {
     /// GitHub and GitLab; on Forgejo the open ones, and every state only when none of them is the
     /// repository's own.
     pub fn pulls(&self, branch: &str) -> Result<Vec<Pull>> {
-        let service = (forge::service::kind(self.forge).connect)(&self.host);
-        let transport = service.transport();
-        match self.forge {
-            Forge::Github => self.github(transport, Some(branch)),
-            Forge::Gitlab => self.gitlab(transport, Some(branch)),
-            Forge::Forgejo => self.forgejo(transport, Some(branch)),
-        }
+        self.list(Some(branch))
     }
 
     /// Whether `pull` counts as the branch's open or closed PR; Forgejo ignores fork PRs there,
     /// GitHub and GitLab count them.
     pub fn counts(&self, pull: &Pull) -> bool {
-        pull.same_repo || self.forge != Forge::Forgejo
+        lookup(self.forge).counts(pull)
     }
 
     /// Every open PR/MR of the repository, all pages.
     pub fn open_pulls(&self) -> Result<Vec<Pull>> {
+        self.list(None)
+    }
+
+    /// `branch` limits the list to one source branch in every state; `None` lists the open ones.
+    fn list(&self, branch: Option<&str>) -> Result<Vec<Pull>> {
         let service = (forge::service::kind(self.forge).connect)(&self.host);
-        let transport = service.transport();
-        match self.forge {
-            Forge::Github => self.github(transport, None),
-            Forge::Gitlab => self.gitlab(transport, None),
-            Forge::Forgejo => self.forgejo(transport, None),
-        }
+        lookup(self.forge).list(service.transport(), &self.repo, branch)
     }
 
     /// PR/MR `number` in any state; `None` when the repository has no such number.
     pub fn pull(&self, number: u64) -> Result<Option<Pull>> {
         let service = (forge::service::kind(self.forge).connect)(&self.host);
-        let transport = service.transport();
-        // Only GitHub says which object is missing; a GitLab or Forgejo 404 may be the project
-        // itself, so it stays an error the caller can report.
-        let missing = |error: &TransportError| {
-            self.forge == Forge::Github
-                && error.message.contains("Could not resolve to a PullRequest")
-        };
-        match self.forge {
-            Forge::Github => {
-                let (owner, name) = forge::split_repo(&self.repo);
-                let vars = vec![
-                    Var::text("owner", owner),
-                    Var::text("name", name),
-                    Var::typed("number", number.to_string()),
-                    Var::text("query", GITHUB_ONE_QUERY),
-                ];
-                match transport.json(&Request::graphql(vars)) {
-                    Ok(response) => response
-                        .pointer("/data/repository/pullRequest")
-                        .filter(|node| !node.is_null())
-                        .map(github_pull)
-                        .transpose(),
-                    Err(error) if missing(&error) => Ok(None),
-                    Err(error) => Err(error.into()),
-                }
-            }
-            Forge::Gitlab => {
-                let path = format!(
-                    "{}/merge_requests/{number}",
-                    forge::gitlab::project_path(&self.repo)
-                );
-                match transport.json(&Request::get(path)) {
-                    Ok(node) => gitlab_pull(&node).map(Some),
-                    Err(error) if missing(&error) => Ok(None),
-                    Err(error) => Err(error.into()),
-                }
-            }
-            Forge::Forgejo => {
-                let path = format!("repos/{}/pulls/{number}", self.repo);
-                forgejo_pull(&transport.json(&Request::get(path))?).map(Some)
-            }
-        }
+        lookup(self.forge).one(service.transport(), &self.repo, number)
     }
 
     /// The ref on its git remote that holds the head of PR/MR `number`.
@@ -193,92 +168,6 @@ impl Source {
             forge::service::kind(self.forge).head_ref_prefix
         )
     }
-
-    /// `branch` limits the list to one source branch in every state; `None` lists the open ones.
-    fn github(&self, transport: &dyn Transport, branch: Option<&str>) -> Result<Vec<Pull>> {
-        let (owner, name) = forge::split_repo(&self.repo);
-        let mut vars = vec![Var::text("owner", owner), Var::text("name", name)];
-        match branch {
-            Some(branch) => {
-                vars.push(Var::text("branch", branch));
-                vars.push(Var::text("query", GITHUB_QUERY));
-            }
-            None => vars.push(Var::text("query", GITHUB_OPEN_QUERY)),
-        }
-        let mut pager = GraphqlPager::new(transport, Forge::Github, "cursor", vars);
-        let mut pulls = Vec::new();
-        loop {
-            let response = pager.read()?;
-            let page = response
-                .pointer("/data/repository/pullRequests")
-                .ok_or_else(|| Error::new("GitHub returned no pull requests"))?;
-            for node in page["nodes"].as_array().into_iter().flatten() {
-                pulls.push(github_pull(node)?);
-            }
-            if !pager.advance(page)? {
-                return Ok(pulls);
-            }
-        }
-    }
-
-    fn gitlab(&self, transport: &dyn Transport, branch: Option<&str>) -> Result<Vec<Pull>> {
-        let project = forge::gitlab::project_path(&self.repo);
-        let path = match branch {
-            Some(branch) => format!(
-                "{project}/merge_requests?source_branch={}&state=all&per_page=100",
-                encode(branch)
-            ),
-            None => format!("{project}/merge_requests?state=opened&per_page=100"),
-        };
-        transport
-            .items(&Request::get(path), &Pagination::CliPaginate)?
-            .iter()
-            .map(gitlab_pull)
-            .collect()
-    }
-
-    /// The branch is matched on what the host lists by state, open pull requests first; fork pull requests of the same name are listed too, so every state is listed as well
-    /// when none of the open ones is the repository's own.
-    fn forgejo(&self, transport: &dyn Transport, branch: Option<&str>) -> Result<Vec<Pull>> {
-        let Some(branch) = branch else {
-            let open = forgejo::pulls(transport, &self.repo, "open")?;
-            return open.iter().map(forgejo_pull).collect();
-        };
-        let on_branch = |state: &str| -> Result<Vec<Value>> {
-            let mut nodes = forgejo::pulls(transport, &self.repo, state)?;
-            nodes.retain(|node| node["head"]["ref"] == branch);
-            Ok(nodes)
-        };
-        let is_own = |node: &Value| forgejo::pull_node(node).same_repo == Some(true);
-        let mut nodes = on_branch("open")?;
-        if !nodes.iter().any(is_own) {
-            let all = on_branch("all")?;
-            if nodes.is_empty() {
-                nodes = all;
-            } else {
-                nodes.extend(all.into_iter().filter(is_own));
-            }
-        }
-        nodes.iter().map(forgejo_pull).collect()
-    }
-}
-
-fn forgejo_pull(node: &Value) -> Result<Pull> {
-    pull(
-        forgejo::pull_node(node),
-        "a Forgejo pull request has no number",
-    )
-}
-
-fn github_pull(node: &Value) -> Result<Pull> {
-    pull(
-        github::pull_node(node),
-        "a GitHub pull request has no number",
-    )
-}
-
-fn gitlab_pull(node: &Value) -> Result<Pull> {
-    pull(gitlab::pull_node(node), "a GitLab merge request has no iid")
 }
 
 /// A merged state needs a merge timestamp, and a head branch counts as in the repository only

@@ -1810,8 +1810,8 @@ tracker is chosen as `agt pr` does (the tracker of `origin`, else the only one; 
 no `origin` is an error in the check's report that lists the `--remote` choices) and its git remote
 is compared, `origin` when no tracker names one. `--base` applies to the landable check. `--offline` refuses the pushed check (see [Offline](#offline)).
 
-`BRANCH` defaults to the current branch. The `pushed` check fetches `refs/heads/<branch>` from the remote,
-pins the fetched commit and compares it with the local tip: `state` is `equal`, `ahead`, `behind`,
+`BRANCH` defaults to the current branch. The `pushed` check asks the remote for the commit of
+`refs/heads/<branch>` and fetches it when needed. It then compares it with the local tip: `state` is `equal`, `ahead`, `behind`,
 `diverged` or `missing` (not on the remote), with `ahead` and `behind` counts. `uncommitted`
 counts the changed paths of the worktree that has the branch checked out (null when none does).
 When an open PR/MR of the branch exists in the repository of that tracker (none when the repository has no usable remote), `pr` holds its `number`,
