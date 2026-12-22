@@ -18,7 +18,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check release version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -46,8 +46,8 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
         with:
           install_args: rust
       - run: rustup target add ${{ matrix.target }}
@@ -79,7 +79,7 @@ jobs:
           test -x "$check_dir/agt"
           test "$("$check_dir/agt" --version)" = "agt ${RELEASE_TAG#v}"
           "$check_dir/agt" --help > /dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.target }}
           path: agt-*.tar.gz
@@ -88,7 +88,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
       - env:

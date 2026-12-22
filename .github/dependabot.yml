@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # "/" covers the workflows only, not the local composite actions.
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    # The pinned commit fixes the minimum Rust version, which follows Cargo.toml's rust-version.
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
+    groups:
+      github-actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
