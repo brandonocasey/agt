@@ -1,6 +1,9 @@
+use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub struct Captured {
@@ -216,6 +219,61 @@ fn collect(
             .transpose()?
             .unwrap_or(Ok(())),
     })
+}
+
+/// Copies both piped streams of `child` to stderr and `log` until it exits, then for at most
+/// `grace` longer: a descendant that outlives the child holds the pipes open. The second result
+/// is the error of a stream that could not be read.
+pub fn tee(
+    child: &mut Child,
+    log: File,
+    grace: Duration,
+) -> io::Result<(ExitStatus, io::Result<()>)> {
+    let log = Arc::new(Mutex::new(log));
+    let streams = [
+        child.stdout.take().map(|out| copier(out, &log)),
+        child.stderr.take().map(|err| copier(err, &log)),
+    ];
+    let status = child.wait()?;
+    let end = Instant::now() + grace;
+    let copied =
+        streams
+            .into_iter()
+            .flatten()
+            .try_for_each(|stream| match receive(stream, Some(end)) {
+                Err(error) if error.kind() == ErrorKind::TimedOut => Ok(()),
+                result => result?,
+            });
+    Ok((status, copied))
+}
+
+fn copier(
+    mut from: impl Read + Send + 'static,
+    log: &Arc<Mutex<File>>,
+) -> Receiver<io::Result<()>> {
+    let log = Arc::clone(log);
+    worker(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            let read = from.read(&mut buffer)?;
+            if read == 0 {
+                return Ok(());
+            }
+            let chunk = &buffer[..read];
+            let _ = io::stderr().lock().write_all(chunk);
+            if let Ok(mut log) = log.lock() {
+                let _ = log.write_all(chunk);
+            }
+        }
+    })
+}
+
+/// The status a shell reports: the exit code, or 128 plus the signal that ended the command.
+pub fn shell_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(1)
 }
 
 fn worker<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
