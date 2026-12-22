@@ -61,6 +61,32 @@ impl Forge {
     fn read(branch: &str) -> Self {
         // `landable` needs no host; the rest do.
         let online = !Offline::current().is_set();
+        let checks = if online {
+            "pushed,landable"
+        } else {
+            "landable"
+        };
+        // Each waits on the network and neither needs the other.
+        let ((pr, missing_pr, ci), reports) = std::thread::scope(|scope| {
+            let pull = scope.spawn(|| Self::read_pull(branch, online));
+            let reports = run(&["branch", "check", branch, "--checks", checks]).ok();
+            let pull = pull
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (pull, reports)
+        });
+        let report = |name: &str| reports.as_ref().map(|all| all["checks"][name].clone());
+        Self {
+            missing_pr,
+            pr,
+            ci,
+            pushed: report("pushed").filter(|value| !value.is_null()),
+            landable: report("landable").filter(|value| !value.is_null()),
+        }
+    }
+
+    /// The PR of the branch, what the text report prints without one, and its CI state.
+    fn read_pull(branch: &str, online: bool) -> (Option<Value>, &'static str, Option<Value>) {
         // "none" only when the host answered that there is no PR, or no host is configured.
         let (pr, missing_pr) = if online {
             match run(&["pr", "show", "--branch", branch]) {
@@ -75,20 +101,7 @@ impl Forge {
             .as_ref()
             .and_then(|pr| pr["number"].as_u64())
             .and_then(|number| ci::state_of(number).ok());
-        let checks = if online {
-            "pushed,landable"
-        } else {
-            "landable"
-        };
-        let reports = run(&["branch", "check", branch, "--checks", checks]).ok();
-        let report = |name: &str| reports.as_ref().map(|all| all["checks"][name].clone());
-        Self {
-            missing_pr,
-            pr,
-            ci,
-            pushed: report("pushed").filter(|value| !value.is_null()),
-            landable: report("landable").filter(|value| !value.is_null()),
-        }
+        (pr, missing_pr, ci)
     }
 
     fn fields(self) -> impl Iterator<Item = (String, Value)> {
