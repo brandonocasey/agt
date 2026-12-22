@@ -168,16 +168,26 @@ fn wait(child: &mut Child, deadline: Option<Instant>) -> io::Result<ExitStatus> 
     let Some(end) = deadline else {
         return child.wait();
     };
+    poll_exit(end, || child.try_wait(), std::thread::sleep)
+}
+
+/// Calls `probe` until it returns `Some`, pausing through `sleep` on the backoff schedule and
+/// never past `end`.
+fn poll_exit<T>(
+    end: Instant,
+    mut probe: impl FnMut() -> io::Result<Option<T>>,
+    mut sleep: impl FnMut(Duration),
+) -> io::Result<T> {
     let mut pause = FIRST_POLL;
     loop {
         let remaining = end.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(timeout());
         }
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = probe()? {
             return Ok(status);
         }
-        std::thread::sleep(pause.min(remaining));
+        sleep(pause.min(remaining));
         pause = (pause * 2).min(LONGEST_POLL);
     }
 }
@@ -280,23 +290,27 @@ mod tests {
 
     #[test]
     fn a_fast_command_under_a_deadline_adds_no_polling_delay() {
-        let root = Sandbox::with_repo();
-        let mut added = Vec::new();
-        for _ in 0..30 {
-            let mut command = root.command("true");
-            let started = Instant::now();
-            output(&mut command, None, None).unwrap();
-            let plain = started.elapsed();
-            let mut command = root.command("true");
-            let started = Instant::now();
-            output(&mut command, None, Some(started + Duration::from_secs(30))).unwrap();
-            added.push(started.elapsed().saturating_sub(plain));
-        }
-        added.sort();
-        // The median, so one slow scheduling slice on a busy machine does not decide.
-        assert!(
-            added[added.len() / 2] < Duration::from_millis(2),
-            "{added:?}"
+        let pauses_until_exit = |running_probes: usize| {
+            let mut left = running_probes;
+            let mut pauses = Vec::new();
+            poll_exit(
+                Instant::now() + Duration::from_secs(30),
+                || match left.checked_sub(1) {
+                    Some(fewer) => {
+                        left = fewer;
+                        Ok(None)
+                    }
+                    None => Ok(Some(())),
+                },
+                |pause| pauses.push(pause.as_micros()),
+            )
+            .unwrap();
+            pauses
+        };
+        assert_eq!(pauses_until_exit(0), []);
+        assert_eq!(
+            pauses_until_exit(9),
+            [50, 100, 200, 400, 800, 1600, 3200, 5000, 5000]
         );
     }
 
