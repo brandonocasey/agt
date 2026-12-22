@@ -35,9 +35,9 @@ the offending line; it classifies every top-level module as a foundation, a doma
 - `process.rs`: subprocess input and output capture, deadlines and process-group cleanup, shared by
   Git and forge calls. It also runs user-supplied commands: `status` for `agt wait`, worktree steps
   and hooks, and `tee` for `agt check`.
-- `agents.rs`: running processes (and `codex` ones with their directory), including checked native
-  cwd enumeration for worktree removal, and live Claude Code session records. `agt ps` and
-  `src/cleanup/procs.rs` use it.
+- `agents.rs`: running processes, `codex` ones with their directory, and live Claude Code session
+  records. `agt ps` and `src/cleanup/procs.rs` use it. Worktree removal uses its checked native
+  cwd enumeration.
 
 ### `src/store`
 
@@ -96,10 +96,11 @@ Locked documents and the persisted `model`.
 
 `agt ci`.
 
-- `wait` waits for the checks of PRs, MRs, pipelines, commits and Actions runs, or for a PR or MR to
-  merge or close (`--merged`).
-- `watch` reports any change of a PR or MR: `snapshot.rs` (what a poll read), `events.rs` (the diff
-  between two snapshots and the event kinds) and `watch.rs`.
+- `wait` waits for the checks of PRs, MRs, pipelines, commits and Actions runs. With `--merged` it
+  waits for a PR or MR to merge or close.
+- `watch.rs`: `watch`, which reports any change of a PR or MR.
+  - `snapshot.rs`: what a poll read.
+  - `events.rs`: the diff between two snapshots, and the event kinds.
 - `poller.rs`: the loop `wait` and `watch` share (threaded reads, retries, event lines, signals).
 - `provider.rs`: the `Provider` trait for what `agt ci` asks a forge, and its one factory.
   `provider/` has one implementation per forge, with that forge's poll, logs and retries.

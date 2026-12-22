@@ -221,9 +221,9 @@ fn collect(
     })
 }
 
-/// Copies both piped streams of `child` to stderr and `log` until it exits, then for at most
-/// `grace` longer: a descendant that outlives the child holds the pipes open. The second result
-/// is the error of a stream that could not be read.
+/// Copies both piped streams of `child` to stderr and `log`. Copying stops at most `grace` after
+/// the child exits, because a descendant can hold the pipes open. The second result is the error
+/// of a stream that could not be read.
 pub fn tee(
     child: &mut Child,
     log: File,

@@ -95,9 +95,9 @@ impl Repo {
         self.git(&args).map(drop)
     }
 
-    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`. Unless
-    /// the remote-tracking branches already hold both commits, it then fetches both refs with one
-    /// `fetch`. Their commits are read from FETCH_HEAD at once, before another fetch replaces it.
+    /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`. One `fetch`
+    /// gets both unless the remote-tracking branches hold their commits; FETCH_HEAD is read at
+    /// once, before another fetch replaces it.
     pub fn remote_tips(&self, remote: &str, branch: &str) -> Result<RemoteTips> {
         let heads = format!("refs/heads/{branch}");
         let listing = self.git(&[
