@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Provider;
 use crate::ci::classify::{Head, State, classify, select_named, status, with};
+use crate::ci::job::{Located, NO_LOG, Scope, Subject, explain, run_job_elsewhere};
 use crate::ci::poll::{Found, Missing, Progress, hold_missing, pin};
 use crate::ci::pull_failures::LOG_THREADS;
 use crate::ci::specs::parse_github_specs;
@@ -90,6 +91,40 @@ impl Provider for Github {
 
     fn failure_details(&self, target: &Resolved, blocking: &[&Check], out: &Out) {
         specs(target, blocking, out);
+    }
+
+    fn log(&self, at: &Located) -> Result<String> {
+        match at.subject {
+            Subject::Job(job) => Ok(github::connect(&at.host)
+                .job_log(&at.repo, job)
+                .map_err(|error| explain(error, at, NO_LOG))?),
+            _ => run_job_elsewhere(),
+        }
+    }
+
+    fn retry(&self, at: &Located, scope: Scope, done: &mut Value) -> Result<()> {
+        match at.subject {
+            Subject::Job(job) => {
+                github::connect(&at.host)
+                    .rerun_job(&at.repo, job)
+                    .map_err(|error| explain(error, at, ""))?;
+                done["retried"] = json!("job");
+                done["id"] = json!(job);
+            }
+            Subject::Run(run) => {
+                let client = github::connect(&at.host);
+                let (sent, retried) = if scope == Scope::All {
+                    (client.rerun_run(&at.repo, run), "all_jobs")
+                } else {
+                    (client.rerun_failed_jobs(&at.repo, run), "failed_jobs")
+                };
+                sent.map_err(|error| explain(error, at, ""))?;
+                done["retried"] = json!(retried);
+                done["run"] = json!(run);
+            }
+            Subject::RunJob { .. } => return run_job_elsewhere(),
+        }
+        Ok(())
     }
 }
 

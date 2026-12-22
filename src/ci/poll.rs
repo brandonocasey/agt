@@ -1,4 +1,4 @@
-//! One poll of a target: the reads through `src/forge` and the state they add up to.
+//! One poll of a target and the state it adds up to. Each forge's reads are in `provider`.
 
 use serde_json::json;
 

@@ -1,12 +1,16 @@
 use indexmap::IndexMap;
+use serde_json::{Value, json};
 
 use super::Provider;
 use crate::ci::classify::{Head, classify, select_named};
+use crate::ci::job::{
+    Located, NO_LOG, Scope, Subject, explain, explain_missing, run_job_elsewhere, subject_name,
+};
 use crate::ci::poll::{Found, Missing, Progress, hold_missing, pin};
 use crate::ci::pull_failures::LOG_THREADS;
 use crate::ci::table::{Out, table};
 use crate::ci::target::{Resolved, actions_url, forgejo_job_path};
-use crate::core::error::Result;
+use crate::core::error::{Error, Result, usage};
 use crate::core::parallel::parallel;
 use crate::forge::checks::{Check, PullView};
 use crate::forge::forgejo;
@@ -87,6 +91,78 @@ impl Provider for Forgejo {
     fn failure_details(&self, target: &Resolved, blocking: &[&Check], out: &Out) {
         forgejo_steps(target, blocking, out);
     }
+
+    fn log(&self, at: &Located) -> Result<String> {
+        match at.subject {
+            Subject::Job(job) => Ok(forgejo::connect(&at.host)
+                .job_log(&at.repo, job)
+                .map_err(|error| explain(error, at, NO_LOG))?),
+            Subject::RunJob { run, job_index } => {
+                let client = forgejo::connect(&at.host);
+                let (_, job_id) = client
+                    .resolve_job_id(&at.repo, run, job_index)
+                    .map_err(|error| explain(error, at, NO_LOG))?
+                    .ok_or_else(|| explain_missing(at, NO_LOG))?;
+                Ok(client
+                    .job_log(&at.repo, job_id)
+                    .map_err(|error| explain(error, at, NO_LOG))?)
+            }
+            // `job::log` refuses a run before it asks the forge.
+            Subject::Run(_) => run_job_elsewhere(),
+        }
+    }
+
+    fn check_scope(&self, scope: Scope) -> Result<()> {
+        if scope == Scope::Failed {
+            return usage(
+                "Forgejo reruns a whole run, not only its failed jobs; drop --failed, or retry one job",
+            );
+        }
+        Ok(())
+    }
+
+    fn retry(&self, at: &Located, _scope: Scope, done: &mut Value) -> Result<()> {
+        match at.subject {
+            Subject::Job(job) => {
+                let sent = forgejo::connect(&at.host)
+                    .rerun_job(&at.repo, job, None)
+                    .map_err(|error| explain(error, at, ""))?;
+                ensure_rerun_sent(sent, at)?;
+                done["retried"] = json!("job");
+                done["id"] = json!(job);
+            }
+            Subject::RunJob { run, job_index } => {
+                let client = forgejo::connect(&at.host);
+                let (run_id, job) = client
+                    .resolve_job_id(&at.repo, run, job_index)
+                    .map_err(|error| explain(error, at, ""))?
+                    .ok_or_else(|| explain_missing(at, ""))?;
+                let sent = client
+                    .rerun_job(&at.repo, job, Some(run_id))
+                    .map_err(|error| explain(error, at, ""))?;
+                ensure_rerun_sent(sent, at)?;
+                done["retried"] = json!("job");
+                done["id"] = json!(job);
+                done["run"] = json!(run);
+                done["job_index"] = json!(job_index);
+            }
+            Subject::Run(run) => {
+                let client = forgejo::connect(&at.host);
+                let id = client
+                    .run_id(&at.repo, run)
+                    .map_err(|error| explain(error, at, ""))?
+                    .ok_or_else(|| explain_missing(at, ""))?;
+                let sent = client
+                    .rerun_run(&at.repo, id)
+                    .map_err(|error| explain(error, at, ""))?;
+                ensure_rerun_sent(sent, at)?;
+                done["retried"] = json!("run");
+                done["run"] = json!(run);
+                done["id"] = json!(id);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn forgejo_run_job(link: &str) -> Option<(u64, u64)> {
@@ -156,4 +232,17 @@ fn forgejo_steps(target: &Resolved, blocking: &[&Check], out: &Out) {
         };
         out.line(&format!("\ncannot read job logs on Forgejo: {reason}."));
     }
+}
+
+/// Fails when every rerun route answers 404, so the host has no rerun API.
+fn ensure_rerun_sent(sent: bool, at: &Located) -> Result<()> {
+    if sent {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "{}/{} has no API to rerun {} (Forgejo and Gitea releases before the rerun API lack it)",
+        at.host,
+        at.repo,
+        subject_name(at)
+    )))
 }

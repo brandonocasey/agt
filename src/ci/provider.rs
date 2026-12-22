@@ -4,6 +4,9 @@ mod forgejo;
 mod github;
 mod gitlab;
 
+use serde_json::Value;
+
+use super::job::{Located, Scope};
 use super::poll::{Found, Progress};
 use super::table::Out;
 use super::target::Resolved;
@@ -27,6 +30,22 @@ pub(super) trait Provider {
 
     /// Prints what the forge tells about the jobs behind the `blocking` checks.
     fn failure_details(&self, _target: &Resolved, _blocking: &[&Check], _out: &Out) {}
+
+    /// What the forge calls a [`super::job::Subject::Run`].
+    fn run_noun(&self) -> &'static str {
+        "run"
+    }
+
+    /// The whole log of the job `at` names.
+    fn log(&self, at: &Located) -> Result<String>;
+
+    /// Refuses a `scope` the forge cannot rerun, whatever the subject.
+    fn check_scope(&self, _scope: Scope) -> Result<()> {
+        Ok(())
+    }
+
+    /// Sends the reruns for `at` and records in `done` what was retried.
+    fn retry(&self, at: &Located, scope: Scope, done: &mut Value) -> Result<()>;
 }
 
 pub(super) fn provider(forge: Forge) -> &'static dyn Provider {

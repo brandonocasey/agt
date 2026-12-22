@@ -1,13 +1,14 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Provider;
 use crate::ci::classify::{
     Head, State, classify_commit_pipelines, classify_gitlab, classify_pipeline, latest_pipelines,
     present, status, with,
 };
+use crate::ci::job::{Located, NO_LOG, Scope, Subject, explain, run_job_elsewhere};
 use crate::ci::poll::{Found, Progress, pin};
 use crate::ci::target::Resolved;
-use crate::core::error::{Error, Result};
+use crate::core::error::{Error, Result, usage};
 use crate::forge::PullNode;
 use crate::forge::checks::{Check, PullView};
 use crate::forge::gitlab::{self, project_path};
@@ -41,6 +42,46 @@ impl Provider for Gitlab {
 
     fn pull_checks(&self, _target: &Resolved) -> Result<(PullView, Vec<Check>)> {
         Err(Error::new("a GitLab MR is read by its own path"))
+    }
+
+    fn run_noun(&self) -> &'static str {
+        "pipeline"
+    }
+
+    fn log(&self, at: &Located) -> Result<String> {
+        match at.subject {
+            Subject::Job(job) => Ok(gitlab::connect(&at.host)
+                .job_trace(&project_path(&at.repo), job)
+                .map_err(|error| explain(error, at, NO_LOG))?),
+            _ => run_job_elsewhere(),
+        }
+    }
+
+    fn retry(&self, at: &Located, scope: Scope, done: &mut Value) -> Result<()> {
+        match at.subject {
+            Subject::Job(job) => {
+                let started = gitlab::connect(&at.host)
+                    .retry_job(&project_path(&at.repo), job)
+                    .map_err(|error| explain(error, at, ""))?;
+                done["retried"] = json!("job");
+                done["id"] = json!(job);
+                done["new_job"] = json!({"id": started["id"], "url": started["web_url"], "status": started["status"]});
+            }
+            Subject::Run(pipeline) => {
+                if scope == Scope::All {
+                    return usage(
+                        "GitLab can only retry the failed jobs of a pipeline; drop --all-jobs, or retry jobs one by one",
+                    );
+                }
+                gitlab::connect(&at.host)
+                    .retry_pipeline(&project_path(&at.repo), pipeline)
+                    .map_err(|error| explain(error, at, ""))?;
+                done["retried"] = json!("failed_jobs");
+                done["pipeline"] = json!(pipeline);
+            }
+            Subject::RunJob { .. } => return run_job_elsewhere(),
+        }
+        Ok(())
     }
 }
 
