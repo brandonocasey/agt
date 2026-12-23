@@ -64,6 +64,8 @@ pub enum Command {
     Delete(DeleteArgs),
     /// Resolve, triage or reopen a thread.
     Resolve(ResolveArgs),
+    /// Write one file with a change's diffs, changed functions and rules, for reviewers.
+    Packet(PacketArgs),
     /// List threads and killed findings.
     List(ListArgs),
     /// Show a thread, killed finding, run (`rv-xxxx`) or pass (`rv-xxxx.c1p0`).
@@ -566,6 +568,20 @@ pub struct ApproveArgs {
     pub scope: PublishScope,
     #[command(flatten)]
     pub details: ApprovalDetails,
+}
+
+#[derive(Args)]
+pub struct PacketArgs {
+    /// `<a>..<b>` or `<a>...<b>` [default: the work tree against HEAD, with untracked files].
+    // Not `range`: clap would share the value with the global `--range`.
+    #[arg(value_name = "RANGE")]
+    pub revisions: Option<String>,
+    /// The file to write; an existing one is replaced.
+    #[arg(long, value_name = "PATH")]
+    pub output: PathBuf,
+    /// Cut function context, then whole diffs, from the largest files until the packet fits.
+    #[arg(long, value_name = "BYTES", default_value_t = 200_000)]
+    pub max_bytes: usize,
 }
 
 #[derive(Args)]
