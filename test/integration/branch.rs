@@ -548,6 +548,36 @@ fn remote_calls(site: &Site, args: &[&str]) -> Vec<String> {
     calls
 }
 
+/// Another fetch in the repository, such as a second `agt status`, replaces the shared FETCH_HEAD.
+#[test]
+fn a_fetch_by_another_process_does_not_change_the_answer() {
+    let site = Site::new();
+    site.pulls(&[]);
+    site.commit("a");
+    site.env.git(&["push", "-q", "origin", "topic"]);
+    let tip = site.env.git(&["rev-parse", "topic"]);
+    let path = site.env.git_wrapper(
+        "race-bin",
+        "if [ -z \"${RACING:-}\" ]; then case \" $* \" in *\" fetch \"*)\nexport RACING=1\ngit \"$@\" || exit\ngit -C \"$PWD\" fetch -q origin refs/heads/main\nexit;;\nesac; fi\n",
+    );
+    for checks in ["pushed", "pushed,landable"] {
+        site.env
+            .git(&["update-ref", "-d", "refs/remotes/origin/topic"]);
+        let output = site
+            .env
+            .bin(&site.env.repo)
+            .env("PATH", &path)
+            .args(["branch", "check", "--checks", checks])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let pushed = &report["checks"]["pushed"];
+        assert_eq!(pushed["report"]["remote_commit"], tip, "{checks}: {report}");
+        assert_eq!(pushed["report"]["state"], "equal", "{checks}: {report}");
+    }
+    assert_eq!(site.env.git(&["for-each-ref", "refs/agt"]), "");
+}
+
 #[test]
 fn check_fetches_once_and_only_for_a_commit_no_tracking_branch_holds() {
     let site = Site::new();
