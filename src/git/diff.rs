@@ -48,7 +48,7 @@ const ATTRIBUTES: &str = "\
 ";
 
 /// The lines that start a JavaScript or TypeScript function, class or method. A missed start
-/// only widens the context, so the patterns leave out what could also be a call or a local.
+/// only widens the context. The patterns leave out what could also be a call or a local.
 const JS_FUNCTION: &str = concat!(
     "!^[ \t]*(if|else|for|while|switch|catch|do|return|with|await|new|throw)[^A-Za-z0-9_$]\n",
     "^[ \t]*((export|default|declare|abstract)[ \t]+)*((async[ \t]+)?function|class|interface|enum|namespace)([ \t*].*)$\n",
@@ -61,7 +61,7 @@ const JS_FUNCTION: &str = concat!(
 pub struct Change {
     /// Git's status letter: `A`, `C`, `D`, `M`, `R` or `T`.
     pub status: char,
-    /// Path in the new tree, or in the old one for a deletion, as git's raw bytes.
+    /// Git's raw bytes of the path in the new tree. A deletion has its old path.
     pub path: Vec<u8>,
     /// Source path of a rename.
     pub old_path: Option<Vec<u8>>,
@@ -79,8 +79,8 @@ pub enum Context {
     WholeFunction,
 }
 
-/// Reads diffs with the global and system git config off, so external diff tools, textconv,
-/// colour, prefixes, context and function patterns set there have no effect.
+/// Reads diffs with the global and system git config off. Diff tools, prefixes, context and
+/// function patterns set there have no effect.
 pub struct PlainDiff<'a> {
     repo: &'a Repo,
     attributes: tempfile::NamedTempFile,
@@ -157,7 +157,7 @@ impl<'a> PlainDiff<'a> {
             options.push("-W");
         }
         let output = self.diff_tree(&options, base, head)?;
-        // Every content line starts with ` `, `+`, `-` or `\`, so this only matches headers.
+        // Content lines start with ` `, `+`, `-` or `\`. This matches only headers.
         let mut starts: Vec<usize> = output
             .split_inclusive(|byte| *byte == b'\n')
             .scan(0, |offset, line| {
@@ -251,7 +251,7 @@ fn parse_changes(listing: &[u8]) -> Result<Vec<Change>> {
         };
         let (added, removed) = (count(), count());
         change.lines = added.zip(removed);
-        // A rename's record has an empty path and names both paths in the next two fields.
+        // A rename's record has an empty path. The next two fields name both paths.
         if change.old_path.is_some() {
             fields.nth(1).ok_or_else(broken)?;
         }

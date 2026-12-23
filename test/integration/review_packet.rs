@@ -66,8 +66,8 @@ fn script_source(names: &[&str]) -> String {
     )
 }
 
-/// A base commit and a head commit that change the middle method of a Rust and a TypeScript
-/// file below a nested rule file.
+/// Two commits that change the middle method of a Rust and a TypeScript file. Both files sit
+/// below a nested rule file.
 fn two_commits() -> Env {
     let env = Env::new();
     let names = ["first", "second", "third"];
@@ -437,7 +437,7 @@ fn a_bad_range_is_refused_and_writes_nothing() {
     assert!(!env.path("packet.md").exists());
 }
 
-/// A function of `2 * count + 1` lines with one changed line in the middle.
+/// A function of `2 * count + 1` lines. The middle one is `changed`.
 fn long_function(changed: &str, count: usize) -> String {
     let lines: String = (0..count)
         .map(|i| format!("    let v{i} = {i};\n"))
@@ -467,7 +467,6 @@ fn a_diff_gets_its_function_back_when_leaving_out_a_larger_one_made_room() {
 #[test]
 fn a_diff_that_three_lines_of_context_would_not_shrink_stays_whole() {
     let env = Env::new();
-    // Three lines of context lose only a line or two of this function, less than the mark costs.
     let flat = |value: &str| {
         let lines: String = (0..600)
             .map(|i| format!("    let w{i} = {value};\n"))
@@ -690,7 +689,7 @@ fn a_left_out_diff_comes_back_with_three_lines_when_a_later_step_made_room() {
     let limit = (whole.len() - 1).to_string();
     let shortened = packet(&env, &["--max-bytes", &limit]).1.len();
 
-    // One byte less than leaving out `a.rs` allows, so the other file goes too and makes room.
+    // One byte less than leaving out `a.rs` allows. The other file goes too and makes room.
     let limit = (shortened - 1).to_string();
     let without_a = packet(&env, &["--max-bytes", &limit]).1.len();
     let limit = without_a - 1;

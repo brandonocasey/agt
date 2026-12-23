@@ -43,8 +43,8 @@ enum Found {
 pub(super) struct Rules<'a> {
     repo: &'a Repo,
     tree: HashMap<PathBuf, TreeEntry>,
-    /// The canonical work tree root, when the end of the change is the work tree: a rule file
-    /// that git ignores is then read from disk.
+    /// The canonical work tree root, when the change ends at the work tree. A rule file that git
+    /// ignores is then read from disk.
     work_root: Option<PathBuf>,
     pub(super) files: Vec<RuleFile>,
     /// Imports of ignored files: where each one leads, and the path to show.
@@ -95,8 +95,8 @@ impl<'a> Rules<'a> {
         Ok(rules)
     }
 
-    /// Reads the rule file or import at `path`. Returns why when it finds no file there; it
-    /// notes any other file it does not read.
+    /// Reads the rule file or import at `path`. Returns why when it finds no file there.
+    /// Notes any other file it does not read.
     fn load(&mut self, path: &Path, depth: usize) -> Result<Option<&'static str>> {
         let real = match self.resolve(path)? {
             Found::File(real) => real,
@@ -197,8 +197,8 @@ impl<'a> Rules<'a> {
 
     /// Follows the `@target` of a rule file in `directory`, `depth` imports deep.
     fn import(&mut self, directory: &Path, target: &str, depth: usize) -> Result<()> {
-        // A missing or outside target is noted only when the word looks like a path, so a
-        // mention such as `@alice` stays quiet.
+        // A missing target is noted only when the word looks like a path. A mention such as
+        // `@alice` stays quiet.
         if target.starts_with(['~', '/']) {
             if target.contains('/') {
                 self.skip(Path::new(target), "it points outside the repository");
@@ -271,8 +271,8 @@ impl<'a> Rules<'a> {
         Ok(self.absent(hops, &linked, own))
     }
 
-    /// What a path with no file is, after `hops` symlinks that led to `linked`, with `own` parts
-    /// of the path still to follow below it.
+    /// What a path with no file is. `hops` symlinks led to `linked`. `own` parts of the path
+    /// were still to follow below it.
     fn absent(&self, hops: usize, linked: &Path, own: usize) -> Found {
         let led_somewhere = own > 0 && self.tree.keys().any(|known| known.starts_with(linked));
         if hops == 0 || led_somewhere {

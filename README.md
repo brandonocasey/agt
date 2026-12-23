@@ -43,8 +43,8 @@ Commands that send a request to a forge take `--dry-run`.
 `publish` sends the change for a posted one.
 Imported comments and ones being posted are refused.
 Review records capture who reviewed which changes and what happened to each finding.
-`agt review packet` writes the diffs, changed functions and matching `AGENTS.md` rules of a change
-to one file, so each reviewer does not gather them again.
+`agt review packet` writes the diffs, changed functions and matching `AGENTS.md` rules
+to one file. Reviewers then skip gathering them.
 
 A review can start before a pull request or merge request exists.
 Later, you can import its discussions and publish local findings and summaries.

@@ -114,7 +114,7 @@ pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output>
     let generated = diff.generated(&changes)?;
     let patches = diff.patches(&span.from, &span.to, &changes, Context::WholeFunction)?;
 
-    // An earlier packet at the output path is untracked, and must not be part of the next one.
+    // An earlier packet at the output path is untracked. It MUST NOT be part of the next one.
     let own = match span.head {
         Some(_) => None,
         None => path_in_repository(&repo, &output)?,
@@ -277,8 +277,7 @@ fn no_body_reason(change: &Change, generated: bool) -> Option<&'static str> {
     }
 }
 
-/// A path as the packet shows it: quoted with escapes when it could break a line or is not
-/// UTF-8.
+/// Quotes a path with escapes when it could break a line or is not UTF-8.
 fn display(path: &[u8]) -> String {
     let plain = |c: char| !c.is_control() && c != '"' && c != '\\';
     match std::str::from_utf8(path) {
@@ -288,7 +287,7 @@ fn display(path: &[u8]) -> String {
     }
 }
 
-/// `text` as a code block, with a fence longer than any run of backticks in it.
+/// `text` as a code block. The fence is longer than any run of backticks in it.
 fn code_block(language: &str, text: &str) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
@@ -380,7 +379,7 @@ fn render(frame: &Frame, files: &[File]) -> String {
         .iter()
         .map(|file| Some(render_section(file, file.patch()?)))
         .collect();
-    // The index has one line per file, so where it ends is known before its numbers are.
+    // The index has one line per file. Its end is known before its numbers are.
     let index_lines = 3 + files.len().max(1);
     let mut next = line_count(header) + index_lines + line_count(rules) + 1;
     let mut index = String::from("## Index\n\n");
@@ -417,7 +416,7 @@ fn cost(file: &File, widest: usize) -> usize {
     }
 }
 
-/// The size of the packet, at most, and the line number width it is counted with.
+/// The most the packet can take, and the line number width used to count it.
 struct Size {
     widest: usize,
     total: usize,
@@ -436,9 +435,9 @@ fn show_if(file: &mut File, shown: Shown, size: &mut Size, accept: impl FnOnce(u
     }
 }
 
-/// Reduces the largest sections first, to three lines of context and then to the index entry,
-/// until the packet is within `max_bytes`. Then restores reduced diffs while they fit, to the
-/// whole function if possible, else to three lines.
+/// Reduces the largest sections first until the packet is within `max_bytes`. They get three
+/// lines of context, then only the index entry. Then restores reduced diffs while they fit: the
+/// whole function if possible, else three lines.
 fn fit(frame: &Frame, files: &mut [File], max_bytes: usize) -> String {
     let full = render(frame, files);
     // A reduced section adds two lines for its note, so no line number passes this.

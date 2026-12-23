@@ -62,8 +62,8 @@ Locked documents and the persisted `model`.
 
 - `src/review`: `agt review` and `agt status` (`commands/report.rs`). `commands/qa.rs` is `agt qa`,
   which keeps QA runs in the review target beside its threads. `commands/packet.rs` is
-  `agt review packet` (`packet/rules.rs` finds the rule files); it opens no store, and
-  `git/diff.rs` produces its diffs.
+  `agt review packet`, which opens no store. `packet/rules.rs` finds the rule files.
+  `git/diff.rs` produces the diffs.
 - `src/issue`: `agt issue`.
 - `src/task`: `agt task` (task records in `agents/tasks`).
 - `src/sessions`: `agt sessions` (transcript reports and the session index) and `agt ps`.

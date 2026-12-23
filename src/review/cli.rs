@@ -579,7 +579,7 @@ pub struct PacketArgs {
     /// The file to write; an existing one is replaced.
     #[arg(long, value_name = "PATH")]
     pub output: PathBuf,
-    /// Cut context, then diffs, largest first, to fit; the header, index and rules are never cut.
+    /// Cut context, then diffs, largest first, to fit. The header, index and rules are never cut.
     #[arg(long, value_name = "BYTES", default_value_t = 200_000)]
     pub max_bytes: usize,
 }
