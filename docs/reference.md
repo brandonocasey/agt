@@ -7,7 +7,7 @@ For installation and a local example, follow [Getting started](getting-started.m
 ## On this page
 
 - [Output and errors](#output-and-errors), [global flags](#global-flags) and [configuration and environment](#configuration-and-environment)
-- Review: [targets](#targets), [commands](#commands), [coverage](#reviewed-counting-and-pruning-rules), [sync](#sync), [publish](#publish), [store](#store), [finding input](#finding-input)
+- Review: [targets](#targets), [commands](#commands), [review packet](#review-packet), [coverage](#reviewed-counting-and-pruning-rules), [sync](#sync), [publish](#publish), [store](#store), [finding input](#finding-input)
 - [QA](#qa): checks, QA findings and the QA approval
 - [Issues](#issues) and [tasks](#tasks)
 - [Worktrees](#worktrees) and [branch checks](#branch)
@@ -887,6 +887,62 @@ agt review publish --only rv-7k2m.c1p0.r1.f1,h1
 [Publish](#publish).
 
 Cleanup: `agt cleanup --kind reviews` (plan) and `--yes` (delete), for every repository.
+
+### Review packet
+
+`agt review packet [<range>] --output <path> [--max-bytes <bytes>]` writes one Markdown file. It
+holds what every reviewer and tester of a change needs first. The command writes only that file. It
+opens no review store and uses no network.
+
+```sh
+agt review packet main...HEAD --output packet.md
+agt review packet --output packet.md                  # the work tree against HEAD
+```
+
+`<range>` is `<a>..<b>` or `<a>...<b>` (from the merge base). A side left out is `HEAD`. Without a
+range the packet shows the work tree against `HEAD`. That includes untracked files, but not ignored
+ones.
+
+`--target`, `--range` and `--default-branch` are refused. An existing output file is replaced.
+
+The packet holds, in order:
+
+1. The resolved ends. A range packet also lists its commit subjects (the newest 200).
+2. An index of the changed files. It gives each file's status, line counts and place in the packet.
+3. The rule files that apply to the changed paths, and the files they import (`@path`).
+4. One diff per file, with renames detected and the whole changed function as context.
+
+Rule files are `AGENTS.md`, `CLAUDE.md` and `.claude/CLAUDE.md`. They come from the root and from each
+directory above a changed path. A range packet reads them at the range's end commit. Otherwise they
+come from the work tree, even when git ignores them.
+
+An import never reads a file that git ignores. A symlink or import that leads outside the repository
+is not read. The packet notes each file it skips. It notes a missing import only when the word has a
+`/` or ends in `.md`.
+
+Function boundaries come from git's built-in patterns, chosen by file name. JavaScript and TypeScript
+use one added pattern. The repository's own attributes win. The global and system git config do not
+change the diffs.
+
+These files get an index entry with the reason and no diff:
+
+- binary files;
+- files marked `linguist-generated`;
+- minified files, named `*.min.js` or `*.min.css`;
+- lock files: `Cargo.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
+  `pnpm-lock.yaml`, `bun.lock`, `composer.lock`, `Gemfile.lock`, `poetry.lock`, `uv.lock`, `go.sum`,
+  `Podfile.lock`, `Package.resolved` and `flake.lock`.
+
+A packet over `--max-bytes` (default 200000) is reduced, largest diffs first. They drop to three
+lines of context, then to the index entry alone. A reduced diff is restored if it still fits. It
+gets its whole function back if possible, else three lines.
+
+Each reduced diff is marked. The header, index and rules are never cut. A very small limit can
+therefore be exceeded. The packet then says so.
+
+The JSON has `path`, `range`, `bytes`, `files`, `reduced` and `rules`. `range` holds `base` and
+`head`. `head` is `null` for the work tree. `reduced` lists each file shown with less than its whole
+functions, and why.
 
 ## QA
 

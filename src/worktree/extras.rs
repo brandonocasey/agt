@@ -12,7 +12,7 @@ use super::archive::{self, Stored};
 use super::backup::{self, Record};
 use super::snapshot::{SAVED_GIT_DIR, SAVED_GIT_FILES};
 use crate::core::error::{Result, ctx};
-use crate::git::{Repo, nul_fields};
+use crate::git::Repo;
 
 /// The mode and object id of each file in a commit, by path.
 type HeadFiles = HashMap<Vec<u8>, (String, String)>;
@@ -82,15 +82,10 @@ fn in_archive(repo: &Repo, record: &Record, path: &Path) -> Result<Option<String
 
 /// The files of `head`, each with its git mode and object id.
 fn head_files(repo: &Repo, head: &str) -> Result<HeadFiles> {
-    let listing = repo.checked(&["ls-tree", "-r", "-z", "--full-tree", head], None, &[])?;
-    Ok(nul_fields(&listing)
-        .filter_map(|line| {
-            let tab = line.iter().position(|byte| *byte == b'\t')?;
-            let info = String::from_utf8_lossy(&line[..tab]);
-            let mut parts = info.split(' ');
-            let (mode, id) = (parts.next()?, parts.nth(1)?);
-            Some((line[tab + 1..].to_vec(), (mode.to_owned(), id.to_owned())))
-        })
+    Ok(repo
+        .tree_listing(head)?
+        .into_iter()
+        .map(|(path, entry)| (path, (entry.mode, entry.oid)))
         .collect())
 }
 

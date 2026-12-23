@@ -5,7 +5,7 @@ use super::{CommitInfo, Facts, LogEntry, Repo, range, text};
 use crate::core::error::{Result, fail};
 
 // Fixed diff options so patch-ids and anchors do not depend on user diff config.
-const DIFF_FLAGS: [&str; 5] = [
+pub(super) const DIFF_FLAGS: [&str; 5] = [
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
@@ -243,15 +243,33 @@ impl Repo {
         }
     }
 
+    /// Short id and subject of up to `limit` commits of `range`, newest first.
+    pub fn subjects(&self, range: &str, limit: usize) -> Result<Vec<String>> {
+        let limit = format!("--max-count={limit}");
+        let log = self.checked(
+            &[
+                "log",
+                "--format=%h %s",
+                "--abbrev=12",
+                "--encoding=UTF-8",
+                &limit,
+                "--end-of-options",
+                range,
+            ],
+            None,
+            &[],
+        )?;
+        Ok(String::from_utf8_lossy(&log)
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Patch-id of the whole change from `from` (empty tree when `None`) to a commit or tree.
     pub fn range_patch_id(&self, from: Option<&str>, to: &str) -> Result<Option<String>> {
         let from = match from {
             Some(from) => from.to_owned(),
-            None => text(self.checked(
-                &["hash-object", "-t", "tree", "--stdin"],
-                Some(Vec::new()),
-                &[],
-            )?)?,
+            None => self.empty_tree()?,
         };
         let mut args = vec!["diff", "--no-renames"];
         args.extend(DIFF_FLAGS);

@@ -23,6 +23,7 @@ mod edit;
 mod findings;
 mod gate;
 mod input;
+mod packet;
 pub mod prune;
 mod publish;
 mod qa;
@@ -30,6 +31,10 @@ mod report;
 mod run;
 
 pub fn run(cli: Cli) -> Result<Output> {
+    // The packet reads git alone: it opens no store and runs no sync.
+    if let Command::Packet(args) = &cli.command {
+        return packet::packet(&cli.selection, args);
+    }
     run_with(cli, Section::Review)
 }
 mod scope;
@@ -291,6 +296,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
         Command::Resolve(args) => resolve(&ctx, &args, false)?,
         Command::List(args) => return list(&ctx, &args),
         Command::Show { id } => show(&ctx, &id)?,
+        Command::Packet(_) => unreachable!("handled before the store opens"),
         Command::Status(StatusArgs {
             head,
             review,

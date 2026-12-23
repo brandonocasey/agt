@@ -6,6 +6,7 @@ use std::process::Output;
 use std::sync::{Mutex, OnceLock};
 
 pub mod base;
+pub mod diff;
 mod exec;
 pub mod fast_forward;
 mod history;

@@ -734,6 +734,21 @@ pub const SHAPES: &[Shape] = &[
     )
     .mount(&[("checks.*", CHECK_TEXT)])
     .short(&[&[("threads.*.body", Trim::Cut)], check_short!("checks.*")]),
+    json(
+        &["review packet"],
+        &[
+            ("path", "string"),
+            ("range", "object"),
+            ("range.base", "string|null"),
+            ("range.head", "string|null"),
+            ("bytes", "number"),
+            ("files", "number"),
+            ("reduced", "array"),
+            ("reduced.*.path", "string"),
+            ("reduced.*.reason", "string"),
+            ("rules", "array"),
+        ],
+    ),
     json(&["review status"], STATUS)
         .mount(&[
             ("", STATUS_COMMITS),
