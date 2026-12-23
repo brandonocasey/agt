@@ -13,7 +13,7 @@ use crate::core::error::{Result, ctx, fail, usage};
 use crate::core::local::write_atomic;
 use crate::core::output::Output;
 use crate::git::Repo;
-use crate::git::diff::{Change, PlainDiff};
+use crate::git::diff::{Change, Context, PlainDiff};
 use crate::review::cli::{PacketArgs, Selection};
 
 mod rules;
@@ -56,13 +56,45 @@ struct Frame {
     rules: String,
 }
 
-struct File {
-    change: Change,
+struct File<'a> {
+    change: &'a Change,
     name: String,
+    /// The patch with function context; `None` for a file that never has a diff.
+    whole: Option<Vec<u8>>,
+    /// The patch with three lines of context, read only for a packet over the limit.
+    short: Vec<u8>,
+    /// Why the file never has a diff.
+    no_body: Option<&'static str>,
+    shown: Shown,
+}
+
+/// How much of a file's diff the packet holds.
+/// From most to least of the diff.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Shown {
+    Whole,
+    Short,
+    LeftOut,
+}
+
+impl File<'_> {
     /// The patch shown; `None` for an index entry alone.
-    patch: Option<Vec<u8>>,
+    fn patch(&self) -> Option<&[u8]> {
+        match self.shown {
+            Shown::Whole => self.whole.as_deref(),
+            Shown::Short => Some(&self.short),
+            Shown::LeftOut => None,
+        }
+    }
+
     /// Why the file has less than its whole diff with function context.
-    reason: Option<&'static str>,
+    fn reason(&self) -> Option<&'static str> {
+        match self.shown {
+            Shown::Whole => self.no_body,
+            Shown::Short => Some(SHORTENED),
+            Shown::LeftOut => Some(LEFT_OUT),
+        }
+    }
 }
 
 pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output> {
@@ -80,7 +112,7 @@ pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output>
     let diff = PlainDiff::new(&repo)?;
     let changes = diff.changes(&span.from, &span.to)?;
     let generated = diff.generated(&changes)?;
-    let patches = diff.patches(&span.from, &span.to, &changes, true)?;
+    let patches = diff.patches(&span.from, &span.to, &changes, Context::WholeFunction)?;
 
     // An earlier packet at the output path is untracked, and must not be part of the next one.
     let own = match span.head {
@@ -90,7 +122,7 @@ pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output>
     let mut header = header(&repo, &span)?;
     let mut kept = Vec::new();
     let mut files = Vec::new();
-    for (position, (change, patch)) in changes.into_iter().zip(patches).enumerate() {
+    for (position, (change, patch)) in changes.iter().zip(patches).enumerate() {
         if change.status == 'A'
             && own
                 .as_ref()
@@ -103,12 +135,14 @@ pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output>
             );
             continue;
         }
-        let reason = no_body_reason(&change, generated.contains(&change.path));
+        let no_body = no_body_reason(change, generated.contains(&change.path));
         kept.push(position);
         files.push(File {
             name: display(&change.path),
-            patch: reason.is_none().then_some(patch),
-            reason,
+            whole: no_body.is_none().then_some(patch),
+            short: Vec::new(),
+            no_body,
+            shown: Shown::Whole,
             change,
         });
     }
@@ -125,19 +159,17 @@ pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output>
 
     let mut text = render(&frame, &files);
     if text.len() > args.max_bytes {
-        let changes = diff.changes(&span.from, &span.to)?;
-        let mut short = diff.patches(&span.from, &span.to, &changes, false)?;
-        let short: Vec<Vec<u8>> = kept
-            .iter()
-            .map(|position| std::mem::take(&mut short[*position]))
-            .collect();
-        text = fit(&frame, &mut files, short, args.max_bytes);
+        let mut short = diff.patches(&span.from, &span.to, &changes, Context::ThreeLines)?;
+        for (file, position) in files.iter_mut().zip(kept) {
+            file.short = std::mem::take(&mut short[position]);
+        }
+        text = fit(&frame, &mut files, args.max_bytes);
     }
     write_atomic(&output, text.as_bytes(), false, || Ok(()))?;
 
     let reduced: Vec<Value> = files
         .iter()
-        .filter_map(|file| Some(json!({"path": file.name, "reason": file.reason?})))
+        .filter_map(|file| Some(json!({"path": file.name, "reason": file.reason()?})))
         .collect();
     Ok(Output::Json(json!({
         "path": output.to_string_lossy(),
@@ -303,7 +335,7 @@ fn render_rules(rules: &Rules) -> String {
 
 fn render_section(file: &File, patch: &[u8]) -> String {
     let (text, mark) = readable(patch);
-    let note = match file.reason {
+    let note = match file.reason() {
         Some(reason) => format!("Reduced, {reason}.\n\n"),
         None => String::new(),
     };
@@ -315,7 +347,7 @@ fn render_section(file: &File, patch: &[u8]) -> String {
 }
 
 fn index_entry(file: &File, lines: Option<(usize, usize)>) -> String {
-    let change = &file.change;
+    let change = file.change;
     let counts = match change.lines {
         Some((added, removed)) => format!("+{added} -{removed}"),
         None => "binary".to_owned(),
@@ -324,7 +356,7 @@ fn index_entry(file: &File, lines: Option<(usize, usize)>) -> String {
         Some((first, last)) => format!("lines {first}-{last}"),
         None => "no section".to_owned(),
     };
-    let reason = match file.reason {
+    let reason = match file.reason() {
         Some(reason) => format!(" ({reason})"),
         None => String::new(),
     };
@@ -346,7 +378,7 @@ fn render(frame: &Frame, files: &[File]) -> String {
     let Frame { header, rules } = frame;
     let sections: Vec<Option<String>> = files
         .iter()
-        .map(|file| Some(render_section(file, file.patch.as_deref()?)))
+        .map(|file| Some(render_section(file, file.patch()?)))
         .collect();
     // The index has one line per file, so where it ends is known before its numbers are.
     let index_lines = 3 + files.len().max(1);
@@ -374,55 +406,88 @@ fn render(frame: &Frame, files: &[File]) -> String {
     out
 }
 
-/// Reduces the largest sections first, to three lines of context and then to the index entry,
-/// until the packet is within `max_bytes` or nothing is left to reduce.
-fn fit(frame: &Frame, files: &mut [File], mut short: Vec<Vec<u8>>, max_bytes: usize) -> String {
-    let size = |patch: &Option<Vec<u8>>| patch.as_ref().map_or(0, Vec::len);
-    let mut shorten: Vec<usize> = (0..files.len())
-        .filter(|&at| short[at].len() < size(&files[at].patch))
-        .collect();
-    shorten.sort_by_key(|&at| Reverse(size(&files[at].patch)));
-    let mut leave_out: Vec<usize> = (0..files.len())
-        .filter(|&at| files[at].patch.is_some())
-        .collect();
-    leave_out.sort_by_key(|&at| Reverse(size(&files[at].patch).min(short[at].len())));
-    let mut steps = shorten
-        .into_iter()
-        .map(|at| (at, true))
-        .chain(leave_out.into_iter().map(|at| (at, false)));
-
-    let mut text = render(frame, files);
-    while text.len() > max_bytes {
-        // Apply about enough steps for the excess, then measure the real packet again.
-        let mut excess = text.len() - max_bytes;
-        let mut applied = false;
-        while excess > 0
-            && let Some((at, shortening)) = steps.next()
-        {
-            let file = &mut files[at];
-            let before = size(&file.patch);
-            if shortening {
-                file.patch = Some(std::mem::take(&mut short[at]));
-                file.reason = Some(SHORTENED);
-            } else {
-                file.patch = None;
-                file.reason = Some(LEFT_OUT);
-            }
-            excess = excess.saturating_sub(before - size(&file.patch));
-            applied = true;
+/// The bytes of `file`'s index entry and section, counting each line number as `widest`.
+fn cost(file: &File, widest: usize) -> usize {
+    match file.patch() {
+        // A blank line follows each section.
+        Some(patch) => {
+            index_entry(file, Some((widest, widest))).len() + render_section(file, patch).len() + 1
         }
-        if !applied {
-            let header = format!(
-                "{}Over --max-bytes with every diff left out: the header, index and rules are never cut.\n\n",
-                frame.header
-            );
-            let marked = Frame {
-                header,
-                rules: frame.rules.clone(),
-            };
-            return render(&marked, files);
-        }
-        text = render(frame, files);
+        None => index_entry(file, None).len(),
     }
-    text
+}
+
+/// The size of the packet, at most, and the line number width it is counted with.
+struct Size {
+    widest: usize,
+    total: usize,
+}
+
+/// Shows `file` as `shown` if `accept` takes the packet's new size.
+fn show_if(file: &mut File, shown: Shown, size: &mut Size, accept: impl FnOnce(usize) -> bool) {
+    let previous = file.shown;
+    let without = size.total - cost(file, size.widest);
+    file.shown = shown;
+    let changed = without + cost(file, size.widest);
+    if accept(changed) {
+        size.total = changed;
+    } else {
+        file.shown = previous;
+    }
+}
+
+/// Reduces the largest sections first, to three lines of context and then to the index entry,
+/// until the packet is within `max_bytes`. Then restores reduced diffs while they fit, to the
+/// whole function if possible, else to three lines.
+fn fit(frame: &Frame, files: &mut [File], max_bytes: usize) -> String {
+    let full = render(frame, files);
+    // A reduced section adds two lines for its note, so no line number passes this.
+    let widest = line_count(&full) + 2 * files.len();
+    let sections: usize = files.iter().map(|file| cost(file, widest)).sum();
+    let total = frame.header.len() + "## Index\n\n\n".len() + frame.rules.len() + sections;
+    let mut size = Size { widest, total };
+
+    let mut diffs: Vec<&mut File> = files
+        .iter_mut()
+        .filter(|file| file.whole.is_some())
+        .collect();
+    let length = |patch: &Option<Vec<u8>>| patch.as_ref().map_or(0, Vec::len);
+    diffs.sort_by_key(|file| Reverse(length(&file.whole)));
+    for file in &mut diffs {
+        if size.total <= max_bytes {
+            break;
+        }
+        let before = size.total;
+        show_if(file, Shown::Short, &mut size, |total| total < before);
+    }
+    diffs.sort_by_key(|file| Reverse(length(&file.whole).min(file.short.len())));
+    for file in &mut diffs {
+        if size.total <= max_bytes {
+            break;
+        }
+        let before = size.total;
+        show_if(file, Shown::LeftOut, &mut size, |total| total < before);
+    }
+    // Smallest first, so that the most files get their diffs back.
+    for shown in [Shown::Whole, Shown::Short] {
+        for file in diffs.iter_mut().rev() {
+            if file.shown > shown {
+                show_if(file, shown, &mut size, |total| total <= max_bytes);
+            }
+        }
+    }
+
+    let text = render(frame, files);
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let header = format!(
+        "{}Over --max-bytes with every diff left out: the header, index and rules are never cut.\n\n",
+        frame.header
+    );
+    let marked = Frame {
+        header,
+        rules: frame.rules.clone(),
+    };
+    render(&marked, files)
 }

@@ -1,9 +1,12 @@
 //! Diffs between two trees that the user's git config cannot change.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::Write as _;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use super::history::DIFF_FLAGS;
 use super::{Repo, nul_fields, text};
 use crate::core::error::{Error, Result, ctx, fail};
 
@@ -68,6 +71,14 @@ pub struct Change {
     split: bool,
 }
 
+/// The unchanged lines a patch shows around each change.
+#[derive(Clone, Copy)]
+pub enum Context {
+    ThreeLines,
+    /// Three lines, widened to the whole function around the change.
+    WholeFunction,
+}
+
 /// Reads diffs with the global and system git config off, so external diff tools, textconv,
 /// colour, prefixes, context and function patterns set there have no effect.
 pub struct PlainDiff<'a> {
@@ -126,28 +137,23 @@ impl<'a> PlainDiff<'a> {
         parse_changes(&listing)
     }
 
-    /// The patch of each of `changes`, with three lines of context, or the whole function
-    /// around each change when `function_context` is set.
+    /// The patch of each of `changes`.
     pub fn patches(
         &self,
         base: &str,
         head: &str,
         changes: &[Change],
-        function_context: bool,
+        context: Context,
     ) -> Result<Vec<Vec<u8>>> {
         let mut options = vec![
             "-p",
             "-U3",
             "--inter-hunk-context=0",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
             "--diff-algorithm=histogram",
             "--indent-heuristic",
         ];
-        if function_context {
+        options.extend(DIFF_FLAGS);
+        if matches!(context, Context::WholeFunction) {
             options.push("-W");
         }
         let output = self.diff_tree(&options, base, head)?;
@@ -253,33 +259,46 @@ fn parse_changes(listing: &[u8]) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
-/// A file or symlink in a tree.
+/// An entry of a tree other than a directory.
 pub struct TreeEntry {
-    pub symlink: bool,
+    /// Git's file mode, such as `100644`.
+    pub mode: String,
     pub oid: String,
 }
 
+impl TreeEntry {
+    pub fn is_symlink(&self) -> bool {
+        self.mode == "120000"
+    }
+}
+
 impl Repo {
-    /// The files and symlinks of `tree`, by path.
-    pub fn tree_entries(&self, tree: &str) -> Result<HashMap<PathBuf, TreeEntry>> {
-        use std::os::unix::ffi::OsStrExt;
+    /// Every entry below the directories of `tree`, submodules included, with its raw path.
+    pub fn tree_listing(&self, tree: &str) -> Result<Vec<(Vec<u8>, TreeEntry)>> {
         let listing = self.checked(&["ls-tree", "-r", "-z", "--full-tree", tree], None, &[])?;
         Ok(nul_fields(&listing)
             .filter_map(|record| {
                 let tab = record.iter().position(|byte| *byte == b'\t')?;
                 let meta = std::str::from_utf8(&record[..tab]).ok()?;
                 let mut fields = meta.split(' ');
-                let mode = fields.next()?;
-                if fields.next()? != "blob" {
-                    return None;
-                }
-                let path = PathBuf::from(std::ffi::OsStr::from_bytes(&record[tab + 1..]));
+                let (mode, oid) = (fields.next()?, fields.nth(1)?);
                 let entry = TreeEntry {
-                    symlink: mode == "120000",
-                    oid: fields.next()?.to_owned(),
+                    mode: mode.to_owned(),
+                    oid: oid.to_owned(),
                 };
-                Some((path, entry))
+                Some((record[tab + 1..].to_vec(), entry))
             })
+            .collect())
+    }
+
+    /// The files and symlinks of `tree`, by path.
+    pub fn tree_entries(&self, tree: &str) -> Result<HashMap<PathBuf, TreeEntry>> {
+        Ok(self
+            .tree_listing(tree)?
+            .into_iter()
+            // A submodule is a commit, with no contents here.
+            .filter(|(_, entry)| entry.mode != "160000")
+            .map(|(path, entry)| (PathBuf::from(OsString::from_vec(path)), entry))
             .collect())
     }
 
@@ -294,27 +313,5 @@ impl Repo {
             Some(Vec::new()),
             &[],
         )?)
-    }
-
-    /// Short id and subject of up to `limit` commits of `range`, newest first.
-    pub fn subjects(&self, range: &str, limit: usize) -> Result<Vec<String>> {
-        let limit = format!("--max-count={limit}");
-        let log = self.checked(
-            &[
-                "log",
-                "--format=%h %s",
-                "--abbrev=12",
-                "--encoding=UTF-8",
-                &limit,
-                "--end-of-options",
-                range,
-            ],
-            None,
-            &[],
-        )?;
-        Ok(String::from_utf8_lossy(&log)
-            .lines()
-            .map(str::to_owned)
-            .collect())
     }
 }

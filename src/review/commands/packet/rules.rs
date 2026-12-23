@@ -45,6 +45,8 @@ pub(super) struct Rules<'a> {
     /// that git ignores is then read from disk.
     work_root: Option<PathBuf>,
     pub(super) files: Vec<RuleFile>,
+    /// Imports of ignored files: where each one leads, and the path to show.
+    ignored_imports: Vec<(PathBuf, PathBuf)>,
     /// Rule files and imports that were not read, with why.
     pub(super) notes: Vec<String>,
 }
@@ -67,6 +69,7 @@ impl<'a> Rules<'a> {
             tree: repo.tree_entries(end_tree)?,
             work_root,
             files: Vec::new(),
+            ignored_imports: Vec::new(),
             notes: Vec::new(),
         };
         let mut directories = BTreeSet::from([Path::new("")]);
@@ -78,61 +81,74 @@ impl<'a> Rules<'a> {
                 rules.load(&directory.join(name), 0)?;
             }
         }
+        // A file that is also a rule file by its own name was read, so it gets no note.
+        for (real, shown) in std::mem::take(&mut rules.ignored_imports) {
+            if !rules.files.iter().any(|file| file.path == real) {
+                rules.skip(&shown, "git ignores it or it is in a submodule");
+            }
+        }
         Ok(rules)
     }
 
-    fn load(&mut self, path: &Path, depth: usize) -> Result<()> {
+    /// Reads the rule file or import at `path`. False when there is no file there.
+    fn load(&mut self, path: &Path, depth: usize) -> Result<bool> {
         let real = match self.resolve(path)? {
             Found::File(real) => real,
             Found::Outside => {
                 self.skip(path, "it points outside the repository");
-                return Ok(());
+                return Ok(true);
             }
+            // `import` notes only a name that looks like a path.
+            Found::Broken if depth > 0 => return Ok(false),
             Found::Broken => {
                 self.skip(path, "its symlink target is not a file of the change's end");
-                return Ok(());
+                return Ok(true);
             }
             Found::Missing => return self.load_ignored(path, depth),
         };
         let text = self.repo.blob(&self.tree[&real].oid)?;
-        self.add(path, real, text, depth)
+        self.add(path, real, text, depth)?;
+        Ok(true)
     }
 
-    /// A rule file that is on disk but not in the work tree's snapshot, because git ignores it.
-    fn load_ignored(&mut self, path: &Path, depth: usize) -> Result<()> {
+    /// A file that is on disk but not in the work tree's snapshot, because git ignores it. Only a
+    /// rule file by its own name is read: an import could name a secret, such as `.env`.
+    fn load_ignored(&mut self, path: &Path, depth: usize) -> Result<bool> {
         let Some(root) = &self.work_root else {
-            return Ok(());
+            return Ok(false);
         };
         let full = root.join(path);
         let Ok(metadata) = fs::symlink_metadata(&full) else {
-            return Ok(());
+            return Ok(false);
         };
         if metadata.is_dir() {
-            return Ok(());
+            return Ok(false);
         }
         let Ok(canonical) = fs::canonicalize(&full) else {
             self.skip(path, "its symlink target does not exist");
-            return Ok(());
+            return Ok(true);
         };
         let Ok(real) = canonical.strip_prefix(root).map(Path::to_path_buf) else {
             self.skip(path, "it points outside the repository");
-            return Ok(());
+            return Ok(true);
         };
         if self.tree.contains_key(&real) {
             return self.load(&real, depth);
         }
+        if depth > 0 {
+            self.ignored_imports.push((real, normalized(path)));
+            return Ok(true);
+        }
         // A symlink to another ignored file could name anything, such as `.env`.
         if !metadata.is_file() {
             self.skip(path, "it points to a file that git ignores");
-            return Ok(());
+            return Ok(true);
         }
-        match fs::read(&full) {
-            Ok(text) => self.add(path, path.to_path_buf(), text, depth),
-            Err(error) => {
-                self.skip(path, &error.to_string());
-                Ok(())
-            }
+        match fs::read(&canonical) {
+            Ok(text) => self.add(path, real, text, depth)?,
+            Err(error) => self.skip(path, &error.to_string()),
         }
+        Ok(true)
     }
 
     fn add(&mut self, path: &Path, real: PathBuf, text: Vec<u8>, depth: usize) -> Result<()> {
@@ -154,16 +170,29 @@ impl<'a> Rules<'a> {
             text,
         });
         for target in targets {
-            if target.starts_with(['~', '/']) {
-                // Other `@` words, such as a mention, are not paths.
-                if target.contains('/') {
-                    self.skip(Path::new(&target), "it points outside the repository");
-                }
-            } else if depth < MAX_IMPORT_DEPTH {
-                self.load(&directory.join(target), depth + 1)?;
-            } else {
-                self.skip(&directory.join(target), "the imports are too deep");
+            self.import(&directory, &target, depth)?;
+        }
+        Ok(())
+    }
+
+    /// Follows the `@target` of a rule file in `directory`, `depth` imports deep.
+    fn import(&mut self, directory: &Path, target: &str, depth: usize) -> Result<()> {
+        // A missing or outside target is noted only when the word looks like a path, so a
+        // mention such as `@alice` stays quiet.
+        if target.starts_with(['~', '/']) {
+            if target.contains('/') {
+                self.skip(Path::new(target), "it points outside the repository");
             }
+            return Ok(());
+        }
+        let path = directory.join(target);
+        if depth >= MAX_IMPORT_DEPTH {
+            self.skip(&path, "the imports are too deep");
+            return Ok(());
+        }
+        let looks_like_path = target.contains('/') || target.ends_with(".md");
+        if !self.load(&path, depth + 1)? && looks_like_path {
+            self.skip(&normalized(&path), "there is no such file");
         }
         Ok(())
     }
@@ -180,7 +209,15 @@ impl<'a> Rules<'a> {
         let mut pending: VecDeque<OsString> = parts(path).collect();
         let mut real = PathBuf::new();
         let mut hops = 0;
+        // The last `own` parts of `pending` are from `path`, not from a symlink's target.
+        let mut own = pending.len();
+        // Where the symlinks lead, before the rest of `path`.
+        let mut linked = PathBuf::new();
         while let Some(part) = pending.pop_front() {
+            // The first part of `path` left starts where the symlinks before it lead.
+            if pending.len() + 1 == own {
+                linked.clone_from(&real);
+            }
             if part == ".." {
                 if !real.pop() {
                     return Ok(Found::Outside);
@@ -188,7 +225,7 @@ impl<'a> Rules<'a> {
                 continue;
             }
             real.push(part);
-            let Some(link) = self.tree.get(&real).filter(|entry| entry.symlink) else {
+            let Some(link) = self.tree.get(&real).filter(|entry| entry.is_symlink()) else {
                 continue;
             };
             hops += 1;
@@ -201,15 +238,26 @@ impl<'a> Rules<'a> {
                 return Ok(Found::Outside);
             }
             real.pop();
+            own = own.min(pending.len());
             let mut followed: VecDeque<OsString> = parts(target).collect();
             followed.append(&mut pending);
             pending = followed;
         }
-        Ok(match self.tree.contains_key(&real) {
-            true => Found::File(real),
-            false if hops > 0 => Found::Broken,
-            false => Found::Missing,
-        })
+        if self.tree.contains_key(&real) {
+            return Ok(Found::File(real));
+        }
+        Ok(self.absent(hops, &linked, own))
+    }
+
+    /// What a path with no file is, after `hops` symlinks that led to `linked`, with `own` parts
+    /// of the path still to follow below it.
+    fn absent(&self, hops: usize, linked: &Path, own: usize) -> Found {
+        let led_somewhere = own > 0 && self.tree.keys().any(|known| known.starts_with(linked));
+        if hops == 0 || led_somewhere {
+            Found::Missing
+        } else {
+            Found::Broken
+        }
     }
 }
 

@@ -905,24 +905,34 @@ the packet shows the work tree against `HEAD`, including untracked files that gi
 
 The packet holds, in order:
 
-1. The resolved commits and their subjects (the newest 200).
+1. The resolved ends. A range packet also lists its commit subjects (the newest 200).
 2. An index of the changed files with status, added and removed lines, and the lines of the packet
    that hold each diff.
 3. The `AGENTS.md`, `CLAUDE.md` and `.claude/CLAUDE.md` files of the root and of each directory above
    a changed path, with the files they import (`@path`). They are read at the range's end commit, or
-   from the work tree for the work tree diff. A symlink or import that leads outside the repository is
-   not read; the packet says so.
+   from the work tree for the work tree diff. There, one of these three is read even when git ignores
+   it. An import never reads a file that git ignores. A symlink or import that leads outside the
+   repository is not read. The packet notes each file it skips. It notes a missing import only when
+   the word has a `/` or ends in `.md`.
 4. One diff per file, with renames detected and the whole changed function as context.
 
 Function boundaries come from git's built-in patterns, chosen by file name, and from one pattern for
 JavaScript and TypeScript; the repository's own attributes win. The global and system git config
 do not change the diffs.
 
-Binary files, lock files, minified files and files marked `linguist-generated` get an index entry
-with the reason and no diff. When the packet is over `--max-bytes` (default 200000), the largest
-diffs first drop to three lines of context, then to the index entry alone. Each is marked. The
-header, index and rules are never cut, so a very small limit can still be exceeded; the packet says
-so.
+These files get an index entry with the reason and no diff:
+
+- binary files;
+- files marked `linguist-generated`;
+- minified files, named `*.min.js` or `*.min.css`;
+- lock files: `Cargo.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
+  `pnpm-lock.yaml`, `bun.lock`, `composer.lock`, `Gemfile.lock`, `poetry.lock`, `uv.lock`, `go.sum`,
+  `Podfile.lock`, `Package.resolved` and `flake.lock`.
+
+The packet can be over `--max-bytes` (default 200000). Then the largest diffs first drop to three
+lines of context, then to the index entry alone. A reduced diff is restored if it still fits. It
+gets its whole function back if possible, else three lines. Each reduced diff is marked. The header, index and rules are never cut. A very small
+limit can therefore be exceeded; the packet says so.
 
 The JSON has `path`, `range` (`base` and `head`; `head` is `null` for the work tree), `bytes`,
 `files`, `reduced` (each file without its whole diff with function context, and why) and `rules`.
