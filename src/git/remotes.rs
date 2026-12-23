@@ -1,7 +1,7 @@
 use super::Repo;
-use std::fs;
 
-use crate::core::error::{Error, Result, ctx};
+use crate::core::error::{Error, Result};
+use crate::core::random;
 
 /// A git remote whose URL names a repository on a host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,25 +79,50 @@ impl Repo {
         }
     }
 
-    /// Fetches `refspec` from `remote` and returns the commit it points at. An empty refmap
-    /// keeps the fetch from moving remote-tracking branches; FETCH_HEAD is read at once so a
-    /// later fetch cannot change it.
-    pub fn fetch_commit(&self, remote: &str, refspec: &str) -> Result<String> {
-        self.fetch_without_tracking(remote, &[refspec])?;
-        self.git(&["rev-parse", "FETCH_HEAD"])
+    /// Fetches `reference` (a full ref name) from `remote` and returns the commit it points at.
+    pub fn fetch_commit(&self, remote: &str, reference: &str) -> Result<String> {
+        let mut commits = self.fetch_commits(remote, &[reference])?;
+        Ok(commits.remove(0))
     }
 
-    /// Fetches `refspecs` from `remote` into FETCH_HEAD only. It sets no tags. An empty refmap
-    /// keeps remote-tracking branches where they are.
-    fn fetch_without_tracking(&self, remote: &str, refspecs: &[&str]) -> Result<()> {
-        let mut args = vec!["fetch", "--no-tags", "--quiet", "--refmap=", remote];
-        args.extend(refspecs);
-        self.git(&args).map(drop)
+    /// Fetches `references` (full ref names) from `remote` and returns their commits in order.
+    /// It reads them from refs of its own, because another process can replace FETCH_HEAD.
+    fn fetch_commits(&self, remote: &str, references: &[&str]) -> Result<Vec<String>> {
+        let private = random::token("refs/agt/fetch/", 12);
+        let held: Vec<String> = (0..references.len())
+            .map(|index| format!("{private}/{index}"))
+            .collect();
+        let refspecs: Vec<String> = references
+            .iter()
+            .zip(&held)
+            .map(|(reference, held)| format!("+{reference}:{held}"))
+            .collect();
+        let mut fetch = vec![
+            "fetch",
+            "--no-tags",
+            "--quiet",
+            "--no-write-fetch-head",
+            "--refmap=",
+            remote,
+        ];
+        fetch.extend(refspecs.iter().map(String::as_str));
+        let mut read = vec!["rev-parse"];
+        read.extend(held.iter().map(String::as_str));
+        // A failed fetch is reported only after the refs are deleted.
+        let commits = self.git(&fetch).and_then(|_| self.git(&read));
+        let deletions: String = held.iter().map(|held| format!("delete {held}\n")).collect();
+        if let Err(error) = self.checked(
+            &["update-ref", "--stdin"],
+            Some(deletions.into_bytes()),
+            &[],
+        ) {
+            eprintln!("warning: could not delete the temporary refs under {private}: {error}");
+        }
+        Ok(commits?.lines().map(str::to_owned).collect())
     }
 
     /// Reads HEAD's symref and `refs/heads/<branch>` of `remote` with one `ls-remote`. One `fetch`
-    /// gets both unless the remote-tracking branches hold their commits; FETCH_HEAD is read at
-    /// once, before another fetch replaces it.
+    /// gets both unless the remote-tracking branches hold their commits.
     pub fn remote_tips(&self, remote: &str, branch: &str) -> Result<RemoteTips> {
         let heads = format!("refs/heads/{branch}");
         let listing = self.git(&[
@@ -143,38 +168,21 @@ impl Repo {
         if is_complete && self.tracks(remote, branch, &tips)? {
             return Ok(tips);
         }
-        let refspecs: Vec<String> = wanted
+        let references: Vec<String> = wanted
             .iter()
             .map(|name| format!("refs/heads/{name}"))
             .collect();
-        let refspecs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
-        self.fetch_without_tracking(remote, &refspecs)?;
-        let fetched = fs::read_to_string(self.git_dir()?.join("FETCH_HEAD"))
-            .map_err(ctx("read FETCH_HEAD"))?;
+        let references: Vec<&str> = references.iter().map(String::as_str).collect();
+        let commits = self.fetch_commits(remote, &references)?;
         let commit_of = |name: &str| {
-            fetched.lines().find_map(|line| {
-                let (commit, rest) = line.split_once('\t')?;
-                let described = rest.split_once('\t')?.1.strip_prefix("branch '")?;
-                (described.split_once("' of ")?.0 == name).then(|| commit.to_owned())
-            })
+            let index = wanted.iter().position(|wanted| *wanted == name)?;
+            commits.get(index).cloned()
         };
-        let missing = |name: &str| {
-            Error::new(format!(
-                "fetch of {name} from {remote} left no FETCH_HEAD line for it"
-            ))
-        };
-        let branch_commit = if has_branch {
-            Some(commit_of(branch).ok_or_else(|| missing(branch))?)
-        } else {
-            None
-        };
-        let default = match default_branch {
-            Some(name) => {
-                let commit = commit_of(&name).ok_or_else(|| missing(&name))?;
-                Some((name, commit))
-            }
-            None => None,
-        };
+        let branch_commit = commit_of(branch).filter(|_| has_branch);
+        let default = default_branch.clone().and_then(|name| {
+            let commit = commit_of(&name)?;
+            Some((name, commit))
+        });
         Ok(RemoteTips {
             default,
             branch: branch_commit,
