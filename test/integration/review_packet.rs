@@ -609,7 +609,10 @@ fn an_import_of_a_symlink_is_noted_only_when_it_looks_like_a_path() {
     env.write("folder/file", "a\n");
     symlink("folder", env.repo.join("linked")).unwrap();
     symlink("nowhere", env.repo.join("dangling")).unwrap();
-    env.write("AGENTS.md", "@linked @dangling @dangling/notes.md\n");
+    env.write(
+        "AGENTS.md",
+        "@linked @dangling @dangling/notes.md @absent.md\n",
+    );
     env.commit_all("base");
     env.write("folder/file", "b\n");
     env.commit_all("change");
@@ -617,8 +620,39 @@ fn an_import_of_a_symlink_is_noted_only_when_it_looks_like_a_path() {
     let (_, text) = packet(&env, &["HEAD~1..HEAD"]);
     assert!(!text.contains("- linked: not read"), "{text}");
     assert!(!text.contains("- dangling: not read"), "{text}");
+    for note in [
+        "- dangling/notes.md: not read, its symlink target is not a file",
+        "- absent.md: not read, there is no such file",
+    ] {
+        assert!(text.contains(note), "{text}");
+    }
+}
+
+#[test]
+fn a_symlink_to_an_ignored_directory_reads_its_rule_file_but_no_import() {
+    let env = Env::new();
+    env.write(".gitignore", "private\n");
+    env.write("AGENTS.md", "@notes.md @linked @linked/CLAUDE.md\n");
+    env.write("file", "a\n");
+    env.commit_all("base");
+    env.write("private/CLAUDE.md", "Ignored rule.\n");
+    env.write("private/notes.md", "Private notes.\n");
+    fs::create_dir_all(env.repo.join("private/empty")).unwrap();
+    symlink("private/empty", env.repo.join("linked")).unwrap();
+    symlink("private", env.repo.join(".claude")).unwrap();
+    symlink("private/notes.md", env.repo.join("notes.md")).unwrap();
+
+    let (result, text) = packet(&env, &[]);
+    assert_eq!(result["rules"], json!(["AGENTS.md", "private/CLAUDE.md"]));
+    assert!(text.contains("Ignored rule."), "{text}");
+    assert!(!text.contains("Private notes."), "{text}");
     assert!(
-        text.contains("- dangling/notes.md: not read, there is no such file"),
+        text.contains("- notes.md: not read, git ignores it"),
+        "{text}"
+    );
+    assert!(!text.contains("- linked: not read"), "{text}");
+    assert!(
+        text.contains("- linked/CLAUDE.md: not read, there is no such file"),
         "{text}"
     );
 }
@@ -656,7 +690,10 @@ fn a_left_out_diff_comes_back_with_three_lines_when_a_later_step_made_room() {
     let limit = (whole.len() - 1).to_string();
     let shortened = packet(&env, &["--max-bytes", &limit]).1.len();
 
-    let limit = shortened - 1135;
+    // One byte less than leaving out `a.rs` allows, so the other file goes too and makes room.
+    let limit = (shortened - 1).to_string();
+    let without_a = packet(&env, &["--max-bytes", &limit]).1.len();
+    let limit = without_a - 1;
     let (result, text) = packet(&env, &["--max-bytes", &limit.to_string()]);
     assert!(text.len() <= limit);
     let reason = "3 lines of context, not the whole function: over --max-bytes";

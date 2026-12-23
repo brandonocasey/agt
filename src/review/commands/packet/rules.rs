@@ -15,6 +15,8 @@ const NAMES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
 /// Claude Code follows `@path` imports this many files deep.
 const MAX_IMPORT_DEPTH: usize = 5;
 const MAX_SYMLINK_HOPS: usize = 40;
+const NO_FILE: &str = "there is no such file";
+const BROKEN: &str = "its symlink target is not a file of the change's end";
 
 pub(super) struct RuleFile {
     /// Where the text is, after symlinks.
@@ -78,7 +80,10 @@ impl<'a> Rules<'a> {
         }
         for directory in directories {
             for name in NAMES {
-                rules.load(&directory.join(name), 0)?;
+                let path = directory.join(name);
+                if rules.load(&path, 0)? == Some(BROKEN) {
+                    rules.skip(&path, BROKEN);
+                }
             }
         }
         // A file that is also a rule file by its own name was read, so it gets no note.
@@ -90,25 +95,41 @@ impl<'a> Rules<'a> {
         Ok(rules)
     }
 
-    /// Reads the rule file or import at `path`. False when there is no file there.
-    fn load(&mut self, path: &Path, depth: usize) -> Result<bool> {
+    /// Reads the rule file or import at `path`. Returns why when it finds no file there; it
+    /// notes any other file it does not read.
+    fn load(&mut self, path: &Path, depth: usize) -> Result<Option<&'static str>> {
         let real = match self.resolve(path)? {
             Found::File(real) => real,
             Found::Outside => {
                 self.skip(path, "it points outside the repository");
-                return Ok(true);
+                return Ok(None);
             }
-            // `import` notes only a name that looks like a path.
-            Found::Broken if depth > 0 => return Ok(false),
+            // The symlink may lead to a file that git ignores, which the tree does not hold.
             Found::Broken => {
-                self.skip(path, "its symlink target is not a file of the change's end");
-                return Ok(true);
+                let found = self.load_ignored(path, depth)?;
+                let why = if self.misses_in_directory(path) {
+                    NO_FILE
+                } else {
+                    BROKEN
+                };
+                return Ok((!found).then_some(why));
             }
-            Found::Missing => return self.load_ignored(path, depth),
+            Found::Missing => {
+                let found = self.load_ignored(path, depth)?;
+                return Ok((!found).then_some(NO_FILE));
+            }
         };
         let text = self.repo.blob(&self.tree[&real].oid)?;
         self.add(path, real, text, depth)?;
-        Ok(true)
+        Ok(None)
+    }
+
+    /// Whether the work tree has the directory of `path`, but nothing at `path`.
+    fn misses_in_directory(&self, path: &Path) -> bool {
+        self.work_root.as_ref().is_some_and(|root| {
+            let full = root.join(path);
+            full.parent().is_some_and(Path::is_dir) && fs::symlink_metadata(&full).is_err()
+        })
     }
 
     /// A file that is on disk but not in the work tree's snapshot, because git ignores it. Only a
@@ -121,19 +142,18 @@ impl<'a> Rules<'a> {
         let Ok(metadata) = fs::symlink_metadata(&full) else {
             return Ok(false);
         };
-        if metadata.is_dir() {
+        let Ok(canonical) = fs::canonicalize(&full) else {
+            return Ok(false);
+        };
+        if canonical.is_dir() {
             return Ok(false);
         }
-        let Ok(canonical) = fs::canonicalize(&full) else {
-            self.skip(path, "its symlink target does not exist");
-            return Ok(true);
-        };
         let Ok(real) = canonical.strip_prefix(root).map(Path::to_path_buf) else {
             self.skip(path, "it points outside the repository");
             return Ok(true);
         };
         if self.tree.contains_key(&real) {
-            return self.load(&real, depth);
+            return Ok(self.load(&real, depth)?.is_none());
         }
         if depth > 0 {
             self.ignored_imports.push((real, normalized(path)));
@@ -191,8 +211,10 @@ impl<'a> Rules<'a> {
             return Ok(());
         }
         let looks_like_path = target.contains('/') || target.ends_with(".md");
-        if !self.load(&path, depth + 1)? && looks_like_path {
-            self.skip(&normalized(&path), "there is no such file");
+        if let Some(why) = self.load(&path, depth + 1)?
+            && looks_like_path
+        {
+            self.skip(&normalized(&path), why);
         }
         Ok(())
     }
