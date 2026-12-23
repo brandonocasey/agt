@@ -81,13 +81,12 @@ impl Repo {
 
     /// Fetches `reference` (a full ref name) from `remote` and returns the commit it points at.
     pub fn fetch_commit(&self, remote: &str, reference: &str) -> Result<String> {
-        self.fetch_commits(remote, &[reference])
-            .map(|commits| commits.concat())
+        let mut commits = self.fetch_commits(remote, &[reference])?;
+        Ok(commits.remove(0))
     }
 
     /// Fetches `references` (full ref names) from `remote` and returns their commits in order.
-    /// It moves no remote-tracking branch, tag or FETCH_HEAD. The commits are read from refs of
-    /// this call alone, because another process can replace FETCH_HEAD at any time.
+    /// It reads them from refs of its own, because another process can replace FETCH_HEAD.
     fn fetch_commits(&self, remote: &str, references: &[&str]) -> Result<Vec<String>> {
         let private = random::token("refs/agt/fetch/", 12);
         let held: Vec<String> = (0..references.len())
@@ -109,6 +108,7 @@ impl Repo {
         fetch.extend(refspecs.iter().map(String::as_str));
         let mut read = vec!["rev-parse"];
         read.extend(held.iter().map(String::as_str));
+        // A failed fetch is reported only after the refs are deleted.
         let commits = self.git(&fetch).and_then(|_| self.git(&read));
         let deletions: String = held.iter().map(|held| format!("delete {held}\n")).collect();
         if let Err(error) = self.checked(
