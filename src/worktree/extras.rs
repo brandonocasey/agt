@@ -12,6 +12,7 @@ use super::archive::{self, Stored};
 use super::backup::{self, Record};
 use super::snapshot::{SAVED_GIT_DIR, SAVED_GIT_FILES};
 use crate::core::error::{Result, ctx};
+use crate::core::hash::hex;
 use crate::git::Repo;
 
 /// The mode and object id of each file in a commit, by path.
@@ -106,7 +107,7 @@ impl Blob {
     fn hex(self) -> String {
         match self {
             Self::Sha1(hash) => hash.digest().to_string(),
-            Self::Sha256(hash) => format!("{:x}", hash.finalize()),
+            Self::Sha256(hash) => hex(&hash.finalize()),
         }
     }
 }

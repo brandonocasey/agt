@@ -26,7 +26,11 @@ struct Fixture {
 impl Fixture {
     /// A main checkout with a commit and a linked worktree `feat` that has one more commit.
     fn new() -> Self {
-        let env = Env::new();
+        Self::with(Env::new())
+    }
+
+    /// Like [`Fixture::new`], in the repository of `env`.
+    fn with(env: Env) -> Self {
         env.write(".gitignore", ".env\nnode_modules/\nbuild/\n");
         env.write("a.txt", "a\n");
         env.write("b.txt", "b\n");
