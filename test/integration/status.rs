@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::support::{Env, OutputText};
 
-fn status(env: &Env, args: &[&str]) -> Value {
+pub fn status(env: &Env, args: &[&str]) -> Value {
     let output = env
         .bin(&env.repo)
         .arg("status")

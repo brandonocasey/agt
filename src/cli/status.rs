@@ -8,13 +8,39 @@ use crate::ci;
 use crate::core::error::ErrorKind;
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
+use crate::forge::parse_pr;
 use crate::git::Repo;
+use crate::review::cli::{Selection, StatusCli};
+use crate::review::commands::stored_pull_url;
+
+/// What the command line asks a report about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    CurrentBranch,
+    /// A PR/MR or a stored target, by its number, URL or key.
+    Stored,
+    /// Another branch or worktree, a range, or every PR/MR.
+    Other,
+}
+
+impl Subject {
+    pub fn of(args: &StatusCli) -> Self {
+        let report = &args.status.report;
+        let name = report.name.as_deref();
+        if args.selection.target.is_some() || name.is_some_and(|name| parse_pr(name).is_ok()) {
+            Self::Stored
+        } else if name.is_none() && !report.all && args.selection.range.is_none() {
+            Self::CurrentBranch
+        } else {
+            Self::Other
+        }
+    }
+}
 
 /// `output` with `pr`, `ci`, `pushed` and `landable` added when it reports one branch. A field
 /// is null when it cannot be read: offline, without a tracker, or with no PR/MR for the branch.
-/// A text report names no branch, so it gets the lines only when `current` says it is about the
-/// current branch.
-pub fn with_forge(output: Output, current: bool) -> Output {
+/// A text report names no branch, so it gets the lines only when it is about the current one.
+pub fn with_forge(output: Output, subject: Subject, selection: Selection) -> Output {
     match output {
         Output::Json(Value::Object(mut report)) => {
             let Some(branch) = report
@@ -24,16 +50,22 @@ pub fn with_forge(output: Output, current: bool) -> Output {
             else {
                 return Output::Json(Value::Object(report));
             };
-            report.extend(Forge::read(&branch).fields());
+            let stored = report["review"]["url"].as_str().map(str::to_owned);
+            report.extend(Forge::read(&branch, stored.as_deref(), subject).fields());
             Output::Json(Value::Object(report))
         }
         Output::Text(mut text) => {
-            if let Some(branch) = current.then(current_branch).flatten() {
-                text.push_str(&Forge::read(&branch).lines());
+            if subject == Subject::CurrentBranch
+                && let Some(branch) = current_branch()
+            {
+                let stored = stored_pull_url(selection).ok().flatten();
+                text.push_str(&Forge::read(&branch, stored.as_deref(), subject).lines());
             }
             Output::Text(text)
         }
-        Output::Report(inner, code) => Output::Report(Box::new(with_forge(*inner, current)), code),
+        Output::Report(inner, code) => {
+            Output::Report(Box::new(with_forge(*inner, subject, selection)), code)
+        }
         other => other,
     }
 }
@@ -58,7 +90,8 @@ struct Forge {
 }
 
 impl Forge {
-    fn read(branch: &str) -> Self {
+    /// `stored` is the URL of the PR/MR that the reported target has in the store.
+    fn read(branch: &str, stored: Option<&str>, subject: Subject) -> Self {
         // `landable` needs no host; the rest do.
         let online = !Offline::current().is_set();
         let checks = if online {
@@ -68,7 +101,13 @@ impl Forge {
         };
         // Each waits on the network and neither needs the other.
         let ((pr, missing_pr, ci), reports) = std::thread::scope(|scope| {
-            let pull = scope.spawn(|| Self::read_pull(branch, online));
+            let pull = scope.spawn(|| {
+                if online {
+                    Self::read_pull(branch, stored, subject)
+                } else {
+                    (None, "-", None)
+                }
+            });
             let reports = run(&["branch", "check", branch, "--checks", checks]).ok();
             let pull = pull
                 .join()
@@ -85,22 +124,32 @@ impl Forge {
         }
     }
 
-    /// The PR of the branch, what the text report prints without one, and its CI state.
-    fn read_pull(branch: &str, online: bool) -> (Option<Value>, &'static str, Option<Value>) {
-        // "none" only when the host answered that there is no PR, or no host is configured.
-        let (pr, missing_pr) = if online {
-            match run(&["pr", "show", "--branch", branch]) {
-                Ok(pr) => (Some(pr), "-"),
-                Err(ErrorKind::NotFound) => (None, "none"),
-                Err(_) => (None, "-"),
+    /// The PR of the report, what the text report prints without one, and its CI state.
+    fn read_pull(
+        branch: &str,
+        stored: Option<&str>,
+        subject: Subject,
+    ) -> (Option<Value>, &'static str, Option<Value>) {
+        let of_branch = || run(&["pr", "show", "--branch", branch]);
+        // Several PRs/MRs can have a branch of this name, forks included, so the stored one wins.
+        let found = match stored.map(|url| run(&["pr", "show", url])) {
+            None => of_branch(),
+            // A branch may have a new PR/MR that the store does not know yet.
+            Some(Ok(pr)) if subject != Subject::Stored && !is_open(&pr) => {
+                Ok(of_branch().ok().filter(is_open).unwrap_or(pr))
             }
-        } else {
-            (None, "-")
+            Some(pr) => pr,
         };
+        // "none" only when the host answered that there is no PR, or no host is configured.
+        let missing_pr = match found {
+            Err(ErrorKind::NotFound) => "none",
+            _ => "-",
+        };
+        let pr = found.ok();
         let ci = pr
             .as_ref()
-            .and_then(|pr| pr["number"].as_u64())
-            .and_then(|number| ci::state_of(number).ok());
+            .and_then(|pr| pr["url"].as_str())
+            .and_then(|url| ci::state_of(url).ok());
         (pr, missing_pr, ci)
     }
 
@@ -143,6 +192,10 @@ impl Forge {
             check(self.landable, "yes", "conflicts"),
         )
     }
+}
+
+fn is_open(pr: &Value) -> bool {
+    pr["state"] == "open"
 }
 
 /// The JSON a command of this program prints, or the kind of error it stops on.

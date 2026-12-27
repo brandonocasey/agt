@@ -6,8 +6,10 @@ use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::status::status;
 use crate::support::forge::argv::{tea_bodyless, tea_get, tea_get_as, tea_write};
 use crate::support::forge::forgejo;
+use crate::support::forge::github::{empty_pr, login};
 use crate::support::forge::pull::overlay;
 use crate::support::{Env, OutputText, strs};
 
@@ -182,12 +184,99 @@ fn status_shows_the_pr_of_the_branch() {
     let env = github();
     gh_list(&env, "feat", &[node(7, &json!({}))]);
     gh_view(&env, 7, &json!({}));
-    let output = env.bin(&env.repo).arg("status").output().unwrap();
-    assert!(output.status.success(), "{}", output.stderr_text());
-    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let shown = status(&env, &[]);
     assert_eq!(shown["pr"]["number"], 7);
     assert_eq!(shown["pr"]["head_sha"], SHA);
     assert!(shown["ci"].is_null() || shown["ci"]["status"].is_string());
+}
+
+#[test]
+fn status_shows_the_failed_pipeline_of_a_gitlab_mr() {
+    let env = gitlab();
+    let mr = gl_mr(&json!({
+        "merge_when_pipeline_succeeds": false,
+        "head_pipeline": {"id": 99, "status": "failed", "sha": SHA, "web_url": "https://gitlab.com/g/p/-/pipelines/99"},
+    }));
+    gl_list(&env, &mr);
+    env.respond(
+        &["api", "-X", "GET", "projects/g%2Fp/merge_requests/3"],
+        &mr,
+    );
+    env.respond(
+        &[
+            "api",
+            "-X",
+            "GET",
+            "--paginate",
+            "projects/g%2Fp/pipelines/99/jobs?per_page=100",
+        ],
+        r#"[{"name": "test", "status": "failed"}]"#,
+    );
+    let shown = status(&env, &[]);
+    assert_eq!(shown["pr"]["number"], 3);
+    assert_eq!(shown["ci"]["reason"], "check_failed");
+}
+
+/// Branch `feat` with PR 9, which is from a fork and in `state`, ready to sync into the store.
+/// The host also lists PR 7, open, for a branch with that name.
+fn with_fork_pr(state: &str) -> Env {
+    let env = github();
+    let head = env.git(&["rev-parse", "HEAD"]);
+    login(&env);
+    empty_pr(&env, "o/r", "9", state, "null", head.trim(), head.trim());
+    gh_view(&env, 9, &json!({"state": state, "isCrossRepository": true}));
+    gh_list(&env, "feat", &[node(7, &json!({}))]);
+    gh_view(&env, 7, &json!({}));
+    env
+}
+
+/// The PR that `agt status` shows when its first sync stores the PR of [`with_fork_pr`].
+fn pr_shown(state: &str, args: &[&str]) -> Value {
+    let shown = status(&with_fork_pr(state), args);
+    assert_eq!(shown["review"]["number"], 9, "{shown}");
+    shown["pr"]["number"].clone()
+}
+
+#[test]
+fn status_shows_the_stored_pr_and_not_another_of_its_branch() {
+    assert_eq!(pr_shown("OPEN", &["9", "--sync"]), 9);
+    assert_eq!(pr_shown("OPEN", &["--sync", "--pr", "9"]), 9);
+    assert_eq!(pr_shown("MERGED", &["9", "--sync"]), 9);
+}
+
+#[test]
+fn status_shows_the_pr_of_a_target_key() {
+    let env = with_fork_pr("MERGED");
+    let synced = status(&env, &["9", "--sync"]);
+    let key = synced["target"].as_str().unwrap();
+    assert_eq!(status(&env, &["--target", key])["pr"]["number"], 9);
+}
+
+#[test]
+fn status_text_shows_the_stored_pr_of_the_branch() {
+    let env = with_fork_pr("OPEN");
+    status(&env, &["--sync", "--pr", "9"]);
+    let output = env
+        .bin(&env.repo)
+        .args(["status", "--format", "text"])
+        .output()
+        .unwrap();
+    let shown = output.stdout_text();
+    assert!(shown.contains("pr: #9 open\n"), "{shown}");
+}
+
+#[test]
+fn status_of_a_branch_shows_its_open_pr_after_the_stored_one_merged() {
+    assert_eq!(pr_shown("MERGED", &["--sync", "--pr", "9"]), 7);
+}
+
+#[test]
+fn status_of_a_branch_keeps_the_stored_pr_when_no_other_is_open() {
+    let env = with_fork_pr("MERGED");
+    let closed = json!({"state": "CLOSED"});
+    gh_list(&env, "feat", &[node(7, &closed)]);
+    gh_view(&env, 7, &closed);
+    assert_eq!(status(&env, &["--sync", "--pr", "9"])["pr"]["number"], 9);
 }
 
 #[test]
@@ -311,9 +400,11 @@ fn a_fork_pr_with_the_same_head_name_is_not_the_branchs_pr() {
     assert_eq!(ok(&env, &["create", "--title", "T"])["number"], 9);
 
     let env = gitlab();
-    env.respond(
-        &["api", "-X", "GET", "projects/g%2Fp/merge_requests?state=all&order_by=created_at&sort=desc&per_page=100&source_branch=feat"],
-        &format!("[{}]", gl_mr(&json!({"source_project_id": 8, "target_project_id": 5, "merge_when_pipeline_succeeds": false}))),
+    gl_list(
+        &env,
+        &gl_mr(
+            &json!({"source_project_id": 8, "target_project_id": 5, "merge_when_pipeline_succeeds": false}),
+        ),
     );
     let message = err(&env, &["view"]);
     assert!(message.contains("no PR/MR for branch feat"), "{message}");
@@ -854,6 +945,14 @@ fn auto_merge_leaves_a_queued_pr_alone() {
     assert!(err(&env, &["auto-merge", "off", "7"]).contains("merge queue"));
 }
 
+/// Answers the list of merge requests of branch `feat` with `mr` alone.
+fn gl_list(env: &Env, mr: &str) {
+    env.respond(
+        &["api", "-X", "GET", "projects/g%2Fp/merge_requests?state=all&order_by=created_at&sort=desc&per_page=100&source_branch=feat"],
+        &format!("[{mr}]"),
+    );
+}
+
 fn gl_mr(extra: &Value) -> String {
     let mr = overlay(
         json!({
@@ -871,10 +970,7 @@ fn gl_mr(extra: &Value) -> String {
 #[test]
 fn gitlab_view_reports_the_merge_train() {
     let env = gitlab();
-    env.respond(
-        &["api", "-X", "GET", "projects/g%2Fp/merge_requests?state=all&order_by=created_at&sort=desc&per_page=100&source_branch=feat"],
-        &format!("[{}]", gl_mr(&json!({}))),
-    );
+    gl_list(&env, &gl_mr(&json!({})));
     env.respond(
         &["api", "-X", "GET", "projects/g%2Fp/merge_requests/3"],
         &gl_mr(&json!({})),
