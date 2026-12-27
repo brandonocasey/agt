@@ -24,6 +24,7 @@ use crate::wait;
 use crate::worktree;
 
 mod complete;
+mod review_setup;
 mod status;
 
 /// Tools for coding agents.
@@ -223,7 +224,10 @@ fn completions(shell: Option<Shell>, list: Option<complete::Kind>) -> Result<Out
 
 fn dispatch(command: Command) -> Result<Output> {
     match command {
-        Command::Review(args) => review::commands::run(*args),
+        Command::Review(args) => match &args.command {
+            review::cli::Command::Setup(setup) => review_setup::run(&args.selection, setup),
+            _ => review::commands::run(*args),
+        },
         Command::Qa(args) => review::commands::run_qa(*args),
         Command::Status(args) => {
             let subject = status::Subject::of(&args);

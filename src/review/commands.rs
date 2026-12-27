@@ -45,7 +45,10 @@ mod view;
 use self::approve::approve;
 use self::edit::{delete, edit};
 use self::findings::{comment, finding_kill, reply, resolve};
-pub use self::gate::{branch_review, stored_pull_url};
+pub use self::gate::{
+    SetupScope, branch_review, import_pull, setup_status, stored_default_branch, stored_pull_url,
+};
+pub use self::packet::rule_paths;
 
 /// The key of every stored review target of this repository, read without writing.
 pub fn target_keys() -> Result<Vec<String>> {
@@ -314,6 +317,7 @@ fn run_with(cli: Cli, section: Section) -> Result<Output> {
             );
         }
         Command::Sync(args) => sync::sync_command(&ctx, &args)?,
+        Command::Setup(_) => unreachable!("cli runs review setup, which joins other domains"),
         Command::Approve(_)
         | Command::Run {
             action: RunAction::Start(_),

@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::ci;
 use crate::core::config::same_location;
-use crate::core::error::ErrorKind;
+use crate::core::error::{Error, ErrorKind, Result};
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
 use crate::forge::{PrRef, parse_pr};
@@ -116,7 +116,7 @@ fn current_branch() -> Option<String> {
 }
 
 /// The PR/MR of a report about `branch`, whose target has the PR/MR `stored`.
-fn find_pull(branch: &str, stored: Option<&str>, subject: &Subject) -> Result<Value, ErrorKind> {
+fn find_pull(branch: &str, stored: Option<&str>, subject: &Subject) -> Result<Value> {
     let of_branch = || run(&["pr", "show", "--branch", branch]);
     let is_named = stored.is_some_and(|url| subject.names(url));
     // The store can lack the PR/MR that a number or URL names. The number can also be the name of
@@ -196,8 +196,8 @@ impl Forge {
     ) -> (Option<Value>, &'static str, Option<Value>) {
         let found = find_pull(branch, stored, subject);
         // "none" only when the host answered that there is no PR, or no host is configured.
-        let missing_pr = match found {
-            Err(ErrorKind::NotFound) => "none",
+        let missing_pr = match &found {
+            Err(error) if error.kind == ErrorKind::NotFound => "none",
             _ => "-",
         };
         let pr = found.ok();
@@ -253,16 +253,16 @@ fn is_open(pr: &Value) -> bool {
     pr["state"] == "open"
 }
 
-/// The JSON a command of this program prints, or the kind of error it stops on.
-fn run(args: &[&str]) -> std::result::Result<Value, ErrorKind> {
+/// The JSON a command of this program prints.
+pub(super) fn run(args: &[&str]) -> Result<Value> {
     let line = std::iter::once("agt").chain(args.iter().copied());
-    let cli = super::try_parse(line).map_err(|_| ErrorKind::Usage)?;
-    let mut output = super::dispatch(cli.command).map_err(|error| error.kind)?;
+    let cli = super::try_parse(line).map_err(|error| Error::usage(error.to_string()))?;
+    let mut output = super::dispatch(cli.command)?;
     while let Output::Report(inner, _) = output {
         output = *inner;
     }
     match output {
         Output::Json(value) => Ok(value),
-        _ => Err(ErrorKind::Other),
+        _ => Err(Error::new("the command printed no JSON")),
     }
 }

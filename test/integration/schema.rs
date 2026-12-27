@@ -194,6 +194,11 @@ fn the_table_matches_the_local_commands() {
     conforms("qa status", &agt(&env, &["qa", "status"]));
     conforms("qa status", &agt(&env, &["qa", "status", "--full"]));
     conforms("status", &agt(&env, &["status"]));
+    let packets = env.path("packets").to_string_lossy().into_owned();
+    conforms(
+        "review setup",
+        &agt(&env, &["review", "setup", "--packet-dir", &packets]),
+    );
 
     let linked = env.path("linked");
     env.git(&[

@@ -99,6 +99,28 @@ pub fn view(t: &dyn Transport, repo: &str, number: u64) -> Result<Pr> {
     }
 }
 
+/// `yes` when squash is the only merge method, `no` when it is off, else `unknown`.
+fn repository_squash(t: &dyn Transport, repo: &str) -> Result<&'static str> {
+    let (owner, name) = forge::split_repo(repo);
+    let query = "query MergeMethods($owner:String!,$name:String!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed}}";
+    let reply = graphql(
+        t,
+        query,
+        vec![Var::text("owner", owner), Var::text("name", name)],
+    )?;
+    let allowed = |method: &str| {
+        reply
+            .pointer(&format!("/data/repository/{method}"))
+            .and_then(Value::as_bool)
+    };
+    let others = [allowed("mergeCommitAllowed"), allowed("rebaseMergeAllowed")];
+    Ok(match allowed("squashMergeAllowed") {
+        Some(false) => "no",
+        Some(true) if others == [Some(false), Some(false)] => "yes",
+        _ => "unknown",
+    })
+}
+
 /// Pull requests newest first; `branch` limits them to one head branch. An author, `mine` or
 /// labels go to the host's search, so the newest 100 that match are found, not the newest 100.
 pub fn list(t: &dyn Transport, repo: &str, filter: &Filter) -> Result<Vec<Pr>> {
@@ -382,6 +404,11 @@ pub struct Github(pub Remote);
 impl Provider for Github {
     fn remote(&self) -> Option<&Remote> {
         Some(&self.0)
+    }
+
+    fn repository_squash(&self) -> Result<&'static str> {
+        let (t, repo) = self.0.api();
+        repository_squash(t, repo)
     }
 
     fn view(&self, at: &At) -> Result<Pr> {

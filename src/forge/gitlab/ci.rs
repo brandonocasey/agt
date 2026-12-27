@@ -47,6 +47,11 @@ impl Gitlab {
         self.list(format!("{base}/pipelines/{id}/jobs?{retried}per_page=100"))
     }
 
+    /// The jobs of a pipeline that start another pipeline, which its job list leaves out.
+    pub fn trigger_jobs(&self, base: &str, id: u64) -> Result<Vec<Value>> {
+        self.list(format!("{base}/pipelines/{id}/bridges?per_page=100"))
+    }
+
     /// The finished pipelines of `branch`, newest first.
     pub fn finished_pipelines(&self, base: &str, branch: &str, per_page: usize) -> Result<Value> {
         self.read(format!(

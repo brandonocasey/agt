@@ -474,6 +474,39 @@ impl Pr {
     }
 }
 
+/// The PR/MR `given` names, as `pr show` prints it, plus `squash`. That is `yes` when the PR/MR
+/// itself says it merges by squash, else `unknown`.
+pub fn facts(given: &str, gates: &dyn Gates) -> Result<Value> {
+    let (repo, cli) = shown_cli(given)?;
+    let provider = provider(&repo, &cli, gates)?;
+    let pr = provider.view(&provider.at(given)?)?;
+    let squash = pr.auto_merge.as_deref() == Some("squash")
+        || matches!(pr.native, Native::Gitlab { squash: true });
+    let mut facts = pr.json();
+    facts["squash"] = json!(if squash { "yes" } else { "unknown" });
+    Ok(facts)
+}
+
+/// Whether the repository of the PR/MR `given` merges by squash: `yes`, `no` or `unknown`.
+pub fn repository_squash(given: &str, gates: &dyn Gates) -> Result<&'static str> {
+    let (repo, cli) = shown_cli(given)?;
+    provider(&repo, &cli, gates)?.repository_squash()
+}
+
+/// The repository and the arguments of `pr show <given>`.
+fn shown_cli(given: &str) -> Result<(Repo, Cli)> {
+    Offline::current().forbid("agt pr")?;
+    let cli = Cli {
+        remote: None,
+        local: false,
+        command: Command::Show {
+            number: Some(given.to_owned()),
+            branch: None,
+        },
+    };
+    Ok((Repo::discover()?, cli))
+}
+
 /// The local provider for `--local`, else the provider for the selected tracker's forge.
 fn provider<'a>(repo: &'a Repo, cli: &Cli, gates: &'a dyn Gates) -> Result<Box<dyn Provider + 'a>> {
     if cli.local {

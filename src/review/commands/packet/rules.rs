@@ -12,11 +12,60 @@ use crate::git::Repo;
 use crate::git::diff::TreeEntry;
 
 const NAMES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
+/// Files with rules that a packet leaves out.
+const GUIDES: [&str; 2] = ["CONTRIBUTING.md", "REVIEW.md"];
+/// The directories that can hold one PR/MR template file, in lowercase.
+const TEMPLATE_HOMES: [&str; 5] = ["", ".github", "docs", ".forgejo", ".gitea"];
+/// The directories of named PR/MR templates, in lowercase.
+const TEMPLATE_DIRECTORIES: [&str; 6] = [
+    "pull_request_template",
+    "docs/pull_request_template",
+    ".github/pull_request_template",
+    ".gitlab/merge_request_templates",
+    ".forgejo/pull_request_template",
+    ".gitea/pull_request_template",
+];
 /// Claude Code follows `@path` imports this many files deep.
 const MAX_IMPORT_DEPTH: usize = 5;
 const MAX_SYMLINK_HOPS: usize = 40;
 const NO_FILE: &str = "there is no such file";
 const BROKEN: &str = "its symlink target is not a file of the change's end";
+
+/// The rule files, guides and PR/MR templates in `end_tree` for a change to `changed`.
+pub fn rule_paths<'p>(
+    repo: &Repo,
+    end_tree: &str,
+    changed: impl Iterator<Item = &'p [u8]>,
+) -> Result<BTreeSet<String>> {
+    let tree = repo.tree_entries(end_tree)?;
+    let names = || NAMES.iter().chain(&GUIDES);
+    let rules = directories_above(changed)
+        .into_iter()
+        .flat_map(|directory| names().map(move |name| directory.join(name)))
+        .filter(|path| tree.contains_key(path));
+    let templates = tree.keys().filter(|path| is_template(path)).cloned();
+    Ok(rules
+        .chain(templates)
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect())
+}
+
+/// The root and every directory above a path in `changed`.
+fn directories_above<'p>(changed: impl Iterator<Item = &'p [u8]>) -> BTreeSet<&'p Path> {
+    let mut directories = BTreeSet::from([Path::new("")]);
+    for path in changed {
+        directories.extend(Path::new(OsStr::from_bytes(path)).ancestors().skip(1));
+    }
+    directories
+}
+
+fn is_template(path: &Path) -> bool {
+    let path = path.to_string_lossy().to_lowercase();
+    let (directory, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let is_single = name == "pull_request_template.md" && TEMPLATE_HOMES.contains(&directory);
+    let is_named = name.ends_with(".md") && TEMPLATE_DIRECTORIES.contains(&directory);
+    is_single || is_named
+}
 
 pub(super) struct RuleFile {
     /// Where the text is, after symlinks.
@@ -74,11 +123,7 @@ impl<'a> Rules<'a> {
             ignored_imports: Vec::new(),
             notes: Vec::new(),
         };
-        let mut directories = BTreeSet::from([Path::new("")]);
-        for path in changed {
-            directories.extend(Path::new(OsStr::from_bytes(path)).ancestors().skip(1));
-        }
-        for directory in directories {
+        for directory in directories_above(changed) {
             for name in NAMES {
                 let path = directory.join(name);
                 if rules.load(&path, 0)? == Some(BROKEN) {

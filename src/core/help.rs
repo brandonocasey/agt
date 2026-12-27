@@ -42,6 +42,10 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("review delete", "agt review delete h1/c1 --yes"),
     ("review resolve", "agt review resolve h1 --fixed abc1234"),
     (
+        "review setup",
+        "agt review setup 12 --packet-dir /tmp/review --skip-reviewed",
+    ),
+    (
         "review packet",
         "agt review packet main...HEAD --output packet.md",
     ),
@@ -243,6 +247,7 @@ const UNUSED: &[(&str, &[&str])] = &[
     ("worktree backups", &["given"]),
     ("review sync", &["target", "range", "default_branch"]),
     ("review packet", &["target", "range", "default_branch"]),
+    ("review setup", &["target", "range", "default_branch"]),
     ("qa sync", &["target", "range", "default_branch"]),
 ];
 

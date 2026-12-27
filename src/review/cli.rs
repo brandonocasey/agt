@@ -8,7 +8,7 @@ use crate::store::model::{
 };
 
 /// Which target a command works on, and the branch its merge-base is taken against.
-#[derive(Args, Clone)]
+#[derive(Args, Clone, Default)]
 pub struct Selection {
     /// Use this stored target key instead of the current branch.
     #[arg(long, global = true, conflicts_with = "range")]
@@ -66,6 +66,15 @@ pub enum Command {
     Resolve(ResolveArgs),
     /// Write one file with a change's diffs, changed functions and rules, for reviewers.
     Packet(PacketArgs),
+    /// Print what a review of a PR/MR, branch, commit, range or work tree needs.
+    ///
+    /// One JSON result with an `outcome` of `ready`, `empty` or `skip`. It has the range, store
+    /// flags, worktree, earlier reviews, open threads and PR/MR facts. It also has the CI jobs,
+    /// linked issues, changed paths, rule files and packet. A fact that cannot be read is listed
+    /// in `unknown`. It fetches commits and syncs the PR/MR into the local store. With
+    /// `--packet-dir` it writes the packet of a `ready` review. It never posts, creates a
+    /// worktree or runs checks.
+    Setup(SetupArgs),
     /// List threads and killed findings.
     List(ListArgs),
     /// Show a thread, killed finding, run (`rv-xxxx`) or pass (`rv-xxxx.c1p0`).
@@ -568,6 +577,21 @@ pub struct ApproveArgs {
     pub scope: PublishScope,
     #[command(flatten)]
     pub details: ApprovalDetails,
+}
+
+#[derive(Args)]
+pub struct SetupArgs {
+    /// A PR/MR number or URL, a branch, a commit or a range `<a>..<b>`. A branch whose head is the
+    /// head of your open PR/MR is that PR/MR. [default: the work tree when it is dirty, else the
+    /// current branch]
+    #[arg(value_name = "TARGET")]
+    pub subject: Option<String>,
+    /// Write the review packet as `<DIR>/packet-<short head>.md`.
+    #[arg(long, value_name = "DIR")]
+    pub packet_dir: Option<PathBuf>,
+    /// Report `skip` for your own reviewed PR/MR without unreviewed commits or open threads.
+    #[arg(long)]
+    pub skip_reviewed: bool,
 }
 
 #[derive(Args)]

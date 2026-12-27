@@ -8,7 +8,7 @@ use crate::ci::classify::{
 use crate::ci::job::{Located, NO_LOG, Scope, Subject, explain, run_job_elsewhere};
 use crate::ci::poll::{Found, Progress, pin};
 use crate::ci::target::Resolved;
-use crate::core::error::{Error, Result, usage};
+use crate::core::error::{Result, usage};
 use crate::forge::PullNode;
 use crate::forge::checks::{Check, PullView};
 use crate::forge::gitlab::{self, project_path};
@@ -40,8 +40,28 @@ impl Provider for Gitlab {
         }
     }
 
-    fn pull_checks(&self, _target: &Resolved) -> Result<(PullView, Vec<Check>)> {
-        Err(Error::new("a GitLab MR is read by its own path"))
+    /// The jobs and trigger jobs of the MR's head pipeline, if it ran the head.
+    fn pull_checks(&self, target: &Resolved) -> Result<(PullView, Vec<Check>)> {
+        let gitlab = gitlab::connect(&target.host);
+        let base = project_path(&target.repo);
+        let mr = gitlab.merge_request(&base, target.target.number)?;
+        let head = mr["sha"].as_str().unwrap_or_default();
+        let pipeline = &mr["head_pipeline"];
+        let mut jobs = Vec::new();
+        if !pipeline.is_null() && gitlab.pipeline_runs(&base, pipeline, head)? {
+            // A fork MR pipeline runs in the source project.
+            let project = pipeline["project_id"]
+                .as_i64()
+                .map_or(base, crate::forge::gitlab::ci::base_of_id);
+            let id = pipeline["id"].as_u64().unwrap_or_default();
+            jobs = gitlab.pipeline_jobs(&project, id, false)?;
+            jobs.extend(gitlab.trigger_jobs(&project, id)?);
+        }
+        let view = PullView {
+            head_ref_oid: Some(head.to_owned()),
+            ..PullView::default()
+        };
+        Ok((view, jobs.iter().map(job_check).collect()))
     }
 
     fn run_noun(&self) -> &'static str {
@@ -192,4 +212,32 @@ fn gitlab(target: &Resolved, head: Option<String>, awaiting: bool, waited_secs: 
         head,
         Some(gitlab::pull_node(&latest)),
     ))
+}
+
+fn job_check(job: &Value) -> Check {
+    let status = job["status"].as_str().unwrap_or_default();
+    let bucket = match status {
+        "success" => "pass",
+        "failed" => "fail",
+        "canceled" => "cancel",
+        "skipped" | "manual" => "skipping",
+        _ => "pending",
+    };
+    let text = |key: &str| job[key].as_str().map(str::to_owned);
+    // A trigger job has its own page only through the pipeline it started.
+    let link = text("web_url").or_else(|| {
+        job["downstream_pipeline"]["web_url"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    Check {
+        id: job["id"].as_u64(),
+        name: text("name"),
+        state: Some(status.to_owned()),
+        bucket: bucket.to_owned(),
+        description: None,
+        link,
+        workflow: text("stage"),
+        event: None,
+    }
 }

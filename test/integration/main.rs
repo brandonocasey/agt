@@ -41,6 +41,7 @@ mod review_auto_sync;
 mod review_issue;
 mod review_packet;
 mod review_report;
+mod review_setup;
 mod reviewed;
 mod run_metadata;
 mod schema;

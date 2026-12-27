@@ -2,12 +2,20 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::ScopedJoinHandle;
 
 /// Thread count for work that waits on git or the file system: one per core, from 2 to 16.
 pub fn workers() -> usize {
     std::thread::available_parallelism()
         .map_or(4, usize::from)
         .clamp(2, 16)
+}
+
+/// What the thread of `handle` returns. A panic there goes on in this thread.
+pub fn join<T>(handle: ScopedJoinHandle<'_, T>) -> T {
+    handle
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// Runs `work` on every item with at most `limit` threads at once; results keep the item order.

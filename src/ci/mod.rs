@@ -24,6 +24,7 @@ use clap::{Args, Subcommand};
 use crate::core::duration;
 use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
+use crate::core::parallel::join;
 use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
 use crate::forge::transport::preview;
@@ -479,6 +480,40 @@ pub fn state_of(url: &str) -> Result<serde_json::Value> {
     let resolved = target::resolve(target::parse(url)?, None)?;
     let state = poll::snapshot(&resolved, None, false, 0, None).state;
     Ok(serde_json::json!({"status": state["status"], "reason": state["reason"]}))
+}
+
+/// Every failed and pending job of the PR/MR at `url`, required or not. It adds the head and the
+/// state `agt ci wait` reports. The second value says why that state could not be read.
+pub fn jobs_of(url: &str) -> Result<(serde_json::Value, Option<String>)> {
+    Offline::current().forbid("agt ci")?;
+    let resolved = target::resolve(target::parse(url)?, None)?;
+    let forge = provider::provider(resolved.target.platform);
+    let (checked, jobs) = std::thread::scope(|scope| {
+        let checked = scope.spawn(|| poll::snapshot(&resolved, None, false, 0, None));
+        let jobs = forge.pull_checks(&resolved);
+        (join(checked), jobs)
+    });
+    let (view, checks) = jobs?;
+    let named = |buckets: &[&str]| -> Vec<serde_json::Value> {
+        checks
+            .iter()
+            .filter(|check| buckets.contains(&check.bucket.as_str()))
+            .map(|check| serde_json::json!({"name": check.name(), "url": check.link()}))
+            .collect()
+    };
+    let unread = classify::is_query_error(&checked.state).then(|| {
+        let reason = classify::reason(&checked.state);
+        let detail = checked.state["detail"].as_str().unwrap_or(reason);
+        format!("{reason}: {detail}")
+    });
+    let jobs = serde_json::json!({
+        "status": checked.state["status"],
+        "reason": checked.state["reason"],
+        "head": view.head_ref_oid,
+        "failed": named(&["fail", "cancel"]),
+        "pending": named(&["pending"]),
+    });
+    Ok((jobs, unread))
 }
 
 fn reject_duplicates(resolved: Vec<target::Resolved>) -> Result<Vec<target::Resolved>> {
