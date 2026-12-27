@@ -784,6 +784,11 @@ Its JSON adds `pr`, `ci`, `pushed` and `landable`.
 `pr` has the fields of `agt pr show`.
 `ci` has the `status` and `reason` of the PR/MR's checks, as `ci wait` reads them.
 
+`pr` is the PR/MR that you name by number or URL.
+Otherwise it is the one stored with the target, or the one of the branch when none is stored.
+When the stored one is closed or merged, an open or newer one of the branch replaces it.
+`--target` keeps the stored one.
+
 `pushed` and `landable` are checks of `agt branch check`, with `status` and `report` or `error`.
 
 A field is `null` when it cannot be read.

@@ -281,6 +281,27 @@ impl Tracker {
     }
 }
 
+/// The tracker of the repository that a URL names. A tracker with the port of the URL wins over one
+/// that leaves it out, as the tracker of an SSH remote does.
+pub fn tracker_at<'a>(trackers: &'a [Tracker], host: &str, repo: &str) -> Option<&'a Tracker> {
+    let at = |host: &str| trackers.iter().find(|tracker| tracker.is_at(host, repo));
+    at(host).or_else(|| at(split_port(host).0))
+}
+
+/// Whether two `(host, repo)` pairs name one repository: forges ignore case in both, and a URL
+/// may carry a port the remote leaves out.
+pub fn same_location(a: (&str, &str), b: (&str, &str)) -> bool {
+    let (a_host, a_port) = split_port(a.0);
+    let (b_host, b_port) = split_port(b.0);
+    let ports_agree = a_port.is_none() || b_port.is_none() || a_port == b_port;
+    ports_agree && a_host.eq_ignore_ascii_case(b_host) && a.1.eq_ignore_ascii_case(b.1)
+}
+
+fn split_port(host: &str) -> (&str, Option<&str>) {
+    host.split_once(':')
+        .map_or((host, None), |(name, port)| (name, Some(port)))
+}
+
 /// Which issues a tracker pulls.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -976,6 +997,26 @@ pub fn path() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locations_match_without_case_or_port() {
+        assert!(same_location(
+            ("github.com", "Acme/App"),
+            ("github.com", "acme/app")
+        ));
+        assert!(same_location(
+            ("gitlab.example.com:8443", "g/p"),
+            ("gitlab.example.com", "g/p")
+        ));
+        assert!(!same_location(
+            ("git.example.com:3000", "o/r"),
+            ("git.example.com:8080", "o/r")
+        ));
+        assert!(!same_location(
+            ("github.com", "acme/app"),
+            ("github.com", "acme/other")
+        ));
+    }
 
     fn load(text: &str) -> (tempfile::TempDir, Result<Config>) {
         let dir = tempfile::tempdir().unwrap();

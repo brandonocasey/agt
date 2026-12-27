@@ -45,7 +45,7 @@ mod view;
 use self::approve::approve;
 use self::edit::{delete, edit};
 use self::findings::{comment, finding_kill, reply, resolve};
-pub use self::gate::branch_review;
+pub use self::gate::{branch_review, stored_pull_url};
 
 /// The key of every stored review target of this repository, read without writing.
 pub fn target_keys() -> Result<Vec<String>> {

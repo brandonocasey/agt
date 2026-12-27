@@ -4,6 +4,15 @@ use super::approve::blocking_threads;
 use super::status::status_of;
 use super::{Ctx, Selection};
 
+/// The URL of the PR/MR stored with the current branch, read without writing.
+pub fn stored_pull_url(selection: Selection) -> Result<Option<String>> {
+    let ctx = Ctx::new(selection, true, true, false)?;
+    let target = ctx.scope_for_branch()?.existing;
+    Ok(target
+        .and_then(|target| target.review)
+        .map(|review| review.url))
+}
+
 /// The stored review of one branch at one head.
 pub struct BranchReview {
     pub reviewed: bool,

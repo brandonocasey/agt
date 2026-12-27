@@ -226,13 +226,12 @@ fn dispatch(command: Command) -> Result<Output> {
         Command::Review(args) => review::commands::run(*args),
         Command::Qa(args) => review::commands::run_qa(*args),
         Command::Status(args) => {
-            let current = args.status.report.name.is_none()
-                && !args.status.report.all
-                && args.selection.target.is_none()
-                && args.selection.range.is_none();
+            let subject = status::Subject::of(&args);
+            let selection = args.selection.clone();
             Ok(status::with_forge(
                 review::commands::run_status(*args)?,
-                current,
+                &subject,
+                selection,
             ))
         }
         Command::Task(args) => task::cli::run(args),

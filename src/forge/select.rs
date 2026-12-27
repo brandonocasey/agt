@@ -1,6 +1,6 @@
 //! Choosing the tracker a command acting on one PR/MR talks to, and what its modes allow.
 
-use crate::core::config::{Config, Kind, Mode, RemoteSet, Tracker, forge_of};
+use crate::core::config::{Config, Kind, Mode, RemoteSet, Tracker, forge_of, tracker_at};
 use crate::core::error::{Error, ErrorKind, Result, usage};
 use crate::forge::service;
 use crate::forge::{PrRef, hosts};
@@ -60,13 +60,10 @@ pub fn at_location(
     path: &str,
 ) -> Result<Selected> {
     let trackers = config.trackers_from(kind, &repo.remote_locations()?, RemoteSet::All);
-    Ok(trackers
-        .iter()
-        .find(|tracker| tracker.is_at(host, path))
-        .map_or_else(
-            || Selected::bare(config, kind, host, path),
-            Selected::of_tracker,
-        ))
+    Ok(tracker_at(&trackers, host, path).map_or_else(
+        || Selected::bare(config, kind, host, path),
+        Selected::of_tracker,
+    ))
 }
 
 /// Picks the tracker for a command, in order: `--remote` (a remote name or `host/repo`), the
@@ -100,15 +97,10 @@ pub fn select_tracker(
     }
     let trackers = config.trackers(kind, &locations);
     if let Some((host, path)) = pr.and_then(|pr| pr.location.as_ref()) {
-        return Ok(Some(
-            trackers
-                .iter()
-                .find(|tracker| tracker.is_at(host, path))
-                .map_or_else(
-                    || Selected::bare(config, kind, host, path),
-                    Selected::of_tracker,
-                ),
-        ));
+        return Ok(Some(tracker_at(&trackers, host, path).map_or_else(
+            || Selected::bare(config, kind, host, path),
+            Selected::of_tracker,
+        )));
     }
     if let Some(origin) = trackers
         .iter()

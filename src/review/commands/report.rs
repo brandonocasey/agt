@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::core::clock;
+use crate::core::config::same_location;
 use crate::core::error::{Result, usage};
 use crate::core::output::{self, Output};
 use crate::core::table::table;
@@ -644,7 +645,7 @@ fn rows(ctx: &Ctx) -> Result<(Vec<Row>, Option<String>)> {
         Some((origin, pulls)) => {
             let here = |review: &crate::store::model::Review| {
                 review.forge == origin.forge
-                    && super::scope::same_location(
+                    && same_location(
                         (review.host.as_str(), review.repo.as_str()),
                         (origin.host.as_str(), origin.repo.as_str()),
                     )
@@ -660,7 +661,7 @@ fn rows(ctx: &Ctx) -> Result<(Vec<Row>, Option<String>)> {
                         && match &location {
                             Some((host, repo)) => {
                                 review.forge == origin.forge
-                                    && super::scope::same_location(
+                                    && same_location(
                                         (host.as_str(), repo.as_str()),
                                         (review.host.as_str(), review.repo.as_str()),
                                     )

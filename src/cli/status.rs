@@ -5,16 +5,75 @@
 use serde_json::Value;
 
 use crate::ci;
+use crate::core::config::same_location;
 use crate::core::error::ErrorKind;
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
+use crate::forge::{PrRef, parse_pr};
 use crate::git::Repo;
+use crate::review::cli::{Selection, StatusCli};
+use crate::review::commands::stored_pull_url;
+
+/// What the command line asks a report about.
+#[derive(PartialEq, Eq)]
+pub enum Subject {
+    CurrentBranch,
+    /// A PR/MR, by number or URL.
+    Pull(String),
+    /// A stored target, by key.
+    Target,
+    /// Another branch or worktree, a range, or every PR/MR.
+    Other,
+}
+
+impl Subject {
+    pub fn of(args: &StatusCli) -> Self {
+        let report = &args.status.report;
+        match &report.name {
+            _ if args.selection.target.is_some() => Self::Target,
+            Some(name) if parse_pr(name).is_ok() => Self::Pull(name.clone()),
+            None if !report.all && args.selection.range.is_none() => Self::CurrentBranch,
+            _ => Self::Other,
+        }
+    }
+
+    /// Whether the command line asks for the PR/MR at `url` and no other.
+    fn names(&self, url: &str) -> bool {
+        match self {
+            Self::Target => true,
+            Self::Pull(name) => is_pull_at(name, url),
+            Self::CurrentBranch | Self::Other => false,
+        }
+    }
+}
+
+/// Whether `name`, a number or URL, is the PR/MR at `url`.
+fn is_pull_at(name: &str, url: &str) -> bool {
+    let (Ok(named), Ok(pull)) = (parse_pr(name), parse_pr(url)) else {
+        return false;
+    };
+    named.number == pull.number && (named.location.is_none() || share_repository(&named, &pull))
+}
+
+/// Whether the PR/MR `other` is newer than `pr`. Numbers of two repositories say nothing.
+fn is_newer(other: &Value, pr: &Value) -> bool {
+    let reference = |pr: &Value| pr["url"].as_str().and_then(|url| parse_pr(url).ok());
+    reference(other)
+        .zip(reference(pr))
+        .is_some_and(|(other, pr)| share_repository(&other, &pr) && other.number > pr.number)
+}
+
+fn share_repository(a: &PrRef, b: &PrRef) -> bool {
+    a.location
+        .as_ref()
+        .zip(b.location.as_ref())
+        .is_some_and(|(a, b)| same_location((&a.0, &a.1), (&b.0, &b.1)))
+}
 
 /// `output` with `pr`, `ci`, `pushed` and `landable` added when it reports one branch. A field
 /// is null when it cannot be read: offline, without a tracker, or with no PR/MR for the branch.
-/// A text report names no branch, so it gets the lines only when `current` says it is about the
-/// current branch.
-pub fn with_forge(output: Output, current: bool) -> Output {
+/// A text report names no branch, so it gets the lines only when it is about the current one.
+pub fn with_forge(output: Output, subject: &Subject, selection: Selection) -> Output {
     match output {
         Output::Json(Value::Object(mut report)) => {
             let Some(branch) = report
@@ -24,16 +83,25 @@ pub fn with_forge(output: Output, current: bool) -> Output {
             else {
                 return Output::Json(Value::Object(report));
             };
-            report.extend(Forge::read(&branch).fields());
+            let stored = report
+                .get("review")
+                .and_then(|review| review["url"].as_str())
+                .map(str::to_owned);
+            report.extend(Forge::read(&branch, stored.as_deref(), subject).fields());
             Output::Json(Value::Object(report))
         }
         Output::Text(mut text) => {
-            if let Some(branch) = current.then(current_branch).flatten() {
-                text.push_str(&Forge::read(&branch).lines());
+            if *subject == Subject::CurrentBranch
+                && let Some(branch) = current_branch()
+            {
+                let stored = stored_pull_url(selection).ok().flatten();
+                text.push_str(&Forge::read(&branch, stored.as_deref(), subject).lines());
             }
             Output::Text(text)
         }
-        Output::Report(inner, code) => Output::Report(Box::new(with_forge(*inner, current)), code),
+        Output::Report(inner, code) => {
+            Output::Report(Box::new(with_forge(*inner, subject, selection)), code)
+        }
         other => other,
     }
 }
@@ -47,6 +115,34 @@ fn current_branch() -> Option<String> {
         .flatten()
 }
 
+/// The PR/MR of a report about `branch`, whose target has the PR/MR `stored`.
+fn find_pull(branch: &str, stored: Option<&str>, subject: &Subject) -> Result<Value, ErrorKind> {
+    let of_branch = || run(&["pr", "show", "--branch", branch]);
+    let is_named = stored.is_some_and(|url| subject.names(url));
+    // The store can lack the PR/MR that a number or URL names. The number can also be the name of
+    // the branch or its worktree, so only a PR/MR of the branch counts.
+    if !is_named
+        && let Subject::Pull(name) = subject
+        && let Ok(pr) = run(&["pr", "show", name])
+        && pr["head_branch"] == branch
+    {
+        return Ok(pr);
+    }
+    // Several PRs/MRs can have a branch of this name, forks included, so the stored one wins.
+    let Some(stored) = stored else {
+        return of_branch();
+    };
+    let pr = run(&["pr", "show", stored])?;
+    if is_named || is_open(&pr) {
+        return Ok(pr);
+    }
+    // The branch may have a later PR/MR that the store does not know yet.
+    let later = of_branch()
+        .ok()
+        .filter(|other| is_open(other) || is_newer(other, &pr));
+    Ok(later.unwrap_or(pr))
+}
+
 /// What the host says about a branch.
 struct Forge {
     /// What the text report prints when `pr` is null.
@@ -58,7 +154,8 @@ struct Forge {
 }
 
 impl Forge {
-    fn read(branch: &str) -> Self {
+    /// `stored` is the URL of the PR/MR that the reported target has in the store.
+    fn read(branch: &str, stored: Option<&str>, subject: &Subject) -> Self {
         // `landable` needs no host; the rest do.
         let online = !Offline::current().is_set();
         let checks = if online {
@@ -68,7 +165,13 @@ impl Forge {
         };
         // Each waits on the network and neither needs the other.
         let ((pr, missing_pr, ci), reports) = std::thread::scope(|scope| {
-            let pull = scope.spawn(|| Self::read_pull(branch, online));
+            let pull = scope.spawn(|| {
+                if online {
+                    Self::read_pull(branch, stored, subject)
+                } else {
+                    (None, "-", None)
+                }
+            });
             let reports = run(&["branch", "check", branch, "--checks", checks]).ok();
             let pull = pull
                 .join()
@@ -85,22 +188,23 @@ impl Forge {
         }
     }
 
-    /// The PR of the branch, what the text report prints without one, and its CI state.
-    fn read_pull(branch: &str, online: bool) -> (Option<Value>, &'static str, Option<Value>) {
+    /// The PR of the report, what the text report prints without one, and its CI state.
+    fn read_pull(
+        branch: &str,
+        stored: Option<&str>,
+        subject: &Subject,
+    ) -> (Option<Value>, &'static str, Option<Value>) {
+        let found = find_pull(branch, stored, subject);
         // "none" only when the host answered that there is no PR, or no host is configured.
-        let (pr, missing_pr) = if online {
-            match run(&["pr", "show", "--branch", branch]) {
-                Ok(pr) => (Some(pr), "-"),
-                Err(ErrorKind::NotFound) => (None, "none"),
-                Err(_) => (None, "-"),
-            }
-        } else {
-            (None, "-")
+        let missing_pr = match found {
+            Err(ErrorKind::NotFound) => "none",
+            _ => "-",
         };
+        let pr = found.ok();
         let ci = pr
             .as_ref()
-            .and_then(|pr| pr["number"].as_u64())
-            .and_then(|number| ci::state_of(number).ok());
+            .and_then(|pr| pr["url"].as_str())
+            .and_then(|url| ci::state_of(url).ok());
         (pr, missing_pr, ci)
     }
 
@@ -143,6 +247,10 @@ impl Forge {
             check(self.landable, "yes", "conflicts"),
         )
     }
+}
+
+fn is_open(pr: &Value) -> bool {
+    pr["state"] == "open"
 }
 
 /// The JSON a command of this program prints, or the kind of error it stops on.
