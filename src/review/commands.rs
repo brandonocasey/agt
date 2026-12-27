@@ -45,9 +45,7 @@ mod view;
 use self::approve::approve;
 use self::edit::{delete, edit};
 use self::findings::{comment, finding_kill, reply, resolve};
-pub use self::gate::{
-    SetupScope, branch_review, import_pull, setup_status, stored_base, stored_pull_url,
-};
+pub use self::gate::{SetupScope, branch_review, import_pull, setup_status, stored_pull_url};
 pub use self::packet::rule_paths;
 
 /// The key of every stored review target of this repository, read without writing.

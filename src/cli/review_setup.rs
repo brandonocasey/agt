@@ -22,7 +22,7 @@ use crate::git::{Repo, Worktree, base};
 use crate::issue;
 use crate::pr;
 use crate::review::cli::{Selection, SetupArgs};
-use crate::review::commands::{SetupScope, import_pull, rule_paths, setup_status, stored_base};
+use crate::review::commands::{SetupScope, import_pull, rule_paths, setup_status};
 use crate::store::model::Forge;
 
 /// The most of your own open PRs/MRs searched for a head.
@@ -85,17 +85,17 @@ struct Found {
 }
 
 impl Found {
-    fn read_reviews(&mut self, pinned: &Pinned) {
-        let status = self.unknown.read("reviews", setup_status(wanted(pinned)));
-        let Some((status, recorded)) = status else {
-            return;
-        };
-        if !recorded {
+    /// Reads the review state of `pinned` and returns the default branch stored with its target.
+    fn read_reviews(&mut self, pinned: &Pinned) -> Option<String> {
+        let status = setup_status(wanted(pinned));
+        let (status, record) = self.unknown.read("reviews", status)?;
+        if record.is_none() {
             self.unknown
                 .add("reviews", "no review records for this target yet");
         }
         self.reviews = reviews_of(&status, pinned.head.is_none());
         self.review_from = status["review_from"].clone();
+        record?.default_branch
     }
 }
 
@@ -119,7 +119,8 @@ pub fn run(selection: &Selection, args: &SetupArgs) -> Result<Output> {
         pinned = pin(&repo, current_branch(&repo)?, &mut found)?;
         change = Difference::read(&pinned, change.packet)?;
     }
-    found.read_reviews(&pinned);
+    let stored_default = found.read_reviews(&pinned);
+    name_base(&repo, &mut pinned, stored_default.as_deref())?;
     found.worktree = found
         .unknown
         .read("worktree", worktree_of(&repo, &pinned))
@@ -314,6 +315,23 @@ fn is_default_branch(repo: &Repo, name: &str) -> Result<bool> {
     }))
 }
 
+/// Adds `--default-branch` to the store flags of `pinned` when later commands would measure it
+/// from another base. Those use the `stored` default branch, else the one of the repository.
+fn name_base(repo: &Repo, pinned: &mut Pinned, stored: Option<&str>) -> Result<()> {
+    let (Some(base), Some(head), None) = (&pinned.base, &pinned.head, &pinned.store.range) else {
+        return Ok(());
+    };
+    // A stored branch that is gone gives no base, and later commands fail without the flag.
+    let measured = match repo.find_default_branch(stored).ok().flatten() {
+        Some(default) => repo.merge_base(head, &default)?,
+        None => None,
+    };
+    if measured.as_ref() != Some(base) {
+        pinned.store.default_branch = Some(base.clone());
+    }
+    Ok(())
+}
+
 fn by_range(range: String) -> Selection {
     Selection {
         range: Some(range),
@@ -400,7 +418,6 @@ fn pin_pull(repo: &Repo, given: &str, found: &mut Found) -> Result<Pinned> {
         .as_ref()
         .and_then(|imported| imported["target"].as_str())
         .map_or_else(|| format!("{}-{number}", kind.key_prefix), str::to_owned);
-    let store = pull_selection(repo, key, &base, &head)?;
     let branch = facts["head_branch"].as_str().map(str::to_owned);
     found.pr = facts;
     Ok(Pinned {
@@ -409,7 +426,10 @@ fn pin_pull(repo: &Repo, given: &str, found: &mut Found) -> Result<Pinned> {
         branch,
         base: Some(base),
         head: Some(head),
-        store,
+        store: Selection {
+            target: Some(key),
+            ..Selection::default()
+        },
     })
 }
 
@@ -450,25 +470,6 @@ fn pull_base(
         Some(base) => Ok((base, stale)),
         None => fail(format!("{url} has no merge base with its base branch")),
     }
-}
-
-/// The stored target of a PR/MR under `key`.
-fn pull_selection(repo: &Repo, key: String, base: &str, head: &str) -> Result<Selection> {
-    // Without the flag, `status` measures the PR/MR from its stored base, else from the default
-    // branch.
-    let has_other_stored_base = stored_base(&key)?.is_some_and(|stored| stored != base);
-    let measured = match repo.find_default_branch(None)? {
-        Some(default) => repo.merge_base(head, &default)?,
-        None => None,
-    };
-    let mut selection = Selection {
-        target: Some(key),
-        ..Selection::default()
-    };
-    if has_other_stored_base || measured.as_deref() != Some(base) {
-        selection.default_branch = Some(base.to_owned());
-    }
-    Ok(selection)
 }
 
 /// The remote whose URL names the repository at `location`, else the first one.
@@ -596,14 +597,14 @@ fn needs_no_review(pr: &Value, reviews: &Value) -> bool {
 fn wanted(pinned: &Pinned) -> SetupScope {
     let mut selection = pinned.store.clone();
     let by_branch = selection.target.is_none() && selection.range.is_none();
-    // The PR/MR is judged from its own base, also where the flags leave it out.
-    if selection.target.is_some() {
-        selection.default_branch.clone_from(&pinned.base);
-    }
     let ends = pinned
         .head
         .as_ref()
         .map(|head| (pinned.base.clone(), head.clone()));
+    // A PR/MR or branch is judged from its own base, also where the flags leave it out.
+    if ends.is_some() && selection.range.is_none() {
+        selection.default_branch.clone_from(&pinned.base);
+    }
     let branch = pinned.branch.clone().filter(|_| by_branch);
     SetupScope {
         selection,

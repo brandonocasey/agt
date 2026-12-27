@@ -5,6 +5,7 @@ use crate::core::error::Result;
 use super::approve::blocking_threads;
 use super::status::status_of;
 use super::{Ctx, Selection};
+use crate::store::model::Target;
 
 /// The URL of the PR/MR stored with the current branch, read without writing.
 pub fn stored_pull_url(selection: Selection) -> Result<Option<String>> {
@@ -22,13 +23,6 @@ pub fn import_pull(url: &str) -> Result<Value> {
     super::sync::sync(&ctx, Some(url), None)
 }
 
-/// The base that the target `key` stores. Commands measure from it without `--default-branch`.
-pub fn stored_base(key: &str) -> Result<Option<String>> {
-    let ctx = Ctx::new(Selection::default(), true, true, false)?;
-    let target = ctx.store.load(&ctx.dir, key)?;
-    Ok(target.and_then(|target| target.default_branch))
-}
-
 /// The stored target `review setup` reads, and the commits it judges.
 pub struct SetupScope {
     pub selection: Selection,
@@ -38,9 +32,9 @@ pub struct SetupScope {
     pub ends: Option<(Option<String>, String)>,
 }
 
-/// `status` of `wanted`, read only, and whether the store has a record of its target. The ends
-/// replace those `status` would take from the local branch.
-pub fn setup_status(wanted: SetupScope) -> Result<(Value, bool)> {
+/// `status` of `wanted`, read only, and the stored record of its target. The ends replace those
+/// `status` would take from the local branch.
+pub fn setup_status(wanted: SetupScope) -> Result<(Value, Option<Target>)> {
     let ctx = Ctx::new(wanted.selection, true, true, false)?;
     let mut scope = match (wanted.branch, &wanted.ends) {
         (Some(branch), Some((_, head))) => ctx.scope_of_branch(branch, head.clone())?,
@@ -52,8 +46,8 @@ pub fn setup_status(wanted: SetupScope) -> Result<(Value, bool)> {
         scope.head = head;
         scope.head_known = true;
     }
-    let recorded = scope.existing.is_some();
-    Ok((status_of(&ctx, &scope, head_given)?, recorded))
+    let status = status_of(&ctx, &scope, head_given)?;
+    Ok((status, scope.existing))
 }
 
 /// The stored review of one branch at one head.

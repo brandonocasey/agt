@@ -965,11 +965,14 @@ agt review setup                     # the work tree when it is dirty, else the 
 
 | Target | Range | `store.flags` |
 |---|---|---|
-| PR/MR number or URL | Merge base of its own base and head | `--target <key>`, and `--default-branch <base>` when the default branch or the stored base gives another one |
+| PR/MR number or URL | Merge base of its own base and head | `--target <key>` |
 | Branch | Merge base of the branch and the newest default branch | None. `--range` for the default branch, or for the head of a detached checkout |
 | Commit, `HEAD` included | Its first parent to it | `--range <sha>` |
 | `<a>..<b>` | `a` to `b` | `--range <a>..<b>` |
 | Work tree | `HEAD` to the work tree (`range.head` is null) | None |
+
+For a PR/MR or a branch, `--default-branch <base>` is added when later commands would measure from
+another base. They use the default branch stored with the target, else the one of the repository.
 
 A local branch is used as it is. A branch that only a remote has, or one named as
 `<remote>/<branch>`, is fetched. A branch whose head is the head of your own open PR/MR becomes that

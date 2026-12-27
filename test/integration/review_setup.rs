@@ -625,6 +625,8 @@ fn without_a_target_a_dirty_tree_is_the_target_else_the_branch() {
     fs::remove_dir_all(packets).unwrap();
     assert_eq!(untouched(&env), before);
 
+    // The commits of its branch still need their own review.
+    assert_eq!(dirty["reviews"]["unreviewed_commits"], json!([head]));
     // A review of the work tree counts for it, not for the commit under it.
     assert_eq!(dirty["reviews"]["reviewed"], false);
     let run = start_pass(&env, REVIEWERS, &[]);
@@ -639,6 +641,32 @@ fn without_a_target_a_dirty_tree_is_the_target_else_the_branch() {
     assert_eq!(detached["store"]["flags"], json!([]));
     assert_eq!(detached["reviews"], Value::Null);
     assert_eq!(facts(&detached), ["reviews"]);
+}
+
+#[test]
+fn a_branch_reviewed_from_another_base_gets_flags_for_its_range() {
+    let env = local();
+    env.git(&["switch", "-q", "-c", "top"]);
+    env.write("c.txt", "c\n");
+    env.commit_all("third");
+    // This stores `feat` as the default branch of the target.
+    start_pass(&env, REVIEWERS, &["--default-branch", "feat"]);
+
+    let result = env.run(&["setup"]);
+
+    assert_eq!(paths(&result), ["b.txt", "c.txt"]);
+    let status = env.run(&[&["status"], store_flags(&result).as_slice()].concat());
+    assert_eq!(status["base"], result["range"]["base"], "{result}");
+    assert_eq!(
+        status["unreviewed_commits"],
+        result["reviews"]["unreviewed_commits"]
+    );
+
+    // The flags also replace a stored branch that is gone.
+    env.git(&["branch", "-q", "-D", "feat"]);
+    let without = env.run(&["setup"]);
+    assert_eq!(without["store"], result["store"], "{without}");
+    assert_eq!(without["reviews"], result["reviews"]);
 }
 
 #[test]
