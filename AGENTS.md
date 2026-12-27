@@ -73,7 +73,13 @@ Tests must opt in when checking automatic behavior and isolate HOME/XDG/git/forg
 
 ## Release
 
-Bump `version` in `Cargo.toml`, land it on `main`, wait for its `ci` run on `main` to pass, then push a
+Run `agt-release <version>` in this checkout. It does the steps below and leaves the new pin uncommitted.
+A second run continues where the first one stopped. When a check failed by chance, first restart it with
+`gh run rerun <run-id> --failed`. When `main` needs a fix, tag the fixed commit by hand, then run the script again.
+Raising minimum versions stays a manual step. The script is `home/private_dot_local/bin/executable_agt-release`
+in the chezmoi source of the dotfiles. The settings of Claude Code and Codex ask the user before an agent runs it.
+
+By hand: bump `version` in `Cargo.toml`, land it on `main`, wait for its `ci` run on `main` to pass, then push a
 `v<version>` tag; the release workflow refuses a commit without that run, and builds `agt-<tag>-<target>.tar.gz`, one `agt` file each. Hosts install the version pinned in
 the dotfiles mise config (`home/dot_config/mise/config.toml` in the chezmoi
 source), so bump that pin, together with any minimum-version raise below, in one dotfiles
