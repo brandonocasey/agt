@@ -115,6 +115,21 @@ fn push_queued(
     push::run(store, &destinations, filter, options)
 }
 
+/// `issue list --pr <url>` from the local copy alone, and whether a tracker was ever synced into
+/// it. No stale tracker is pulled first.
+pub fn linked_to(url: &str) -> Result<(serde_json::Value, bool)> {
+    let repo = Repo::discover()?;
+    let store = Store::open_repo(Namespace::Issues, &repo, true)?;
+    let args = cli::ListArgs {
+        pr: Some(url.to_owned()),
+        ..cli::ListArgs::default()
+    };
+    let is_synced = trackers::stored(&store, None)?
+        .iter()
+        .any(|tracker| tracker.doc.synced_at.is_some());
+    Ok((view::list(&store, None, &args)?, is_synced))
+}
+
 pub fn run(cli: Cli) -> Result<Output> {
     let cli = Cli {
         command: cli.command.into_edit(),

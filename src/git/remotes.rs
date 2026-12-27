@@ -206,6 +206,25 @@ impl Repo {
             .all(|(name, commit)| held.get(name.as_str()).is_some_and(|id| id == commit)))
     }
 
+    /// The names of the remotes: `origin` first, then `upstream`, then the rest by name.
+    pub fn remote_names(&self) -> Result<Vec<String>> {
+        let mut names: Vec<String> = self
+            .git_opt(&["remote"])?
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        names.sort_by_key(|name| {
+            let rank = match name.as_str() {
+                "origin" => 0,
+                "upstream" => 1,
+                _ => 2,
+            };
+            (rank, name.clone())
+        });
+        Ok(names)
+    }
+
     /// Whether the repository has a remote called `name`, whatever its URL.
     pub fn has_remote(&self, name: &str) -> Result<bool> {
         Ok(self
@@ -233,22 +252,8 @@ impl Repo {
     /// [`Repo::origin_location`] reads `origin`: `origin` first, then `upstream`, then the rest
     /// by name.
     pub fn remote_locations(&self) -> Result<Vec<RemoteLocation>> {
-        let mut names: Vec<String> = self
-            .git_opt(&["remote"])?
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        names.sort_by_key(|name| {
-            let rank = match name.as_str() {
-                "origin" => 0,
-                "upstream" => 1,
-                _ => 2,
-            };
-            (rank, name.clone())
-        });
         let mut found = Vec::new();
-        for name in names {
+        for name in self.remote_names()? {
             let expanded = self.git_opt(&["remote", "get-url", &name])?;
             let location = match expanded.and_then(|url| split_remote(&url)) {
                 Some(location) => Some(location),

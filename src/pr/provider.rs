@@ -104,6 +104,11 @@ pub trait Provider {
         }
     }
 
+    /// Whether the repository merges by squash: `yes`, `no` or `unknown`.
+    fn repository_squash(&self) -> Result<&'static str> {
+        Ok("unknown")
+    }
+
     /// Names the PR/MR in the paused auto-merge records.
     fn key(&self, at: &At) -> String {
         self.remote()

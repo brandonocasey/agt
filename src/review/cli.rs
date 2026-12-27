@@ -8,7 +8,7 @@ use crate::store::model::{
 };
 
 /// Which target a command works on, and the branch its merge-base is taken against.
-#[derive(Args, Clone)]
+#[derive(Args, Clone, Default)]
 pub struct Selection {
     /// Use this stored target key instead of the current branch.
     #[arg(long, global = true, conflicts_with = "range")]
@@ -66,6 +66,14 @@ pub enum Command {
     Resolve(ResolveArgs),
     /// Write one file with a change's diffs, changed functions and rules, for reviewers.
     Packet(PacketArgs),
+    /// Print what a review of a PR/MR, branch, commit, range or the work tree needs to start.
+    ///
+    /// One JSON result: `outcome` (`ready`, `empty` or `skip`), the store flags, the range, a
+    /// matching worktree, reviews and open threads, PR/MR facts, CI jobs, linked issues,
+    /// changed paths, rule files and the packet. A fact that cannot be read is listed in
+    /// `unknown`. It fetches commits, syncs the PR/MR into the local store and writes the
+    /// packet. It never posts, creates a worktree or runs checks.
+    Setup(SetupArgs),
     /// List threads and killed findings.
     List(ListArgs),
     /// Show a thread, killed finding, run (`rv-xxxx`) or pass (`rv-xxxx.c1p0`).
@@ -568,6 +576,22 @@ pub struct ApproveArgs {
     pub scope: PublishScope,
     #[command(flatten)]
     pub details: ApprovalDetails,
+}
+
+#[derive(Args)]
+pub struct SetupArgs {
+    /// A PR/MR number or URL, a branch, a commit or a range `<a>..<b>` [default: the work tree
+    /// when it is dirty, else the current branch]. A branch whose head is the head of your open
+    /// PR/MR is that PR/MR.
+    #[arg(value_name = "TARGET")]
+    pub subject: Option<String>,
+    /// Write the review packet as `<DIR>/packet-<short head>.md`.
+    #[arg(long, value_name = "DIR")]
+    pub packet_dir: Option<PathBuf>,
+    /// Report `skip` for your own PR/MR that is reviewed, with no unreviewed commit and no open
+    /// thread.
+    #[arg(long)]
+    pub skip_reviewed: bool,
 }
 
 #[derive(Args)]

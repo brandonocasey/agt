@@ -45,6 +45,8 @@ Imported comments and ones being posted are refused.
 Review records capture who reviewed which changes and what happened to each finding.
 `agt review packet` writes the diffs, changed functions and matching `AGENTS.md` rules
 to one file. Reviewers then skip gathering them.
+`agt review setup` prints what a review of a PR/MR, branch or range needs to start: its commits,
+store target, earlier reviews, CI jobs and packet.
 
 A review can start before a pull request or merge request exists.
 Later, you can import its discussions and publish local findings and summaries.

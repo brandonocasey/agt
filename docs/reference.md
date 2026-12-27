@@ -7,7 +7,7 @@ For installation and a local example, follow [Getting started](getting-started.m
 ## On this page
 
 - [Output and errors](#output-and-errors), [global flags](#global-flags) and [configuration and environment](#configuration-and-environment)
-- Review: [targets](#targets), [commands](#commands), [review packet](#review-packet), [coverage](#reviewed-counting-and-pruning-rules), [sync](#sync), [publish](#publish), [store](#store), [finding input](#finding-input)
+- Review: [targets](#targets), [commands](#commands), [review packet](#review-packet), [review setup](#review-setup), [coverage](#reviewed-counting-and-pruning-rules), [sync](#sync), [publish](#publish), [store](#store), [finding input](#finding-input)
 - [QA](#qa): checks, QA findings and the QA approval
 - [Issues](#issues) and [tasks](#tasks)
 - [Worktrees](#worktrees) and [branch checks](#branch)
@@ -948,6 +948,63 @@ therefore be exceeded. The packet then says so.
 The JSON has `path`, `range`, `bytes`, `files`, `reduced` and `rules`. `range` holds `base` and
 `head`. `head` is `null` for the work tree. `reduced` lists each file shown with less than its whole
 functions, and why.
+
+### Review setup
+
+`agt review setup [<target>] [--packet-dir <dir>] [--skip-reviewed]` prints one JSON result with
+what a review needs to start. It fetches commits, imports a PR/MR into the local review store as
+`review sync --pr` does, and writes the packet. It never posts, creates a worktree or runs checks,
+and it leaves branches, tags, `HEAD`, the index and the work tree as they are. `--target`,
+`--range` and `--default-branch` are refused.
+
+```sh
+agt review setup 12 --packet-dir /tmp/review --skip-reviewed
+agt review setup main..feat
+agt review setup                     # the work tree when it is dirty, else the current branch
+```
+
+| Target | Range | `store.flags` |
+|---|---|---|
+| PR/MR number or URL | Merge base of its own base and head | `--target <key>`, and `--default-branch <base>` when the default branch gives another base |
+| Branch | Merge base of the branch and the newest default branch | None. `--range` for the default branch, or for the head of a detached checkout |
+| Commit | Its first parent to it | `--range <sha>` |
+| `<a>..<b>` | `a` to `b` | `--range <a>..<b>` |
+| Work tree | `HEAD` to the work tree (`range.head` is null) | None. `--range <sha>` when `HEAD` is detached |
+
+A local branch is used as it is. A branch that only a remote has, or one named as
+`<remote>/<branch>`, is fetched. A branch whose head is the head of your own open PR/MR becomes that
+PR/MR.
+
+Every later `agt review` and `agt qa` command takes `store.flags`. For a self-hosted GitLab, those
+commands may also need `GITLAB_HOST`.
+
+`outcome` is one of:
+
+- `empty`: the range changes no file. There is no packet.
+- `skip`: `--skip-reviewed` was given, the PR/MR is yours, it is reviewed, and it has no unreviewed
+  commit and no open thread. There is no packet.
+- `ready`: everything else.
+
+The other fields:
+
+| Field | Holds |
+|---|---|
+| `target` | `kind` (`pull`, `branch`, `range` or `worktree`), `given`, `url`, `branch` |
+| `range`, `store` | `base` and `head`; `flags` and `review_from` |
+| `worktree` | A linked worktree at the head (`path`, `branch`, `clean`), or null. The main checkout never counts |
+| `reviews` | `reviewed`, `reviews_at_head`, `unreviewed_commits`, `open_threads` and `runs` (ids), as [`review status`](#commands) reports them |
+| `pr` | The fields of [`pr show`](#pr), `own`, and `squash` (`yes`, `no` or `unknown`) |
+| `writing_prs` | For a commit or range: URLs of your open PRs/MRs that end at its head |
+| `ci` | For a PR/MR: `status` and `reason` as [`ci wait`](#ci) reports them, `head`, and the `failed` and `pending` jobs (`name`, `url`), required or not. A GitLab trigger job counts |
+| `issues` | Linked issues (`key`, `title`, `url`) from the local copy. No tracker is pulled. With none synced yet, `issues` is in `unknown` |
+| `changed` | `lines` and, for each file, `path`, `added`, `deleted` |
+| `rules` | `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `CONTRIBUTING.md` and `REVIEW.md` at the root and above each changed file, and PR/MR templates, as the head holds them |
+| `packet` | With `--packet-dir`: `path`, `bytes` and `reduced` of the [packet](#review-packet) at `<dir>/packet-<short head>.md` (a work tree is named by its `HEAD`); else null |
+| `unknown` | Each fact that could not be read, with `fact` and `reason` |
+
+A field that does not apply is null or empty. A fact that could not be read is also in `unknown`,
+so read it before you treat an empty field as fine. The command stops with an error when it cannot
+tell what to review, for example when a PR/MR cannot be read.
 
 ## QA
 

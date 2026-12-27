@@ -111,7 +111,7 @@ impl Command {
     }
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct ListArgs {
     /// Default `open`, or `all` with `--text`, `--pr`, `--branch`, `--title` or `--parent`.
     #[arg(long, value_enum)]
