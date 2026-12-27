@@ -5,10 +5,11 @@
 use serde_json::Value;
 
 use crate::ci;
+use crate::core::config::same_location;
 use crate::core::error::ErrorKind;
 use crate::core::output::Output;
 use crate::forge::auto::Offline;
-use crate::forge::parse_pr;
+use crate::forge::{PrRef, parse_pr};
 use crate::git::Repo;
 use crate::review::cli::{Selection, StatusCli};
 use crate::review::commands::stored_pull_url;
@@ -36,15 +37,37 @@ impl Subject {
         }
     }
 
-    /// The PR/MR to show with a report that stores `review`; `None` for the one of its branch.
-    fn pull(&self, review: &Value) -> Option<String> {
-        if let Self::Pull(name) = self
-            && parse_pr(name).is_ok_and(|named| review["number"] != named.number)
-        {
-            return Some(name.clone());
+    /// Whether the command line asks for the PR/MR at `url` and no other.
+    fn names(&self, url: &str) -> bool {
+        match self {
+            Self::Target => true,
+            Self::Pull(name) => is_pull_at(name, url),
+            Self::CurrentBranch | Self::Other => false,
         }
-        review["url"].as_str().map(str::to_owned)
     }
+}
+
+/// Whether `name`, a number or URL, is the PR/MR at `url`.
+fn is_pull_at(name: &str, url: &str) -> bool {
+    let (Ok(named), Ok(pull)) = (parse_pr(name), parse_pr(url)) else {
+        return false;
+    };
+    named.number == pull.number && (named.location.is_none() || share_repository(&named, &pull))
+}
+
+/// Whether the PR/MR `other` is newer than `pr`. Numbers of two repositories say nothing.
+fn is_newer(other: &Value, pr: &Value) -> bool {
+    let reference = |pr: &Value| pr["url"].as_str().and_then(|url| parse_pr(url).ok());
+    reference(other)
+        .zip(reference(pr))
+        .is_some_and(|(other, pr)| share_repository(&other, &pr) && other.number > pr.number)
+}
+
+fn share_repository(a: &PrRef, b: &PrRef) -> bool {
+    a.location
+        .as_ref()
+        .zip(b.location.as_ref())
+        .is_some_and(|(a, b)| same_location((&a.0, &a.1), (&b.0, &b.1)))
 }
 
 /// `output` with `pr`, `ci`, `pushed` and `landable` added when it reports one branch. A field
@@ -60,8 +83,11 @@ pub fn with_forge(output: Output, subject: &Subject, selection: Selection) -> Ou
             else {
                 return Output::Json(Value::Object(report));
             };
-            let pull = report.get("review").and_then(|review| subject.pull(review));
-            report.extend(Forge::read(&branch, pull.as_deref(), subject).fields());
+            let stored = report
+                .get("review")
+                .and_then(|review| review["url"].as_str())
+                .map(str::to_owned);
+            report.extend(Forge::read(&branch, stored.as_deref(), subject).fields());
             Output::Json(Value::Object(report))
         }
         Output::Text(mut text) => {
@@ -90,6 +116,34 @@ fn current_branch() -> Option<String> {
 }
 
 /// What the host says about a branch.
+/// The PR/MR of a report about `branch`, whose target has the PR/MR `stored`.
+fn find_pull(branch: &str, stored: Option<&str>, subject: &Subject) -> Result<Value, ErrorKind> {
+    let of_branch = || run(&["pr", "show", "--branch", branch]);
+    let is_named = stored.is_some_and(|url| subject.names(url));
+    // The store can lack the PR/MR that a number or URL names. The number can also be the name of
+    // the branch or its worktree, so only a PR/MR of the branch counts.
+    if !is_named
+        && let Subject::Pull(name) = subject
+        && let Ok(pr) = run(&["pr", "show", name])
+        && pr["head_branch"] == branch
+    {
+        return Ok(pr);
+    }
+    // Several PRs/MRs can have a branch of this name, forks included, so the stored one wins.
+    let Some(stored) = stored else {
+        return of_branch();
+    };
+    let pr = run(&["pr", "show", stored])?;
+    if is_named || is_open(&pr) {
+        return Ok(pr);
+    }
+    // The branch may have a later PR/MR that the store does not know yet.
+    let later = of_branch()
+        .ok()
+        .filter(|other| is_open(other) || is_newer(other, &pr));
+    Ok(later.unwrap_or(pr))
+}
+
 struct Forge {
     /// What the text report prints when `pr` is null.
     missing_pr: &'static str,
@@ -100,8 +154,8 @@ struct Forge {
 }
 
 impl Forge {
-    /// `pull` is the PR/MR of the report, by number or URL; without one it is the branch's.
-    fn read(branch: &str, pull: Option<&str>, subject: &Subject) -> Self {
+    /// `stored` is the URL of the PR/MR that the reported target has in the store.
+    fn read(branch: &str, stored: Option<&str>, subject: &Subject) -> Self {
         // `landable` needs no host; the rest do.
         let online = !Offline::current().is_set();
         let checks = if online {
@@ -113,7 +167,7 @@ impl Forge {
         let ((pr, missing_pr, ci), reports) = std::thread::scope(|scope| {
             let pull = scope.spawn(|| {
                 if online {
-                    Self::read_pull(branch, pull, subject)
+                    Self::read_pull(branch, stored, subject)
                 } else {
                     (None, "-", None)
                 }
@@ -137,23 +191,10 @@ impl Forge {
     /// The PR of the report, what the text report prints without one, and its CI state.
     fn read_pull(
         branch: &str,
-        pull: Option<&str>,
+        stored: Option<&str>,
         subject: &Subject,
     ) -> (Option<Value>, &'static str, Option<Value>) {
-        let of_branch = || run(&["pr", "show", "--branch", branch]);
-        let is_fixed = matches!(subject, Subject::Pull(_) | Subject::Target);
-        // Several PRs/MRs can have a branch of this name, forks included, so a known one wins.
-        let found = match pull.map(|pull| run(&["pr", "show", pull])) {
-            None => of_branch(),
-            // A branch may have a later PR/MR that the store does not know yet.
-            Some(Ok(pr)) if !is_fixed && !is_open(&pr) => {
-                let later = of_branch().ok().filter(|other| {
-                    is_open(other) || other["number"].as_u64() > pr["number"].as_u64()
-                });
-                Ok(later.unwrap_or(pr))
-            }
-            Some(shown) => shown,
-        };
+        let found = find_pull(branch, stored, subject);
         // "none" only when the host answered that there is no PR, or no host is configured.
         let missing_pr = match found {
             Err(ErrorKind::NotFound) => "none",

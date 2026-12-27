@@ -107,6 +107,27 @@ fn node(number: u64, extra: &Value) -> String {
     node.to_string()
 }
 
+/// Answers the lookup of the head branch of PR `number` of `o/r`.
+fn gh_head(env: &Env, number: u64, branch: &str, mut fields: Value) {
+    fields["headRefName"] = json!(branch);
+    let pull = github_pull(number, fields);
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "owner=o",
+            "-f",
+            "name=r",
+            "-F",
+            &format!("number={number}"),
+            "-f",
+            "query=OnePull",
+        ],
+        &json!({"data": {"repository": {"pullRequest": pull}}}).to_string(),
+    );
+}
+
 fn gh_view(env: &Env, number: u64, extra: &Value) {
     gh_view_of(env, ("o", "r"), number, extra);
 }
@@ -260,49 +281,66 @@ fn status_shows_the_pr_of_a_target_key() {
 fn status_shows_a_pr_that_the_store_does_not_have() {
     let env = github();
     env.review("full");
-    let merged =
-        json!({"headRefName": "feat", "state": "MERGED", "mergedAt": "2026-10-21T08:00:00Z"});
-    env.respond(
-        &[
-            "api",
-            "graphql",
-            "-f",
-            "owner=o",
-            "-f",
-            "name=r",
-            "-F",
-            "number=9",
-            "-f",
-            "query=OnePull",
-        ],
-        &json!({"data": {"repository": {"pullRequest": github_pull(9, merged)}}}).to_string(),
-    );
+    let merged = json!({"state": "MERGED", "mergedAt": "2026-10-21T08:00:00Z"});
+    gh_head(&env, 9, "feat", merged);
     gh_view(&env, 9, &json!({"state": "MERGED"}));
     gh_list(&env, "feat", &[node(7, &json!({}))]);
     gh_view(&env, 7, &json!({}));
     assert_eq!(status(&env, &["9"])["pr"]["number"], 9);
 }
 
-#[test]
-fn status_shows_the_stored_pr_and_not_the_same_number_of_origin() {
+const UPSTREAM_PR: &str = "https://github.com/up/app/pull/9";
+
+/// The branch `feat` of `o/r`, whose stored PR is `up/app#9` in `state`.
+fn with_upstream_pr(state: &str) -> Env {
     let env = setup("https://github.com/up/app.git");
     let head = env.git(&["rev-parse", "HEAD"]);
+    let head = head.trim();
     login(&env);
-    empty_pr(
-        &env,
-        "up/app",
-        "9",
-        "OPEN",
-        "null",
-        head.trim(),
-        head.trim(),
-    );
+    empty_pr(&env, "up/app", "9", state, "null", head, head);
     status(&env, &["--sync", "--pr", "9"]);
     env.git(&["remote", "set-url", "origin", "https://github.com/o/r.git"]);
-    let stored = json!({"url": "https://github.com/up/app/pull/9"});
+    let stored = json!({"url": UPSTREAM_PR, "state": state});
     gh_view_of(&env, ("up", "app"), 9, &stored);
+    env
+}
+
+#[test]
+fn status_shows_the_stored_pr_and_not_the_same_number_of_origin() {
+    let env = with_upstream_pr("OPEN");
     gh_view(&env, 9, &json!({}));
-    assert_eq!(status(&env, &["9"])["pr"]["url"], stored["url"]);
+    assert_eq!(status(&env, &["9"])["pr"]["url"], UPSTREAM_PR);
+}
+
+#[test]
+fn status_shows_the_pr_of_a_url_and_not_its_number_in_another_repository() {
+    let env = with_upstream_pr("OPEN");
+    let url = "https://github.com/o/r/pull/9";
+    gh_head(&env, 9, "feat", json!({}));
+    gh_view(&env, 9, &json!({"url": url}));
+    assert_eq!(status(&env, &[url])["pr"]["url"], url);
+}
+
+#[test]
+fn status_keeps_the_stored_pr_over_a_closed_one_of_another_repository() {
+    let env = with_upstream_pr("MERGED");
+    let closed = json!({"state": "CLOSED"});
+    gh_list(&env, "feat", &[node(12, &closed)]);
+    gh_view(&env, 12, &closed);
+    assert_eq!(status(&env, &[])["pr"]["url"], UPSTREAM_PR);
+}
+
+#[test]
+fn status_of_a_branch_named_like_a_number_shows_the_pr_of_that_branch() {
+    let env = github();
+    env.git(&["switch", "-q", "-c", "2024"]);
+    env.review("full");
+    // PR 2024 is a fork's, so the number names the branch.
+    gh_head(&env, 2024, "theirs", json!({"isCrossRepository": true}));
+    gh_view(&env, 2024, &json!({"headRefName": "theirs"}));
+    gh_list(&env, "2024", &[node(7, &json!({"headRefName": "2024"}))]);
+    gh_view(&env, 7, &json!({"headRefName": "2024"}));
+    assert_eq!(status(&env, &["2024"])["pr"]["number"], 7);
 }
 
 #[test]
@@ -380,6 +418,29 @@ fn a_url_with_a_port_names_the_repository_of_a_remote_without_one() {
     );
     let url = "https://gitlab.example.org:8443/g/p/-/merge_requests/3";
     assert_eq!(ok(&env, &["view", url])["number"], 3);
+}
+
+#[test]
+fn a_url_with_a_port_follows_the_tracker_that_names_the_port() {
+    let env = setup("git@gitlab.example.org:g/p.git");
+    let tracker = |host: &str, push: &str| {
+        format!(
+            "[[tracker]]\nforge = \"gitlab\"\nhost = \"{host}\"\nrepo = \"g/p\"\npush = \"{push}\"\n"
+        )
+    };
+    env.write_config(
+        &[
+            tracker("gitlab.example.org", "manual"),
+            tracker("gitlab.example.org:8443", "off"),
+        ]
+        .concat(),
+    );
+    let url = "https://gitlab.example.org:8443/g/p/-/merge_requests/3";
+    let message = err(&env, &["close", url]);
+    assert!(
+        message.contains("push is off for gitlab.example.org:8443/g/p"),
+        "{message}"
+    );
 }
 
 #[test]

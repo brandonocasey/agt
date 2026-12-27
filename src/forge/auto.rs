@@ -10,7 +10,7 @@ use std::time::Duration;
 use clap::Args;
 
 use crate::core::clock;
-use crate::core::config::{Config, Kind, Mode, Tracker};
+use crate::core::config::{Config, Kind, Mode, Tracker, tracker_at};
 use crate::core::env;
 use crate::core::error::{Error, ErrorKind, Result, fail};
 use crate::forge::transport;
@@ -59,9 +59,7 @@ impl Policy {
 
     /// Whether reads of the repository `repo` on `host` pull on their own.
     pub fn pulls_automatically(&self, host: &str, repo: &str) -> bool {
-        self.trackers
-            .iter()
-            .find(|tracker| tracker.is_at(host, repo))
+        tracker_at(&self.trackers, host, repo)
             .map_or_else(|| self.config.pull_for(self.kind), |tracker| tracker.pull)
             == Mode::Auto
     }

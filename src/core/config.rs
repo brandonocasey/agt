@@ -277,8 +277,15 @@ impl Tracker {
     }
 
     pub fn is_at(&self, host: &str, repo: &str) -> bool {
-        same_location((&self.host, &self.repo), (host, repo))
+        self.host.eq_ignore_ascii_case(host) && self.repo.eq_ignore_ascii_case(repo)
     }
+}
+
+/// The tracker of the repository that a URL names. A tracker with the port of the URL wins over one
+/// that leaves it out, as the tracker of an SSH remote does.
+pub fn tracker_at<'a>(trackers: &'a [Tracker], host: &str, repo: &str) -> Option<&'a Tracker> {
+    let at = |host: &str| trackers.iter().find(|tracker| tracker.is_at(host, repo));
+    at(host).or_else(|| at(split_port(host).0))
 }
 
 /// Whether two `(host, repo)` pairs name one repository: forges ignore case in both, and a URL
