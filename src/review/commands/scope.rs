@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::core::clock;
+use crate::core::config::same_location;
 use crate::core::error::{Error, Result, fail, usage};
 use crate::core::output::Confirm;
 use crate::core::text::prefix;
@@ -785,33 +786,5 @@ impl Ctx {
                 many.join(", ")
             )),
         }
-    }
-}
-
-/// Whether two `(host, repo)` pairs name one repository: forges ignore case in both, and a URL
-/// may carry a port the remote leaves out.
-pub(super) fn same_location(a: (&str, &str), b: (&str, &str)) -> bool {
-    let host = |host: &str| host.split(':').next().unwrap_or(host).to_ascii_lowercase();
-    host(a.0) == host(b.0) && a.1.eq_ignore_ascii_case(b.1)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::same_location;
-
-    #[test]
-    fn locations_match_without_case_or_port() {
-        assert!(same_location(
-            ("github.com", "Acme/App"),
-            ("github.com", "acme/app")
-        ));
-        assert!(same_location(
-            ("gitlab.example.com:8443", "g/p"),
-            ("gitlab.example.com", "g/p")
-        ));
-        assert!(!same_location(
-            ("github.com", "acme/app"),
-            ("github.com", "acme/other")
-        ));
     }
 }

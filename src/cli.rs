@@ -230,7 +230,7 @@ fn dispatch(command: Command) -> Result<Output> {
             let selection = args.selection.clone();
             Ok(status::with_forge(
                 review::commands::run_status(*args)?,
-                subject,
+                &subject,
                 selection,
             ))
         }

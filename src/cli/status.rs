@@ -14,11 +14,13 @@ use crate::review::cli::{Selection, StatusCli};
 use crate::review::commands::stored_pull_url;
 
 /// What the command line asks a report about.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub enum Subject {
     CurrentBranch,
-    /// A PR/MR or a stored target, by its number, URL or key.
-    Stored,
+    /// A PR/MR, by number or URL.
+    Pull(String),
+    /// A stored target, by key.
+    Target,
     /// Another branch or worktree, a range, or every PR/MR.
     Other,
 }
@@ -26,21 +28,29 @@ pub enum Subject {
 impl Subject {
     pub fn of(args: &StatusCli) -> Self {
         let report = &args.status.report;
-        let name = report.name.as_deref();
-        if args.selection.target.is_some() || name.is_some_and(|name| parse_pr(name).is_ok()) {
-            Self::Stored
-        } else if name.is_none() && !report.all && args.selection.range.is_none() {
-            Self::CurrentBranch
-        } else {
-            Self::Other
+        match &report.name {
+            _ if args.selection.target.is_some() => Self::Target,
+            Some(name) if parse_pr(name).is_ok() => Self::Pull(name.clone()),
+            None if !report.all && args.selection.range.is_none() => Self::CurrentBranch,
+            _ => Self::Other,
         }
+    }
+
+    /// The PR/MR to show with a report that stores `review`; `None` for the one of its branch.
+    fn pull(&self, review: &Value) -> Option<String> {
+        if let Self::Pull(name) = self
+            && parse_pr(name).is_ok_and(|named| review["number"] != named.number)
+        {
+            return Some(name.clone());
+        }
+        review["url"].as_str().map(str::to_owned)
     }
 }
 
 /// `output` with `pr`, `ci`, `pushed` and `landable` added when it reports one branch. A field
 /// is null when it cannot be read: offline, without a tracker, or with no PR/MR for the branch.
 /// A text report names no branch, so it gets the lines only when it is about the current one.
-pub fn with_forge(output: Output, subject: Subject, selection: Selection) -> Output {
+pub fn with_forge(output: Output, subject: &Subject, selection: Selection) -> Output {
     match output {
         Output::Json(Value::Object(mut report)) => {
             let Some(branch) = report
@@ -50,12 +60,12 @@ pub fn with_forge(output: Output, subject: Subject, selection: Selection) -> Out
             else {
                 return Output::Json(Value::Object(report));
             };
-            let stored = report["review"]["url"].as_str().map(str::to_owned);
-            report.extend(Forge::read(&branch, stored.as_deref(), subject).fields());
+            let pull = report.get("review").and_then(|review| subject.pull(review));
+            report.extend(Forge::read(&branch, pull.as_deref(), subject).fields());
             Output::Json(Value::Object(report))
         }
         Output::Text(mut text) => {
-            if subject == Subject::CurrentBranch
+            if *subject == Subject::CurrentBranch
                 && let Some(branch) = current_branch()
             {
                 let stored = stored_pull_url(selection).ok().flatten();
@@ -90,8 +100,8 @@ struct Forge {
 }
 
 impl Forge {
-    /// `stored` is the URL of the PR/MR that the reported target has in the store.
-    fn read(branch: &str, stored: Option<&str>, subject: Subject) -> Self {
+    /// `pull` is the PR/MR of the report, by number or URL; without one it is the branch's.
+    fn read(branch: &str, pull: Option<&str>, subject: &Subject) -> Self {
         // `landable` needs no host; the rest do.
         let online = !Offline::current().is_set();
         let checks = if online {
@@ -103,7 +113,7 @@ impl Forge {
         let ((pr, missing_pr, ci), reports) = std::thread::scope(|scope| {
             let pull = scope.spawn(|| {
                 if online {
-                    Self::read_pull(branch, stored, subject)
+                    Self::read_pull(branch, pull, subject)
                 } else {
                     (None, "-", None)
                 }
@@ -127,18 +137,22 @@ impl Forge {
     /// The PR of the report, what the text report prints without one, and its CI state.
     fn read_pull(
         branch: &str,
-        stored: Option<&str>,
-        subject: Subject,
+        pull: Option<&str>,
+        subject: &Subject,
     ) -> (Option<Value>, &'static str, Option<Value>) {
         let of_branch = || run(&["pr", "show", "--branch", branch]);
-        // Several PRs/MRs can have a branch of this name, forks included, so the stored one wins.
-        let found = match stored.map(|url| run(&["pr", "show", url])) {
+        let is_fixed = matches!(subject, Subject::Pull(_) | Subject::Target);
+        // Several PRs/MRs can have a branch of this name, forks included, so a known one wins.
+        let found = match pull.map(|pull| run(&["pr", "show", pull])) {
             None => of_branch(),
-            // A branch may have a new PR/MR that the store does not know yet.
-            Some(Ok(pr)) if subject != Subject::Stored && !is_open(&pr) => {
-                Ok(of_branch().ok().filter(is_open).unwrap_or(pr))
+            // A branch may have a later PR/MR that the store does not know yet.
+            Some(Ok(pr)) if !is_fixed && !is_open(&pr) => {
+                let later = of_branch().ok().filter(|other| {
+                    is_open(other) || other["number"].as_u64() > pr["number"].as_u64()
+                });
+                Ok(later.unwrap_or(pr))
             }
-            Some(pr) => pr,
+            Some(shown) => shown,
         };
         // "none" only when the host answered that there is no PR, or no host is configured.
         let missing_pr = match found {

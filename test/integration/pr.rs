@@ -10,7 +10,7 @@ use crate::status::status;
 use crate::support::forge::argv::{tea_bodyless, tea_get, tea_get_as, tea_write};
 use crate::support::forge::forgejo;
 use crate::support::forge::github::{empty_pr, login};
-use crate::support::forge::pull::overlay;
+use crate::support::forge::pull::{github_pull, overlay};
 use crate::support::{Env, OutputText, strs};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -108,6 +108,10 @@ fn node(number: u64, extra: &Value) -> String {
 }
 
 fn gh_view(env: &Env, number: u64, extra: &Value) {
+    gh_view_of(env, ("o", "r"), number, extra);
+}
+
+fn gh_view_of(env: &Env, (owner, name): (&str, &str), number: u64, extra: &Value) {
     let reply = format!(
         r#"{{"data":{{"repository":{{"pullRequest":{}}}}}}}"#,
         node(number, extra)
@@ -119,9 +123,9 @@ fn gh_view(env: &Env, number: u64, extra: &Value) {
             "-f",
             "query=PrView",
             "-f",
-            "owner=o",
+            &format!("owner={owner}"),
             "-f",
-            "name=r",
+            &format!("name={name}"),
             "-F",
             &format!("number={number}"),
         ],
@@ -253,6 +257,67 @@ fn status_shows_the_pr_of_a_target_key() {
 }
 
 #[test]
+fn status_shows_a_pr_that_the_store_does_not_have() {
+    let env = github();
+    env.review("full");
+    let merged =
+        json!({"headRefName": "feat", "state": "MERGED", "mergedAt": "2026-10-21T08:00:00Z"});
+    env.respond(
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "owner=o",
+            "-f",
+            "name=r",
+            "-F",
+            "number=9",
+            "-f",
+            "query=OnePull",
+        ],
+        &json!({"data": {"repository": {"pullRequest": github_pull(9, merged)}}}).to_string(),
+    );
+    gh_view(&env, 9, &json!({"state": "MERGED"}));
+    gh_list(&env, "feat", &[node(7, &json!({}))]);
+    gh_view(&env, 7, &json!({}));
+    assert_eq!(status(&env, &["9"])["pr"]["number"], 9);
+}
+
+#[test]
+fn status_shows_the_stored_pr_and_not_the_same_number_of_origin() {
+    let env = setup("https://github.com/up/app.git");
+    let head = env.git(&["rev-parse", "HEAD"]);
+    login(&env);
+    empty_pr(
+        &env,
+        "up/app",
+        "9",
+        "OPEN",
+        "null",
+        head.trim(),
+        head.trim(),
+    );
+    status(&env, &["--sync", "--pr", "9"]);
+    env.git(&["remote", "set-url", "origin", "https://github.com/o/r.git"]);
+    let stored = json!({"url": "https://github.com/up/app/pull/9"});
+    gh_view_of(&env, ("up", "app"), 9, &stored);
+    gh_view(&env, 9, &json!({}));
+    assert_eq!(status(&env, &["9"])["pr"]["url"], stored["url"]);
+}
+
+#[test]
+fn status_shows_a_stored_pr_whose_url_has_other_capitals() {
+    let env = setup("https://github.com/O/R.git");
+    let head = env.git(&["rev-parse", "HEAD"]);
+    login(&env);
+    empty_pr(&env, "O/R", "9", "OPEN", "null", head.trim(), head.trim());
+    status(&env, &["--sync", "--pr", "9"]);
+    env.git(&["remote", "set-url", "origin", "https://github.com/o/r.git"]);
+    gh_view(&env, 9, &json!({}));
+    assert_eq!(status(&env, &[])["pr"]["number"], 9);
+}
+
+#[test]
 fn status_text_shows_the_stored_pr_of_the_branch() {
     let env = with_fork_pr("OPEN");
     status(&env, &["--sync", "--pr", "9"]);
@@ -268,6 +333,15 @@ fn status_text_shows_the_stored_pr_of_the_branch() {
 #[test]
 fn status_of_a_branch_shows_its_open_pr_after_the_stored_one_merged() {
     assert_eq!(pr_shown("MERGED", &["--sync", "--pr", "9"]), 7);
+}
+
+#[test]
+fn status_of_a_branch_shows_its_newer_pr_after_the_stored_one_closed() {
+    let env = with_fork_pr("CLOSED");
+    let merged = json!({"state": "MERGED"});
+    gh_list(&env, "feat", &[node(12, &merged)]);
+    gh_view(&env, 12, &merged);
+    assert_eq!(status(&env, &["--sync", "--pr", "9"])["pr"]["number"], 12);
 }
 
 #[test]
@@ -292,6 +366,20 @@ fn an_origin_only_the_login_identifies_wins_over_a_known_host_remote() {
     gh_list(&env, "feat", &[node(7, &json!({}))]);
     gh_view(&env, 7, &json!({}));
     assert_eq!(ok(&env, &["view"])["number"], 7);
+}
+
+#[test]
+fn a_url_with_a_port_names_the_repository_of_a_remote_without_one() {
+    let env = setup("git@gitlab.example.org:g/p.git");
+    env.write_config(
+        "[[tracker]]\nforge = \"gitlab\"\nhost = \"gitlab.example.org\"\nrepo = \"g/p\"\n",
+    );
+    env.respond(
+        &["api", "-X", "GET", "projects/g%2Fp/merge_requests/3"],
+        &gl_mr(&json!({"merge_when_pipeline_succeeds": false})),
+    );
+    let url = "https://gitlab.example.org:8443/g/p/-/merge_requests/3";
+    assert_eq!(ok(&env, &["view", url])["number"], 3);
 }
 
 #[test]
@@ -2012,6 +2100,15 @@ fn a_fork_uses_origin_and_remote_switches_to_upstream() {
         ok(&env, &["view", "https://github.com/o/r/pull/7"])["url"],
         "https://github.com/o/r/pull/7"
     );
+}
+
+#[test]
+fn a_url_of_another_repository_is_refused_for_the_named_remote() {
+    let env = fork();
+    gh_view_in(&env, "o", 7);
+    let url = "https://github.com/me/r/pull/7";
+    let message = err(&env, &["--remote", "upstream", "view", url]);
+    assert!(message.contains("not in this repository"), "{message}");
 }
 
 #[test]

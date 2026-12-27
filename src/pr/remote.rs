@@ -4,7 +4,7 @@
 use serde_json::json;
 
 use super::provider::At;
-use crate::core::config::{Config, Kind};
+use crate::core::config::{Config, Kind, same_location};
 use crate::core::error::{Result, fail, usage};
 use crate::forge::auto::pr_write_allowed;
 use crate::forge::landed::Source;
@@ -47,7 +47,7 @@ impl Remote {
             number, location, ..
         } = parse_pr(text)?;
         if let Some((host, repo)) = location
-            && (host != self.origin.host || repo != self.origin.repo)
+            && !same_location((&host, &repo), (&self.origin.host, &self.origin.repo))
         {
             return fail(format!(
                 "{text} is not in this repository ({}/{})",

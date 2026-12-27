@@ -782,9 +782,10 @@ fix commit. New JSON keys: `opened_at`, `untested_commits`, `tested_head` and
 `agt status` also shows what the host says about the branch.
 Its JSON adds `pr`, `ci`, `pushed` and `landable`.
 `pr` has the fields of `agt pr show`.
-It is the PR/MR stored with the target, else the one of the branch.
-A stored PR/MR that is no longer open gives way to an open one of the branch.
-It does not when you name it by number, URL or `--target`.
+It is the PR/MR that you name by number or URL.
+Else it is the one stored with the target, or the one of the branch.
+A branch whose stored PR/MR is closed or merged shows its open or newer one.
+`--target` always shows the stored one.
 `ci` has the `status` and `reason` of the PR/MR's checks, as `ci wait` reads them.
 
 `pushed` and `landable` are checks of `agt branch check`, with `status` and `report` or `error`.
