@@ -986,9 +986,8 @@ repository.
 
 Every later `agt review` and `agt qa` command takes `store.flags`. Run those commands in a checkout
 of the head. Elsewhere they use the local branch, which can be at another commit. Without flags they
-use the branch that is checked out. A detached `HEAD` has no flags for uncommitted work, so a review
-of that work cannot be recorded. For a self-hosted GitLab, those commands may also need
-`GITLAB_HOST`.
+use the branch that is checked out. A detached `HEAD` has no flags for uncommitted work. A review of
+that work cannot be recorded. For a self-hosted GitLab, those commands may also need `GITLAB_HOST`.
 
 `outcome` is one of:
 
