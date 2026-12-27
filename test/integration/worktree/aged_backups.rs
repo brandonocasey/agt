@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{Fixture, legacy_backup, wgit};
-use crate::support::{OutputText, backup_path, replace_backup_entry, unix_now};
+use crate::support::{Env, OutputText, backup_path, replace_backup_entry, unix_now};
 
 const DAY: i64 = 24 * 3600;
 
@@ -200,21 +200,23 @@ fn an_older_directory_backup_goes_with_its_ref() {
 
 #[test]
 fn a_clean_backup_with_an_executable_and_a_symlink_goes() {
-    let f = Fixture::new();
-    fs::write(f.wt.join("run.sh"), "#!/bin/sh\n").unwrap();
-    fs::set_permissions(f.wt.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
-    symlink("a.txt", f.wt.join("link")).unwrap();
-    wgit(&f.env, &f.wt, &["add", "-A"]);
-    wgit(&f.env, &f.wt, &["commit", "-q", "-m", "more"]);
-    let id = archived(&f);
-    f.env.git(&["merge", "-q", "feat"]);
-    let done = cleanup(&f, 31, &["--only", "worktree-backups", "--yes"]);
-    assert_eq!(
-        done["worktree_backups"]["removed"][0]["id"],
-        json!(id),
-        "{done}"
-    );
-    assert!(!backup_path(&f.env, &id).exists());
+    for env in [Env::new(), Env::sha256()] {
+        let f = Fixture::with(env);
+        fs::write(f.wt.join("run.sh"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(f.wt.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("a.txt", f.wt.join("link")).unwrap();
+        wgit(&f.env, &f.wt, &["add", "-A"]);
+        wgit(&f.env, &f.wt, &["commit", "-q", "-m", "more"]);
+        let id = archived(&f);
+        f.env.git(&["merge", "-q", "feat"]);
+        let done = cleanup(&f, 31, &["--only", "worktree-backups", "--yes"]);
+        assert_eq!(
+            done["worktree_backups"]["removed"][0]["id"],
+            json!(id),
+            "{done}"
+        );
+        assert!(!backup_path(&f.env, &id).exists());
+    }
 }
 
 #[test]

@@ -12,7 +12,7 @@ name = "integration"
 path = "test/integration/main.rs"
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 clap = { version = "4.5.51", features = ["derive"] }
 clap_complete = "4.5.51"
 flate2 = "1.1.11"
@@ -22,7 +22,7 @@ regex = "1.13.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.145", features = ["preserve_order", "float_roundtrip"] }
 sha1_smol = "1.0.1"
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.23.0"
 thiserror = "2.0.17"
@@ -30,7 +30,7 @@ toml = "1.1.8"
 
 [dev-dependencies]
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
-syn = { version = "2.0.119", features = ["full", "visit"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
 
 # Lint policy lives in the manifest so a bare `cargo clippy` and rust-analyzer
 # enforce what `mise run clippy` does; the task adds `-D warnings`.

@@ -754,9 +754,7 @@ fn range_repair_clears_fix_commits_on_the_branch() {
 
 #[test]
 fn sha256_repository_reviews_and_tracks_commits() {
-    let env = Env::new();
-    std::fs::remove_dir_all(env.repo.join(".git")).unwrap();
-    env.git(&["init", "-q", "--object-format=sha256", "-b", "main"]);
+    let env = Env::sha256();
     env.write("a.txt", &numbered(10, &[]));
     let main = env.commit_all("base");
     assert_eq!(main.len(), 64, "a SHA-256 repository");

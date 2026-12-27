@@ -102,6 +102,14 @@ impl Env {
         env
     }
 
+    /// Like [`Env::new`], with SHA-256 object ids in the repository.
+    pub fn sha256() -> Self {
+        let env = Self::new();
+        std::fs::remove_dir_all(env.repo.join(".git")).unwrap();
+        env.git(&["init", "-q", "--object-format=sha256", "-b", "main"]);
+        env
+    }
+
     /// Every command of this environment runs with `AGT_OFFLINE=1`, so reads stay local.
     pub fn offline(mut self) -> Self {
         self.offline = true;
