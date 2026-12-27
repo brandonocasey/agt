@@ -2489,8 +2489,9 @@ Prices are built in (`src/sessions/model-prices.json`). An optional prices file 
 each model it lists. It is `$XDG_CONFIG_HOME/agt/model-prices.json`, or the file `AGT_PRICES` names.
 
 A model is looked up in the file first, so `claude-sonnet-4` there beats the built-in
-`claude-sonnet-4-6`. The built-in table is used only when the file has no match. Models in neither
-source are reported as unpriced.
+`claude-sonnet-4-6`. The built-in table is used only when the file has no match. A built-in name also
+covers dated names, such as `claude-opus-5-6-20260101`. It does not cover another version. Models in
+neither source are reported as unpriced.
 
 The file is read once per report. A missing default file is fine. A missing `AGT_PRICES` file is an
 error. So is an unreadable or invalid file.

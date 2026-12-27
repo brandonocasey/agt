@@ -82,6 +82,12 @@ fn models_of(raw: &str) -> std::result::Result<Map<String, Value>, String> {
     }
 }
 
+/// Whether the rest of a model's name starts with a version such as `-6`. A date has more digits.
+fn adds_version(rest: &str) -> bool {
+    let number = rest.split('-').nth(1).unwrap_or_default();
+    (1..=2).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn rate(rates: &Value, key: &str) -> f64 {
     get(rates, key).as_f64().unwrap_or_default()
 }
@@ -108,8 +114,8 @@ impl Prices {
         Ok(Self { user, built_in })
     }
 
-    /// The rates of the longest name in `models` that equals `model` or prefixes it before a `-`.
-    fn longest<'a>(models: &'a Map<String, Value>, model: &str) -> Option<&'a Value> {
+    /// The entry with the longest name that equals `model` or prefixes it before a `-`.
+    fn longest<'a>(models: &'a Map<String, Value>, model: &str) -> Option<(&'a String, &'a Value)> {
         let mut best: Option<(&String, &Value)> = None;
         for (name, rates) in models {
             let fits = model == name
@@ -120,13 +126,17 @@ impl Prices {
                 best = Some((name, rates));
             }
         }
-        best.map(|(_, rates)| rates)
+        best
     }
 
     /// Uses the user's rates for `model` when a key matches, else the built-in ones.
     /// A user key for a model family beats a more specific built-in key.
     fn rates(&self, model: &str) -> Option<&Value> {
-        Self::longest(&self.user, model).or_else(|| Self::longest(&self.built_in, model))
+        if let Some((_, rates)) = Self::longest(&self.user, model) {
+            return Some(rates);
+        }
+        let (name, rates) = Self::longest(&self.built_in, model)?;
+        (!adds_version(&model[name.len()..])).then_some(rates)
     }
 
     /// USD parts for one response, or `None` for a model neither table prices.
@@ -187,5 +197,23 @@ mod tests {
         let parts = prices.usd("claude-opus-4-8-20260101", &usage).unwrap();
         assert!((parts.input - 5.0).abs() < 1e-9);
         assert!(prices.usd("no-such-model", &usage).is_none());
+    }
+
+    #[test]
+    fn a_built_in_price_covers_dates_but_no_other_version() {
+        let prices = Prices {
+            user: Map::new(),
+            built_in: models_of(r#"{"models": {"claude-opus-5": {"input": 5}}}"#).unwrap(),
+        };
+        let usage = serde_json::json!({"input_tokens": 1_000_000});
+        for (model, priced) in [
+            ("claude-opus-5", true),
+            ("claude-opus-5-20260101", true),
+            ("claude-opus-5-2026-01-01", true),
+            ("claude-opus-5-6", false),
+            ("claude-opus-5-10-20260101", false),
+        ] {
+            assert_eq!(prices.usd(model, &usage).is_some(), priced, "{model}");
+        }
     }
 }
