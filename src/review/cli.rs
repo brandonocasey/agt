@@ -71,8 +71,9 @@ pub enum Command {
     /// One JSON result: `outcome` (`ready`, `empty` or `skip`), the store flags, the range, a
     /// matching worktree, reviews and open threads, PR/MR facts, CI jobs, linked issues,
     /// changed paths, rule files and the packet. A fact that cannot be read is listed in
-    /// `unknown`. It fetches commits, syncs the PR/MR into the local store and writes the
-    /// packet. It never posts, creates a worktree or runs checks.
+    /// `unknown`. It fetches commits and syncs the PR/MR into the local store. With
+    /// `--packet-dir` it writes the packet of a `ready` review. It never posts, creates a
+    /// worktree or runs checks.
     Setup(SetupArgs),
     /// List threads and killed findings.
     List(ListArgs),

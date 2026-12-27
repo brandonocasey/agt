@@ -952,10 +952,10 @@ functions, and why.
 ### Review setup
 
 `agt review setup [<target>] [--packet-dir <dir>] [--skip-reviewed]` prints one JSON result with
-what a review needs to start. It fetches commits, imports a PR/MR into the local review store as
-`review sync --pr` does, and writes the packet. It never posts, creates a worktree or runs checks,
-and it leaves branches, tags, `HEAD`, the index and the work tree as they are. `--target`,
-`--range` and `--default-branch` are refused.
+what a review needs to start. It fetches commits, and imports a PR/MR into the local review store as
+`review sync --pr` does. With `--packet-dir` it also writes the packet of a `ready` review. It never
+posts, creates a worktree or runs checks. It leaves branches, tags, `HEAD`, the index and the work
+tree as they are. `--target`, `--range` and `--default-branch` are refused.
 
 ```sh
 agt review setup 12 --packet-dir /tmp/review --skip-reviewed
@@ -965,18 +965,24 @@ agt review setup                     # the work tree when it is dirty, else the 
 
 | Target | Range | `store.flags` |
 |---|---|---|
-| PR/MR number or URL | Merge base of its own base and head | `--target <key>`, and `--default-branch <base>` when the default branch gives another base |
+| PR/MR number or URL | Merge base of its own base and head | `--target <key>`, and `--default-branch <base>` when the default branch or the stored base gives another one |
 | Branch | Merge base of the branch and the newest default branch | None. `--range` for the default branch, or for the head of a detached checkout |
-| Commit | Its first parent to it | `--range <sha>` |
+| Commit, `HEAD` included | Its first parent to it | `--range <sha>` |
 | `<a>..<b>` | `a` to `b` | `--range <a>..<b>` |
-| Work tree | `HEAD` to the work tree (`range.head` is null) | None. `--range <sha>` when `HEAD` is detached |
+| Work tree | `HEAD` to the work tree (`range.head` is null) | None |
 
 A local branch is used as it is. A branch that only a remote has, or one named as
 `<remote>/<branch>`, is fetched. A branch whose head is the head of your own open PR/MR becomes that
 PR/MR.
 
-Every later `agt review` and `agt qa` command takes `store.flags`. For a self-hosted GitLab, those
-commands may also need `GITLAB_HOST`.
+Without a target, the work tree is used when it holds a change that a commit would record. A file
+that only a submodule's own work tree has does not count. A packet does, so use a `<dir>` that git
+ignores or one outside the repository.
+
+Every later `agt review` and `agt qa` command takes `store.flags`. When they are empty, run those
+commands in a checkout of the reviewed branch: they use the branch that is checked out. A detached
+`HEAD` has none, so a review of its uncommitted work cannot be recorded. For a self-hosted GitLab,
+those commands may also need `GITLAB_HOST`.
 
 `outcome` is one of:
 

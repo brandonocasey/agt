@@ -22,6 +22,13 @@ pub fn import_pull(url: &str) -> Result<Value> {
     super::sync::sync(&ctx, Some(url), None)
 }
 
+/// The base that the target `key` stores. Commands measure from it without `--default-branch`.
+pub fn stored_base(key: &str) -> Result<Option<String>> {
+    let ctx = Ctx::new(Selection::default(), true, true, false)?;
+    let target = ctx.store.load(&ctx.dir, key)?;
+    Ok(target.and_then(|target| target.default_branch))
+}
+
 /// The stored target `review setup` reads, and the commits it judges.
 pub struct SetupScope {
     pub selection: Selection,

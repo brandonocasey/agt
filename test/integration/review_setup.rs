@@ -254,6 +254,12 @@ fn facts(result: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// The flags that later commands take.
+fn store_flags(result: &Value) -> Vec<&str> {
+    let flags = result["store"]["flags"].as_array().unwrap();
+    flags.iter().map(|flag| flag.as_str().unwrap()).collect()
+}
+
 fn paths(result: &Value) -> Vec<&str> {
     result["changed"]["files"]
         .as_array()
@@ -404,14 +410,43 @@ fn a_stacked_pull_does_not_count_its_parents_commits() {
         json!(["--target", "gh-9", "--default-branch", parent])
     );
     // The flags give later commands the same commits.
-    let flags: Vec<&str> = result["store"]["flags"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|flag| flag.as_str().unwrap())
-        .collect();
-    let status = host.env.run(&[&["status"], flags.as_slice()].concat());
+    let status = host
+        .env
+        .run(&[&["status"], store_flags(&result).as_slice()].concat());
     assert_eq!(status["unreviewed_commits"], json!([head]));
+}
+
+#[test]
+fn a_pull_that_leaves_its_stack_leaves_the_stored_base_too() {
+    let host = host();
+    let parent = host.pull_branch(8, "parent", "main");
+    let head = host.pull_branch(9, "feat", "parent");
+    let mut pull = Pull::new(9, &head, &parent);
+    pull.base_branch = "parent";
+    pull.serve(&host.env, &[]);
+    let stacked = host.setup(&["9"]);
+    // This stores the base that the flags name.
+    start_pass(&host.env, REVIEWERS, &store_flags(&stacked));
+
+    // The parent lands as one new commit, and the PR moves onto it.
+    host.git(&["switch", "-q", "main"]);
+    let landed = host.commit("src/8.txt", "one\ntwo\n");
+    host.push("refs/heads/main");
+    host.git(&["rebase", "-q", "--onto", "main", "parent", "feat"]);
+    let moved = host.git(&["rev-parse", "HEAD"]);
+    host.push("refs/heads/feat");
+    host.push("refs/pull/9/head");
+    host.env.git(&["fetch", "-q", "origin"]);
+    Pull::new(9, &moved, &landed).serve(&host.env, &[]);
+
+    let result = host.setup(&["9"]);
+
+    assert_eq!(result["range"], json!({"base": landed, "head": moved}));
+    let status = host
+        .env
+        .run(&[&["status"], store_flags(&result).as_slice()].concat());
+    assert_eq!(status["base"], landed.as_str(), "{result}");
+    assert_eq!(status["unreviewed_commits"], json!([moved]));
 }
 
 #[test]
@@ -546,6 +581,14 @@ fn a_commit_and_a_range_give_their_ends_and_the_pulls_they_end() {
     assert_eq!(result["store"]["flags"], json!(["--range", range]));
     assert_eq!(result["writing_prs"], json!([]));
     assert_eq!(paths(&result), ["src/9.txt"]);
+
+    // HEAD is a commit, also where the remote has a HEAD of its own.
+    host.env.git(&["remote", "set-head", "origin", "main"]);
+    for name in ["HEAD", "origin/HEAD"] {
+        let result = host.setup(&[name]);
+        assert_eq!(result["target"]["kind"], "range", "{result}");
+        assert_eq!(result["range"]["head"], base.as_str());
+    }
 }
 
 /// Branch `feat` with one commit in a repository with no remote.
@@ -590,9 +633,75 @@ fn without_a_target_a_dirty_tree_is_the_target_else_the_branch() {
     assert_eq!(reviewed["reviews"]["reviewed"], true, "{reviewed}");
     assert_eq!(reviewed["reviews"]["reviews_at_head"], 1);
 
+    // A detached HEAD has no branch to record uncommitted work with.
     env.git(&["switch", "-q", "--detach"]);
     let detached = env.run(&["setup"]);
-    assert_eq!(detached["store"]["flags"], json!(["--range", head]));
+    assert_eq!(detached["store"]["flags"], json!([]));
+    assert_eq!(detached["reviews"], Value::Null);
+    assert_eq!(facts(&detached), ["reviews"]);
+}
+
+#[test]
+fn a_tree_with_no_change_to_commit_leaves_the_branch_as_the_target() {
+    let env = local();
+    // The packet of the first run is an untracked file for the second.
+    for _ in 0..2 {
+        let result = env.run(&["setup", "--packet-dir", "packets"]);
+        assert_eq!(result["target"]["kind"], "branch", "{result}");
+        assert_eq!(result["outcome"], "ready");
+    }
+    fs::remove_dir_all(env.repo.join("packets")).unwrap();
+
+    let library = env.path("library");
+    let library = library.to_str().unwrap();
+    env.git(&["clone", "-q", env.repo.to_str().unwrap(), library]);
+    let allow_files = ["-c", "protocol.file.allow=always"];
+    env.git(
+        &[
+            &allow_files[..],
+            &["submodule", "--quiet", "add", library, "lib"],
+        ]
+        .concat(),
+    );
+    env.commit_all("add library");
+    // `git status` lists the submodule, but no commit here would hold this file.
+    env.write("lib/notes.txt", "n\n");
+    let result = env.run(&["setup"]);
+    assert_eq!(result["target"]["kind"], "branch", "{result}");
+    assert_eq!(result["outcome"], "ready");
+}
+
+#[test]
+fn rules_list_the_files_above_a_change_and_every_template() {
+    let env = local();
+    for path in [
+        ".github/PULL_REQUEST_TEMPLATE/one.md",
+        "CONTRIBUTING.md",
+        "PULL_REQUEST_TEMPLATE/two.md",
+        "docs/PULL_REQUEST_TEMPLATE/three.md",
+        "new/REVIEW.md",
+        "old/AGENTS.md",
+        "unchanged/AGENTS.md",
+    ] {
+        env.write(path, "Rule.\n");
+    }
+    env.write("old/code.txt", "one\ntwo\nthree\n");
+    env.commit_all("rules");
+    env.git(&["mv", "old/code.txt", "new/code.txt"]);
+    env.commit_all("move");
+
+    // The rules of both ends of a rename apply.
+    assert_eq!(
+        env.run(&["setup", "HEAD"])["rules"],
+        json!([
+            ".github/PULL_REQUEST_TEMPLATE/one.md",
+            "CONTRIBUTING.md",
+            "PULL_REQUEST_TEMPLATE/two.md",
+            "docs/PULL_REQUEST_TEMPLATE/three.md",
+            "new/REVIEW.md",
+            "old/AGENTS.md",
+        ])
+    );
 }
 
 #[test]
@@ -748,6 +857,7 @@ fn skip_needs_every_one_of_its_conditions() {
 fn an_unreviewed_commit_prevents_skip() {
     let (host, mut pull) = synced();
     review(&host, &pull);
+    let reviewed = pull.head.clone();
     // A commit and its revert keep the reviewed tree, so a commit is still unreviewed.
     let added = host.commit("undone.txt", "undone\n");
     host.git(&["revert", "--no-edit", "HEAD"]);
@@ -759,6 +869,7 @@ fn an_unreviewed_commit_prevents_skip() {
 
     assert_eq!(result["reviews"]["reviewed"], true, "{result}");
     assert_eq!(result["reviews"]["unreviewed_commits"], json!([added]));
+    assert_eq!(result["store"]["review_from"], reviewed.as_str());
     assert_eq!(result["outcome"], "ready");
 }
 
@@ -846,14 +957,15 @@ fn reads_that_do_not_depend_on_each_other_run_at_the_same_time() {
 #[test]
 fn a_target_that_names_no_change_is_an_error() {
     let env = local();
-    let refused: [(&[&str], &str); 3] = [
-        (&["setup", "nowhere"], "nowhere"),
-        (&["setup", "main...feat"], "symmetric"),
-        (&["setup", "--range", "main..feat"], "as an argument"),
+    let refused: [(&[&str], i32, &str); 4] = [
+        (&["setup", "nowhere"], 6, "nowhere"),
+        (&["setup", "main..nowhere"], 6, "nowhere"),
+        (&["setup", "main...feat"], 2, "symmetric"),
+        (&["setup", "--range", "main..feat"], 2, "as an argument"),
     ];
-    for (args, reason) in refused {
+    for (args, code, reason) in refused {
         let output = env.agt(&env.repo).args(args).output().unwrap();
-        assert!(!output.status.success(), "{args:?}");
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
         let stderr = output.stderr_text();
         assert!(stderr.contains(reason), "{stderr}");
     }
@@ -1049,33 +1161,4 @@ fn a_default_or_detached_branch_names_its_range() {
         env.run(&["setup", "feat"])["store"]["flags"],
         json!(["--range", format!("{main}..{head}")])
     );
-}
-
-#[test]
-fn review_status_runs_once() {
-    let env = local();
-    let log = env.path("git-calls.log");
-    let path = env.git_wrapper(
-        "counting-bin",
-        &format!("echo \"$*\" >> '{}'\n", log.display()),
-    );
-    // Only `status` lists the commits of the range with their trees and parents.
-    let listings = |args: &[&str]| {
-        let _ = fs::remove_file(&log);
-        let output = env
-            .bin(&env.repo)
-            .env("PATH", &path)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", output.stderr_text());
-        let calls = fs::read_to_string(&log).unwrap();
-        calls
-            .lines()
-            .filter(|call| call.contains("log --reverse --format=%H%x00%T%x00%P"))
-            .count()
-    };
-    let by_status = listings(&["review", "status"]);
-    assert!(by_status > 0);
-    assert_eq!(listings(&["review", "setup"]), by_status);
 }

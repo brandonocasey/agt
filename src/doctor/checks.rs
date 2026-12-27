@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::core::config::{self, Config};
 use crate::core::harness;
 use crate::core::local;
-use crate::core::parallel::parallel;
+use crate::core::parallel::{join, parallel};
 use crate::forge::auto::Offline;
 use crate::forge::transport::{Cli, TEA_LOGINS_LIST, parse_tea_logins, tea_login_for};
 use crate::forge::{hosts, service};
@@ -79,12 +79,6 @@ pub fn all() -> Vec<Row> {
     }
     rows.extend(repository_rows.into_iter().flatten());
     rows
-}
-
-fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
-    handle
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 fn numbers(text: &str) -> Option<Vec<u64>> {

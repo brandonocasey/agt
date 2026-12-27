@@ -71,6 +71,13 @@ pub struct Change {
     split: bool,
 }
 
+impl Change {
+    /// Its path, then the source path of a rename.
+    pub fn paths(&self) -> impl Iterator<Item = &[u8]> {
+        std::iter::once(self.path.as_slice()).chain(self.old_path.as_deref())
+    }
+}
+
 /// The unchanged lines a patch shows around each change.
 #[derive(Clone, Copy)]
 pub enum Context {

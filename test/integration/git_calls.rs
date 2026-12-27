@@ -85,6 +85,21 @@ fn qa_list_starts_at_most_ten_git_processes() {
 }
 
 #[test]
+fn review_setup_reads_the_review_status_once() {
+    // Only the review status lists the commits of the range with their trees and parents.
+    let listings = |args: &[&str]| {
+        let calls = git_calls(args);
+        calls
+            .iter()
+            .filter(|call| call.contains("%H%x00%T%x00%P"))
+            .count()
+    };
+    let once = listings(&["review", "status"]);
+    assert!(once > 0);
+    assert_eq!(listings(&["--offline", "review", "setup"]), once);
+}
+
+#[test]
 fn a_detached_head_is_read_in_one_git_call() {
     // `qa list` refuses a detached HEAD after asking for the branch.
     let (_, calls) = run_counted(&["qa", "list"], true);

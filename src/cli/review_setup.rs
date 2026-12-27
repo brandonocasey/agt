@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::thread::{self, ScopedJoinHandle};
+use std::thread;
 
 use serde_json::{Value, json};
 
@@ -11,8 +11,9 @@ use super::DomainGates;
 use super::status::run as agt;
 use crate::ci;
 use crate::core::config::same_location;
-use crate::core::error::{Error, Result, ctx, fail, usage};
+use crate::core::error::{Error, ErrorKind, Result, ctx, fail, usage};
 use crate::core::output::Output;
+use crate::core::parallel::join;
 use crate::core::text::prefix;
 use crate::forge::auto::Offline;
 use crate::forge::{parse_pr, service};
@@ -21,29 +22,12 @@ use crate::git::{Repo, Worktree, base};
 use crate::issue;
 use crate::pr;
 use crate::review::cli::{Selection, SetupArgs};
-use crate::review::commands::{SetupScope, import_pull, setup_status};
+use crate::review::commands::{SetupScope, import_pull, rule_paths, setup_status, stored_base};
 use crate::store::model::Forge;
 
 /// The most of your own open PRs/MRs searched for a head.
 const OWN_PULL_LIMIT: &str = "100";
 const SHORT_HEAD: usize = 12;
-const RULE_FILES: [&str; 5] = [
-    "AGENTS.md",
-    "CLAUDE.md",
-    ".claude/CLAUDE.md",
-    "CONTRIBUTING.md",
-    "REVIEW.md",
-];
-/// The directories that can hold one PR/MR template file, in lowercase.
-const TEMPLATE_HOMES: [&str; 5] = ["", ".github", "docs", ".forgejo", ".gitea"];
-/// The directories of named PR/MR templates, in lowercase.
-const TEMPLATE_DIRECTORIES: [&str; 4] = [
-    ".github/pull_request_template",
-    ".gitlab/merge_request_templates",
-    ".forgejo/pull_request_template",
-    ".gitea/pull_request_template",
-];
-
 /// What the target argument names.
 enum Request {
     WorkTree,
@@ -87,14 +71,32 @@ impl Unknown {
     }
 }
 
-/// What the parts of the result hold before the change itself is read.
+/// The facts about the change, as far as they could be read.
 #[derive(Default)]
 struct Found {
     pr: Value,
     ci: Value,
     issues: Vec<Value>,
     writing_prs: Vec<Value>,
+    reviews: Value,
+    review_from: Value,
+    worktree: Option<Value>,
     unknown: Unknown,
+}
+
+impl Found {
+    fn read_reviews(&mut self, pinned: &Pinned) {
+        let status = self.unknown.read("reviews", setup_status(wanted(pinned)));
+        let Some((status, recorded)) = status else {
+            return;
+        };
+        if !recorded {
+            self.unknown
+                .add("reviews", "no review records for this target yet");
+        }
+        self.reviews = reviews_of(&status, pinned.head.is_none());
+        self.review_from = status["review_from"].clone();
+    }
 }
 
 pub fn run(selection: &Selection, args: &SetupArgs) -> Result<Output> {
@@ -105,37 +107,34 @@ pub fn run(selection: &Selection, args: &SetupArgs) -> Result<Output> {
         );
     }
     let repo = Repo::discover()?;
-    let given = args.subject.as_deref();
     let mut found = Found::default();
-    let pinned = match request(&repo, given)? {
-        Request::Pull(pull) => pin_pull(&repo, &pull, &mut found)?,
-        Request::Branch { name, head } => pin_branch(&repo, name, head, &mut found)?,
-        Request::WorkTree => pin_work_tree(&repo)?,
-        Request::Range { range, base, head } => {
-            found.writing_prs = writing_pulls(&repo, &head, &mut found.unknown);
-            Pinned {
-                kind: "range",
-                url: None,
-                branch: None,
-                base,
-                head: Some(head),
-                store: by_range(range),
-            }
-        }
+    let mut pinned = pin(&repo, request(&repo, args.subject.as_deref())?, &mut found)?;
+    let packet = match &args.packet_dir {
+        Some(directory) => Some(packet_path(&repo, directory, pinned.head.as_deref())?),
+        None => None,
     };
-    report(&repo, args, pinned, found)
+    let mut change = Difference::read(&pinned, packet)?;
+    // `git status` also lists what changes no file, such as an untracked file in a submodule.
+    if pinned.head.is_none() && change.files.is_empty() {
+        pinned = pin(&repo, current_branch(&repo)?, &mut found)?;
+        change = Difference::read(&pinned, change.packet)?;
+    }
+    found.read_reviews(&pinned);
+    found.worktree = found
+        .unknown
+        .read("worktree", worktree_of(&repo, &pinned))
+        .flatten();
+    Ok(report(args, &pinned, change, found))
 }
 
 fn request(repo: &Repo, given: Option<&str>) -> Result<Request> {
     let Some(given) = given else {
-        if !Repo::discover()?.read_only()?.status(true, &[])?.is_empty() {
-            return Ok(Request::WorkTree);
-        }
-        let Some(name) = repo.current_branch()? else {
-            return usage("HEAD is detached; name a PR/MR, branch, commit or range");
+        let is_clean = Repo::discover()?.read_only()?.status(true, &[])?.is_empty();
+        return if is_clean {
+            current_branch(repo)
+        } else {
+            Ok(Request::WorkTree)
         };
-        let head = repo.head()?;
-        return Ok(Request::Branch { name, head });
     };
     if parse_pr(given).is_ok() {
         return Ok(Request::Pull(given.to_owned()));
@@ -155,16 +154,16 @@ fn request(repo: &Repo, given: Option<&str>) -> Result<Request> {
     named(repo, given)
 }
 
+fn current_branch(repo: &Repo) -> Result<Request> {
+    let Some(name) = repo.current_branch()? else {
+        return usage("HEAD is detached; name a PR/MR, branch, commit or range");
+    };
+    let head = repo.head()?;
+    Ok(Request::Branch { name, head })
+}
+
 /// The branch or commit `given` names. A branch of a remote is fetched, so it is never stale.
 fn named(repo: &Repo, given: &str) -> Result<Request> {
-    // A revision such as `feat~1` is a commit: no branch name holds these.
-    let is_revision = given.contains(['~', '^', ':']) || given.contains("@{");
-    if !is_revision && let Some(head) = repo.branch_tip(given)? {
-        return Ok(Request::Branch {
-            name: given.to_owned(),
-            head,
-        });
-    }
     let remotes = repo.remote_names()?;
     let (asked, name) = remotes
         .iter()
@@ -173,6 +172,15 @@ fn named(repo: &Repo, given: &str) -> Result<Request> {
             Some((std::slice::from_ref(remote), name))
         })
         .unwrap_or((&remotes, given));
+    // A revision such as `feat~1` is a commit: no branch name holds these. Nor is HEAD a branch,
+    // although a clone has `refs/remotes/origin/HEAD`.
+    let is_revision = given.contains(['~', '^', ':']) || given.contains("@{") || name == "HEAD";
+    if !is_revision && let Some(head) = repo.branch_tip(given)? {
+        return Ok(Request::Branch {
+            name: given.to_owned(),
+            head,
+        });
+    }
     let commit = repo.commit(given).ok();
     let is_tracked = || {
         asked.iter().any(|remote| {
@@ -199,26 +207,38 @@ fn named(repo: &Repo, given: &str) -> Result<Request> {
             });
         }
     }
-    usage(format!(
-        "`{given}` names no PR/MR, branch, commit or range here or on a remote"
+    Err(Error::of(
+        ErrorKind::NotFound,
+        format!("`{given}` names no PR/MR, branch, commit or range here or on a remote"),
     ))
 }
 
-fn pin_work_tree(repo: &Repo) -> Result<Pinned> {
-    let branch = repo.current_branch()?;
-    let head = repo.commit("HEAD").ok();
-    let store = match (&branch, &head) {
-        (None, Some(head)) => by_range(head.clone()),
-        _ => Selection::default(),
-    };
-    Ok(Pinned {
-        kind: "worktree",
-        url: None,
-        branch,
-        base: head,
-        head: None,
-        store,
-    })
+fn pin(repo: &Repo, request: Request, found: &mut Found) -> Result<Pinned> {
+    match request {
+        Request::Pull(pull) => pin_pull(repo, &pull, found),
+        Request::Branch { name, head } => pin_branch(repo, name, head, found),
+        Request::WorkTree => Ok(Pinned {
+            kind: "worktree",
+            url: None,
+            branch: repo.current_branch()?,
+            base: repo.commit("HEAD").ok(),
+            head: None,
+            // On a detached HEAD the store has no target for uncommitted work: `--range HEAD`
+            // would mark the commit as reviewed.
+            store: Selection::default(),
+        }),
+        Request::Range { range, base, head } => {
+            found.writing_prs = writing_pulls(repo, &head, &mut found.unknown);
+            Ok(Pinned {
+                kind: "range",
+                url: None,
+                branch: None,
+                base,
+                head: Some(head),
+                store: by_range(range),
+            })
+        }
+    }
 }
 
 /// A branch at `head`, or your open PR/MR with that head.
@@ -434,7 +454,9 @@ fn pull_base(
 
 /// The stored target of a PR/MR under `key`.
 fn pull_selection(repo: &Repo, key: String, base: &str, head: &str) -> Result<Selection> {
-    // Without the flag, `status` measures the PR/MR from the default branch.
+    // Without the flag, `status` measures the PR/MR from its stored base, else from the default
+    // branch.
+    let has_other_stored_base = stored_base(&key)?.is_some_and(|stored| stored != base);
     let measured = match repo.find_default_branch(None)? {
         Some(default) => repo.merge_base(head, &default)?,
         None => None,
@@ -443,7 +465,7 @@ fn pull_selection(repo: &Repo, key: String, base: &str, head: &str) -> Result<Se
         target: Some(key),
         ..Selection::default()
     };
-    if measured.as_deref() != Some(base) {
+    if has_other_stored_base || measured.as_deref() != Some(base) {
         selection.default_branch = Some(base.to_owned());
     }
     Ok(selection)
@@ -506,43 +528,18 @@ fn writing_pulls(repo: &Repo, head: &str, unknown: &mut Unknown) -> Vec<Value> {
         .collect()
 }
 
-/// Reads the change, its review state and worktree, writes the packet and prints the result.
-fn report(repo: &Repo, args: &SetupArgs, pinned: Pinned, mut found: Found) -> Result<Output> {
-    let packet_path = match &args.packet_dir {
-        Some(directory) => Some(packet_path(repo, directory, pinned.head.as_deref())?),
-        None => None,
-    };
-    let change = Difference::read(&pinned, packet_path.as_deref())?;
-    let status = found.unknown.read("reviews", setup_status(wanted(&pinned)));
-    let (reviews, review_from) = match status {
-        Some((status, recorded)) => {
-            if !recorded {
-                found
-                    .unknown
-                    .add("reviews", "no review records for this target yet");
-            }
-            (
-                reviews_of(&status, pinned.head.is_none()),
-                status["review_from"].clone(),
-            )
-        }
-        None => (Value::Null, Value::Null),
-    };
-    let worktree = found
-        .unknown
-        .read("worktree", worktree_of(repo, &pinned))
-        .flatten();
-
+/// Decides the outcome, writes the packet when there is a review to start, and gives the result.
+fn report(args: &SetupArgs, pinned: &Pinned, change: Difference, mut found: Found) -> Output {
     let outcome = if change.files.is_empty() {
         "empty"
-    } else if args.skip_reviewed && needs_no_review(&found.pr, &reviews) {
+    } else if args.skip_reviewed && needs_no_review(&found.pr, &found.reviews) {
         "skip"
     } else {
         "ready"
     };
-    let packet = match packet_path {
+    let packet = match change.packet {
         Some(path) if outcome == "ready" => {
-            found.unknown.read("packet", write_packet(&pinned, &path))
+            found.unknown.read("packet", write_packet(pinned, &path))
         }
         _ => None,
     };
@@ -563,7 +560,7 @@ fn report(repo: &Repo, args: &SetupArgs, pinned: Pinned, mut found: Found) -> Re
             })
         })
         .collect();
-    Ok(Output::Json(json!({
+    Output::Json(json!({
         "outcome": outcome,
         "target": {
             "kind": pinned.kind,
@@ -572,9 +569,9 @@ fn report(repo: &Repo, args: &SetupArgs, pinned: Pinned, mut found: Found) -> Re
             "branch": pinned.branch,
         },
         "range": {"base": pinned.base, "head": pinned.head},
-        "store": {"flags": flags(&pinned.store), "review_from": review_from},
-        "worktree": worktree,
-        "reviews": reviews,
+        "store": {"flags": flags(&pinned.store), "review_from": found.review_from},
+        "worktree": found.worktree,
+        "reviews": found.reviews,
         "pr": found.pr,
         "writing_prs": found.writing_prs,
         "ci": found.ci,
@@ -583,7 +580,7 @@ fn report(repo: &Repo, args: &SetupArgs, pinned: Pinned, mut found: Found) -> Re
         "rules": change.rules,
         "packet": packet,
         "unknown": found.unknown.0,
-    })))
+    }))
 }
 
 /// Your own PR/MR with everything reviewed and no open thread.
@@ -671,15 +668,16 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The changed files of the range and the rule files that apply to them.
+/// The changed files of the range, the rule files that apply to them, and where the packet goes.
 struct Difference {
     files: Vec<Change>,
     rules: BTreeSet<String>,
+    packet: Option<PathBuf>,
 }
 
 impl Difference {
-    /// `packet` is the path the packet goes to; an earlier one there is not part of the change.
-    fn read(pinned: &Pinned, packet: Option<&Path>) -> Result<Self> {
+    /// An earlier packet at the path of this one is not part of the change.
+    fn read(pinned: &Pinned, packet: Option<PathBuf>) -> Result<Self> {
         let reader = Repo::discover()?.read_only()?;
         let from = match &pinned.base {
             Some(base) => base.clone(),
@@ -691,47 +689,20 @@ impl Difference {
         };
         let mut files = PlainDiff::new(&reader)?.changes(&from, &to)?;
         if pinned.head.is_none()
-            && let Some(packet) = packet
+            && let Some(packet) = &packet
             && let Ok(own) = packet.strip_prefix(canonical(reader.root()))
         {
             files.retain(|file| {
                 file.status != 'A' || file.path != own.as_os_str().as_encoded_bytes()
             });
         }
-        let rules = rule_files(&reader, &to, &files)?;
-        Ok(Self { files, rules })
+        let rules = rule_paths(&reader, &to, files.iter().flat_map(Change::paths))?;
+        Ok(Self {
+            files,
+            rules,
+            packet,
+        })
     }
-}
-
-/// The rule files of the root and of every directory above a changed path, and the PR/MR
-/// templates, as the end tree holds them.
-fn rule_files(repo: &Repo, tree: &str, changes: &[Change]) -> Result<BTreeSet<String>> {
-    let entries = repo.tree_entries(tree)?;
-    let mut directories = BTreeSet::from([PathBuf::new()]);
-    for change in changes {
-        for path in std::iter::once(&change.path).chain(&change.old_path) {
-            let path = String::from_utf8_lossy(path).into_owned();
-            let above = Path::new(&path).ancestors().skip(1);
-            directories.extend(above.map(Path::to_path_buf));
-        }
-    }
-    let rules = directories
-        .iter()
-        .flat_map(|directory| RULE_FILES.map(|name| directory.join(name)))
-        .filter(|path| entries.contains_key(path));
-    let templates = entries.keys().filter(|path| is_template(path)).cloned();
-    Ok(rules
-        .chain(templates)
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect())
-}
-
-fn is_template(path: &Path) -> bool {
-    let path = path.to_string_lossy().to_lowercase();
-    let (directory, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let is_single = name == "pull_request_template.md" && TEMPLATE_HOMES.contains(&directory);
-    let is_named = name.ends_with(".md") && TEMPLATE_DIRECTORIES.contains(&directory);
-    is_single || is_named
 }
 
 /// `<directory>/packet-<short head>.md`, absolute; the work tree is named by its HEAD.
@@ -777,10 +748,4 @@ fn text(facts: &Value, field: &str) -> Result<String> {
 
 fn is_empty_list(value: &Value) -> bool {
     value.as_array().is_some_and(Vec::is_empty)
-}
-
-fn join<T>(handle: ScopedJoinHandle<'_, T>) -> T {
-    handle
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }

@@ -17,6 +17,7 @@ use crate::git::diff::{Change, Context, PlainDiff};
 use crate::review::cli::{PacketArgs, Selection};
 
 mod rules;
+pub use self::rules::rule_paths;
 
 /// The most commit subjects the header lists.
 const MAX_SUBJECTS: usize = 200;
@@ -147,10 +148,7 @@ pub(super) fn packet(selection: &Selection, args: &PacketArgs) -> Result<Output>
         });
     }
 
-    let changed = files.iter().flat_map(|file| {
-        let old = file.change.old_path.as_deref();
-        std::iter::once(file.change.path.as_slice()).chain(old)
-    });
+    let changed = files.iter().flat_map(|file| file.change.paths());
     let rules = Rules::collect(&repo, &span.to, span.head.is_none(), changed)?;
     let frame = Frame {
         header,

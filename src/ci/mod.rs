@@ -24,6 +24,7 @@ use clap::{Args, Subcommand};
 use crate::core::duration;
 use crate::core::error::{Error, Result, usage};
 use crate::core::output::Output;
+use crate::core::parallel::join;
 use crate::core::waiting::{Options, Wait};
 use crate::forge::auto::Offline;
 use crate::forge::transport::preview;
@@ -490,10 +491,7 @@ pub fn jobs_of(url: &str) -> Result<(serde_json::Value, Option<String>)> {
     let (checked, jobs) = std::thread::scope(|scope| {
         let checked = scope.spawn(|| poll::snapshot(&resolved, None, false, 0, None));
         let jobs = forge.pull_checks(&resolved);
-        let checked = checked
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (checked, jobs)
+        (join(checked), jobs)
     });
     let (view, checks) = jobs?;
     let named = |buckets: &[&str]| -> Vec<serde_json::Value> {
