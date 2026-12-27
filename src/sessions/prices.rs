@@ -8,25 +8,9 @@ use serde_json::{Map, Value};
 
 use crate::core::error::{Error, Result};
 use crate::core::local;
+use crate::core::transcripts::Call;
 use crate::core::transcripts::json::{count, get, text};
-
-/// The usage keys of a response, in the order input, cache write, cache read, output.
-pub const USAGE_KEYS: [&str; 4] = [
-    "input_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-    "output_tokens",
-];
-
-/// The tokens of a response's `usage`, in the order of [`USAGE_KEYS`].
-pub fn tokens(usage: &Value) -> [i64; 4] {
-    USAGE_KEYS.map(|key| count(usage, key))
-}
-
-/// The context a response read: its input, cache write and cache read tokens.
-pub fn context(usage: &Value) -> i64 {
-    tokens(usage)[..3].iter().sum()
-}
+use crate::core::transcripts::usage::tokens;
 
 pub struct Prices {
     /// The user's file; searched first.
@@ -51,6 +35,21 @@ impl Parts {
 
     pub fn total(self) -> f64 {
         self.values().iter().fold(0.0, |sum, value| sum + value)
+    }
+
+    /// Scales the parts to a total of `usd`.
+    fn of_total(self, usd: f64) -> Self {
+        let sum = self.total();
+        if sum == 0.0 {
+            return self;
+        }
+        let factor = usd / sum;
+        Self {
+            input: self.input * factor,
+            write: self.write * factor,
+            read: self.read * factor,
+            output: self.output * factor,
+        }
     }
 }
 
@@ -139,7 +138,13 @@ impl Prices {
         (!adds_version(&model[name.len()..])).then_some(rates)
     }
 
-    /// USD parts for one response, or `None` for a model neither table prices.
+    /// Like [`Self::usd`] for one call. If its log states the cost, the rates only split it.
+    pub fn call(&self, call: &Call) -> Option<Parts> {
+        let parts = self.usd(&call.model, &call.usage)?;
+        Some(call.usd.map_or(parts, |usd| parts.of_total(usd)))
+    }
+
+    /// USD parts of `usage`, or `None` for a model neither table prices.
     pub fn usd(&self, model: &str, usage: &Value) -> Option<Parts> {
         let base = self.rates(model)?;
         let [input, written, read, output] = tokens(usage).map(|count| count as f64);

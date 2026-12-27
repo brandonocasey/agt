@@ -24,8 +24,9 @@ the offending line; it classifies every top-level module as a foundation, a doma
 - `waiting.rs`: the `--timeout` and `--interval` options and per-command defaults of every command
   that waits (exit 3 on timeout).
 - `transcripts`: the one reader of Claude Code and Codex transcripts (discovery, session lookup,
-  records, turns). The `agt sessions` reports and index share it. `cache.rs` is the per-transcript
-  cost cache in `agents/transcript-calls`, which `agt ps` reads and `agt cleanup` sweeps.
+  records, turns, token usage). The `agt sessions` reports and index share it. `cache.rs` is the
+  per-transcript cost cache in `agents/transcript-calls`, which `agt ps` reads and `agt cleanup`
+  sweeps.
 - `local.rs`: flock file locks, atomic private-file writes, and the state, config and cache
   directories that `src/task` and the session index use. The lock is a `.lock` file next to a store
   document, and a `.flock` file for task, session-index, port, trust and auto-merge documents.

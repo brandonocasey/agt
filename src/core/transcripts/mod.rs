@@ -7,6 +7,7 @@ pub mod json;
 mod locate;
 mod records;
 mod turns;
+pub mod usage;
 
 pub use locate::{
     Step, Transcript, Walker, belongs_to, codex_sessions, history_files, is_scratch, roots,

@@ -14,9 +14,10 @@ use crate::core::clock;
 use crate::core::error::Result;
 use crate::core::harness::{self, Harness};
 use crate::core::transcripts::json::{count, display, get, head, key, object, text, truthy};
+use crate::core::transcripts::usage::tokens;
 use crate::sessions::Scope;
 use crate::sessions::fmt::{self, grouped, tok};
-use crate::sessions::prices::{Prices, tokens};
+use crate::sessions::prices::Prices;
 use crate::sessions::source::Loaded;
 use crate::sessions::spend::short_project;
 

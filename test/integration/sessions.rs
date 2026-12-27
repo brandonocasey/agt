@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::{Value, json};
+
 use crate::support::{Env, OutputText};
 
 const SINCE: &str = "2026-02-15";
@@ -418,6 +420,184 @@ fn a_user_family_key_overrides_a_more_specific_built_in_key() {
     let text = json.to_string();
     // 1M input at 100 plus 0.5M output at 200 is 200 USD. The built-in rates would give 10.5.
     assert!(text.contains("\"usd\":200.0"), "{text}");
+}
+
+const OPUS: &str = "claude-opus-5-6";
+const HAIKU: &str = "claude-haiku-5-5";
+
+/// A reply as a `stream-json` log holds it. Its one output token is a placeholder.
+fn reply(id: &str, model: &str, input: i64) -> Value {
+    json!({"type": "assistant", "message": {
+        "id": id, "model": model, "content": [],
+        "usage": {"input_tokens": input, "output_tokens": 1},
+    }})
+}
+
+/// What a `result` record says one model used.
+fn used(model: &str, input: i64, output: i64, usd: f64) -> Value {
+    json!({model: {"inputTokens": input, "outputTokens": output, "costUSD": usd}})
+}
+
+/// The record that ends a turn, with what the turn used and the running total.
+fn result(turn: &Value, running: &Value) -> Value {
+    json!({"type": "result", "uuid": "last", "modelUsage": running,
+           "model_usage_since_last_result": turn})
+}
+
+/// The cost report of `records`, written as one file each, with the built-in prices.
+fn cost_report(env: &Env, files: &[&[Value]]) -> Command {
+    let mut command = bare(env, &["cost", "--by", "model", "--json"]);
+    command.env_remove("AGT_PRICES");
+    for (n, records) in files.iter().enumerate() {
+        let path = env.path(&format!("log-{n}.jsonl"));
+        let lines: Vec<String> = records.iter().map(Value::to_string).collect();
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        command.arg(path);
+    }
+    command
+}
+
+/// Each row as `model: calls, input tokens, output tokens, USD`.
+fn cost_rows(command: Command) -> Vec<String> {
+    let report: Value = serde_json::from_str(&stdout(command)).unwrap();
+    let rows = report["rows"].as_array().unwrap().iter();
+    rows.map(|row| {
+        let numbers =
+            ["calls", "input_tokens", "output_tokens", "usd"].map(|name| row[name].to_string());
+        format!("{}: {}", row["model"].as_str().unwrap(), numbers.join(", "))
+    })
+    .collect()
+}
+
+#[test]
+fn a_stream_json_log_costs_what_its_result_records_say() {
+    let env = Env::new();
+    // Opus 5.6 costs 4 USD per million input tokens and 20 USD per million output tokens.
+    let first = used(OPUS, 100, 3000, 0.0604);
+    let second = used(OPUS, 200, 2000, 0.0408);
+    let both = used(OPUS, 300, 5000, 0.1012);
+    let running_only = |total: &Value| json!({"type": "result", "modelUsage": total});
+
+    // Prompts above 100,000 tokens cost more, so the totals alone do not give Haiku's price.
+    let haiku = used(HAIKU, 150_010, 3000, 0.0785);
+    let side_call = json!({OPUS: first[OPUS], HAIKU: used(HAIKU, 500, 100, 0.0001)[HAIKU]});
+    let suffixed = used("claude-sonnet-4-5-20250929[1m]", 100, 3000, 0.0453);
+    let mut guessed = used(OPUS, 100, 3000, 9.0);
+    guessed[OPUS]["costBasis"] = json!("unknown");
+    guessed[OPUS]["cacheCreationInputTokens"] = json!(2000);
+    guessed[OPUS]["cacheCreationEphemeral1hInputTokens"] = json!(1000);
+    let zeroed = used(OPUS, 0, 0, 0.0);
+
+    let cases: [(&str, Vec<Value>, Vec<&str>); 8] = [
+        (
+            "two prices for one model",
+            vec![
+                reply("m1", HAIKU, 150_000),
+                reply("m2", HAIKU, 10),
+                result(&haiku, &haiku),
+            ],
+            vec!["claude-haiku-5-5: 2, 150010, 3000, 0.0785"],
+        ),
+        (
+            "two turns",
+            vec![
+                reply("m1", OPUS, 100),
+                result(&first, &first),
+                reply("m2", OPUS, 200),
+                result(&second, &both),
+            ],
+            vec!["claude-opus-5-6: 2, 300, 5000, 0.1012"],
+        ),
+        (
+            "a resumed session, whose running total holds its earlier runs",
+            vec![reply("m2", OPUS, 200), result(&second, &both)],
+            vec!["claude-opus-5-6: 1, 200, 2000, 0.0408"],
+        ),
+        (
+            "running totals only",
+            vec![
+                reply("m1", OPUS, 100),
+                running_only(&first),
+                reply("m2", OPUS, 200),
+                running_only(&both),
+            ],
+            vec!["claude-opus-5-6: 2, 300, 5000, 0.1012"],
+        ),
+        (
+            "a model without a reply in the log",
+            vec![reply("m1", OPUS, 100), result(&side_call, &side_call)],
+            vec![
+                "claude-opus-5-6: 1, 100, 3000, 0.0604",
+                "claude-haiku-5-5: 1, 500, 100, 0.0001",
+            ],
+        ),
+        (
+            "a model name with a suffix",
+            vec![
+                reply("m1", "claude-sonnet-4-5-20250929", 100),
+                result(&suffixed, &suffixed),
+            ],
+            vec!["claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453"],
+        ),
+        (
+            // 0.0004 input, 0.06 output, 0.005 for 5-minute and 0.008 for 1-hour cache writes.
+            "a cost that Claude Code guessed",
+            vec![reply("m1", OPUS, 100), result(&guessed, &guessed)],
+            vec!["claude-opus-5-6: 1, 100, 3000, 0.0734"],
+        ),
+        (
+            "a crash that zeroed the totals",
+            vec![reply("m1", OPUS, 100), result(&zeroed, &zeroed)],
+            vec!["claude-opus-5-6: 1, 100, 1, 0.0004"],
+        ),
+    ];
+    for (name, records, wanted) in cases {
+        assert_eq!(cost_rows(cost_report(&env, &[&records])), wanted, "{name}");
+    }
+}
+
+#[test]
+fn a_session_in_a_log_and_a_transcript_is_counted_once() {
+    let env = Env::new();
+    let totals = json!({
+        OPUS: used(OPUS, 100, 3000, 0.0604)[OPUS],
+        HAIKU: used(HAIKU, 500, 100, 0.0001)[HAIKU],
+    });
+    let log = [reply("m1", OPUS, 100), result(&totals, &totals)];
+    let mut transcript = [reply("m1", OPUS, 100)];
+    transcript[0]["message"]["usage"]["output_tokens"] = json!(3000);
+    let wanted = [
+        "claude-opus-5-6: 1, 100, 3000, 0.0604",
+        "claude-haiku-5-5: 1, 500, 100, 0.0001",
+    ];
+    for files in [[&log[..], &transcript], [&transcript, &log], [&log, &log]] {
+        assert_eq!(cost_rows(cost_report(&env, &files)), wanted, "{files:?}");
+    }
+}
+
+#[test]
+fn a_users_price_applies_when_the_log_does_not_know_the_cost() {
+    let env = Env::new();
+    let prices = env.path("own-prices.json");
+    let mut fast = reply("m1", OPUS, 100);
+    fast["message"]["usage"]["speed"] = json!("fast");
+    let own = json!({"input": 100, "output": 200});
+    let free = json!({"input": 0, "output": 0});
+    let stated = used(OPUS, 100, 3000, 0.0604);
+    let mut guessed = stated.clone();
+    guessed[OPUS]["costBasis"] = json!("unknown");
+    for (rates, total, usd) in [
+        (&own, &stated, 0.0604),
+        (&own, &guessed, 0.61),
+        (&free, &stated, 0.0),
+    ] {
+        std::fs::write(&prices, json!({"models": {OPUS: rates}}).to_string()).unwrap();
+        let mut command = cost_report(&env, &[&[fast.clone(), result(total, total)]]);
+        command.env("AGT_PRICES", &prices);
+        let report: Value = serde_json::from_str(&stdout(command)).unwrap();
+        assert_eq!(report["rows"][0]["usd"], usd, "{rates} {total}");
+        assert_eq!(report["fast_calls"], 1);
+    }
 }
 
 /// Links the fixture transcripts into the isolated home as Claude Code and Codex keep them.

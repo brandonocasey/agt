@@ -11,10 +11,11 @@ use crate::core::error::{Result, usage};
 use crate::core::local;
 use crate::core::output;
 use crate::core::transcripts::json::{tail, text};
+use crate::core::transcripts::usage::{USAGE_KEYS, context, tokens};
 use crate::core::transcripts::{Call, Transcript};
 use crate::sessions::Scope;
 use crate::sessions::fmt::{self, grouped, round, tok};
-use crate::sessions::prices::{Parts, Prices, USAGE_KEYS, context, tokens};
+use crate::sessions::prices::{Parts, Prices};
 use crate::sessions::source::Loaded;
 
 const BY_KEYS: [&str; 6] = ["agent", "model", "project", "session", "file", "harness"];
@@ -37,7 +38,7 @@ impl Group {
         for (total, count) in self.tokens.iter_mut().zip(tokens(&call.usage)) {
             *total += count;
         }
-        let parts = prices.usd(&call.model, &call.usage)?;
+        let parts = prices.call(call)?;
         for (sum, value) in self.usd.iter_mut().zip(parts.values()) {
             *sum += value;
         }
