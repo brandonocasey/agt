@@ -115,7 +115,6 @@ fn current_branch() -> Option<String> {
         .flatten()
 }
 
-/// What the host says about a branch.
 /// The PR/MR of a report about `branch`, whose target has the PR/MR `stored`.
 fn find_pull(branch: &str, stored: Option<&str>, subject: &Subject) -> Result<Value, ErrorKind> {
     let of_branch = || run(&["pr", "show", "--branch", branch]);
@@ -144,6 +143,7 @@ fn find_pull(branch: &str, stored: Option<&str>, subject: &Subject) -> Result<Va
     Ok(later.unwrap_or(pr))
 }
 
+/// What the host says about a branch.
 struct Forge {
     /// What the text report prints when `pr` is null.
     missing_pr: &'static str,
