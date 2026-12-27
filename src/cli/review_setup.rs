@@ -1,5 +1,5 @@
-//! `agt review setup`: what a review needs to start, in one result. The review domain cannot
-//! import the PR, CI and issue domains, so this layer asks each of them.
+//! `agt review setup`: what a review needs to start, in one result. This layer asks the PR, CI and
+//! issue domains, which the review domain cannot import.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -22,10 +22,12 @@ use crate::git::{Repo, Worktree, base};
 use crate::issue;
 use crate::pr;
 use crate::review::cli::{Selection, SetupArgs};
-use crate::review::commands::{SetupScope, import_pull, rule_paths, setup_status};
+use crate::review::commands::{
+    SetupScope, import_pull, rule_paths, setup_status, stored_default_branch,
+};
 use crate::store::model::Forge;
 
-/// The most of your own open PRs/MRs searched for a head.
+/// How many of your own open PRs/MRs are searched for a head.
 const OWN_PULL_LIMIT: &str = "100";
 const SHORT_HEAD: usize = 12;
 /// What the target argument names.
@@ -114,7 +116,7 @@ pub fn run(selection: &Selection, args: &SetupArgs) -> Result<Output> {
         None => None,
     };
     let mut change = Difference::read(&pinned, packet)?;
-    // `git status` also lists what changes no file, such as an untracked file in a submodule.
+    // `git status` also lists untracked files in a submodule, which change nothing here.
     if pinned.head.is_none() && change.files.is_empty() {
         pinned = pin(&repo, current_branch(&repo)?, &mut found)?;
         change = Difference::read(&pinned, change.packet)?;
@@ -263,10 +265,13 @@ fn pin_branch(repo: &Repo, name: String, head: String, found: &mut Found) -> Res
         found.unknown.add("range", reason);
     }
     let detached_here = repo.current_branch()?.is_none() && repo.head()? == head;
-    let store = if detached_here || is_default_branch(repo, &name)? {
-        by_range(format!("{base}..{head}"))
+    let (base, store) = if detached_here || is_default_branch(repo, &name)? {
+        let range = format!("{base}..{head}");
+        (base, by_range(range))
     } else {
-        Selection::default()
+        let stored = stored_base(repo, &name, &head, &base);
+        let stored = found.unknown.read("range", stored).flatten();
+        (stored.unwrap_or(base), Selection::default())
     };
     Ok(Pinned {
         kind: "branch",
@@ -278,7 +283,23 @@ fn pin_branch(repo: &Repo, name: String, head: String, found: &mut Found) -> Res
     })
 }
 
-/// The merge base of `head` with the newest default branch, and why it may be out of date.
+/// The merge base of `head` with the default branch that the target of `name` stores.
+/// `None` when `base` is closer to `head`.
+fn stored_base(repo: &Repo, name: &str, head: &str, base: &str) -> Result<Option<String>> {
+    let Some(stored) = stored_default_branch(name, head, base)? else {
+        return Ok(None);
+    };
+    let default = repo
+        .default_branch(Some(&stored))
+        .map_err(|error| Error::new(format!("the stored base is not used: {error}")))?;
+    match repo.merge_base(head, &default)? {
+        Some(own) if repo.is_ancestor(base, &own)? => Ok(Some(own)),
+        _ => Ok(None),
+    }
+}
+
+/// The merge base of `head` with the newest default branch. The second value says why it may be
+/// stale.
 fn newest_base(repo: &Repo, head: &str) -> Result<(String, Option<String>)> {
     let newest = base::candidates(repo, "a range <base>..<branch>", None).and_then(|candidates| {
         let (chosen, _) = base::choose(repo, &candidates)?;
@@ -315,13 +336,13 @@ fn is_default_branch(repo: &Repo, name: &str) -> Result<bool> {
     }))
 }
 
-/// Adds `--default-branch` to the store flags of `pinned` when later commands would measure it
-/// from another base. Those use the `stored` default branch, else the one of the repository.
+/// Adds `--default-branch` to the store flags when later commands would use another base. Those
+/// measure from the `stored` default branch, else from the one of the repository.
 fn name_base(repo: &Repo, pinned: &mut Pinned, stored: Option<&str>) -> Result<()> {
     let (Some(base), Some(head), None) = (&pinned.base, &pinned.head, &pinned.store.range) else {
         return Ok(());
     };
-    // A stored branch that is gone gives no base, and later commands fail without the flag.
+    // When the stored branch is gone, later commands fail without the flag.
     let measured = match repo.find_default_branch(stored).ok().flatten() {
         Some(default) => repo.merge_base(head, &default)?,
         None => None,
@@ -352,8 +373,8 @@ fn flags(selection: &Selection) -> Vec<&str> {
     .collect()
 }
 
-/// A PR/MR: its facts, its own ends, its CI jobs and linked issues, and its import into the
-/// review store. Every fact is read by its number or URL, never by its branch.
+/// Pins a PR/MR by its own ends and imports it into the review store. Every fact is read by its
+/// number or URL, never by its branch.
 fn pin_pull(repo: &Repo, given: &str, found: &mut Found) -> Result<Pinned> {
     let (facts, repository_squash) = thread::scope(|scope| {
         let squash = scope.spawn(|| pr::repository_squash(given, &DomainGates));
@@ -433,8 +454,8 @@ fn pin_pull(repo: &Repo, given: &str, found: &mut Found) -> Result<Pinned> {
     })
 }
 
-/// The merge base of the PR/MR of `facts` with its own base: `base_sha`, or without it the tip
-/// of its base branch on `remote`, and then why.
+/// The merge base of the PR/MR of `facts` with its own base, `base_sha`. Without that, the tip of
+/// its base branch on `remote` is used, with the reason.
 fn pull_base(
     repo: &Repo,
     facts: &Value,
@@ -529,7 +550,7 @@ fn writing_pulls(repo: &Repo, head: &str, unknown: &mut Unknown) -> Vec<Value> {
         .collect()
 }
 
-/// Decides the outcome, writes the packet when there is a review to start, and gives the result.
+/// Decides the outcome, writes the packet of a `ready` review, and gives the result.
 fn report(args: &SetupArgs, pinned: &Pinned, change: Difference, mut found: Found) -> Output {
     let outcome = if change.files.is_empty() {
         "empty"
@@ -601,7 +622,7 @@ fn wanted(pinned: &Pinned) -> SetupScope {
         .head
         .as_ref()
         .map(|head| (pinned.base.clone(), head.clone()));
-    // A PR/MR or branch is judged from its own base, also where the flags leave it out.
+    // A PR/MR or branch is judged from its own base, also without the flag.
     if ends.is_some() && selection.range.is_none() {
         selection.default_branch.clone_from(&pinned.base);
     }
@@ -638,8 +659,8 @@ fn reviews_of(status: &Value, in_work_tree: bool) -> Value {
     })
 }
 
-/// A linked worktree at the head of `pinned`, the branch's own and a clean one first. For the
-/// work tree, the current checkout. The main checkout never counts.
+/// A linked worktree at the head of `pinned`. The branch's own and a clean one go first. For the
+/// work tree, it is the current checkout. The main checkout never counts.
 fn worktree_of(repo: &Repo, pinned: &Pinned) -> Result<Option<Value>> {
     let current = canonical(repo.root());
     let mut best: Option<((bool, bool), Value)> = None;
@@ -669,7 +690,7 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The changed files of the range, the rule files that apply to them, and where the packet goes.
+/// The changed files, the rule files for them, and where the packet goes.
 struct Difference {
     files: Vec<Change>,
     rules: BTreeSet<String>,

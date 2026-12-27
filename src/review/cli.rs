@@ -66,12 +66,12 @@ pub enum Command {
     Resolve(ResolveArgs),
     /// Write one file with a change's diffs, changed functions and rules, for reviewers.
     Packet(PacketArgs),
-    /// Print what a review of a PR/MR, branch, commit, range or the work tree needs to start.
+    /// Print what a review of a PR/MR, branch, commit, range or work tree needs.
     ///
-    /// One JSON result: `outcome` (`ready`, `empty` or `skip`), the store flags, the range, a
-    /// matching worktree, reviews and open threads, PR/MR facts, CI jobs, linked issues,
-    /// changed paths, rule files and the packet. A fact that cannot be read is listed in
-    /// `unknown`. It fetches commits and syncs the PR/MR into the local store. With
+    /// One JSON result with an `outcome` of `ready`, `empty` or `skip`. It has the range, store
+    /// flags, worktree, earlier reviews, open threads and PR/MR facts. It also has the CI jobs,
+    /// linked issues, changed paths, rule files and packet. A fact that cannot be read is listed
+    /// in `unknown`. It fetches commits and syncs the PR/MR into the local store. With
     /// `--packet-dir` it writes the packet of a `ready` review. It never posts, creates a
     /// worktree or runs checks.
     Setup(SetupArgs),
@@ -581,16 +581,15 @@ pub struct ApproveArgs {
 
 #[derive(Args)]
 pub struct SetupArgs {
-    /// A PR/MR number or URL, a branch, a commit or a range `<a>..<b>` [default: the work tree
-    /// when it is dirty, else the current branch]. A branch whose head is the head of your open
-    /// PR/MR is that PR/MR.
+    /// A PR/MR number or URL, a branch, a commit or a range `<a>..<b>`. A branch whose head is the
+    /// head of your open PR/MR is that PR/MR. [default: the work tree when it is dirty, else the
+    /// current branch]
     #[arg(value_name = "TARGET")]
     pub subject: Option<String>,
     /// Write the review packet as `<DIR>/packet-<short head>.md`.
     #[arg(long, value_name = "DIR")]
     pub packet_dir: Option<PathBuf>,
-    /// Report `skip` for your own PR/MR that is reviewed, with no unreviewed commit and no open
-    /// thread.
+    /// Report `skip` for your own reviewed PR/MR without unreviewed commits or open threads.
     #[arg(long)]
     pub skip_reviewed: bool,
 }

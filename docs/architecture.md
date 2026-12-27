@@ -136,8 +136,8 @@ Locked documents and the persisted `model`.
 - `src/cleanup`: `agt cleanup`. It deletes across all namespaces, cache files and orphan processes.
 - `src/cli/status.rs`: adds the PR, CI, pushed and landable fields to `agt status` through the other
   domains' commands.
-- `src/cli/review_setup.rs`: `agt review setup`. It takes the range, store target, PR/MR facts, CI
-  jobs, linked issues and packet from the review, PR, CI and issue domains, which may not import
+- `src/cli/review_setup.rs`: `agt review setup`. It gathers the range, store target, PR/MR facts, CI
+  jobs, linked issues and packet. It calls the review, PR, CI and issue domains, which may not import
   each other.
 - `src/cli/complete.rs`: the live-value hooks of the shell completion scripts
   (`agt completions --list KIND`). `src/cli.rs` makes the scripts from the clap tree.

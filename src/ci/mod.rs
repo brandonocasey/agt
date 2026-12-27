@@ -482,7 +482,7 @@ pub fn state_of(url: &str) -> Result<serde_json::Value> {
     Ok(serde_json::json!({"status": state["status"], "reason": state["reason"]}))
 }
 
-/// Every failed and pending job of the PR/MR at `url`, required or not, with its head and the
+/// Every failed and pending job of the PR/MR at `url`, required or not. It adds the head and the
 /// state `agt ci wait` reports. The second value says why that state could not be read.
 pub fn jobs_of(url: &str) -> Result<(serde_json::Value, Option<String>)> {
     Offline::current().forbid("agt ci")?;

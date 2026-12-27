@@ -15,8 +15,8 @@ const ORIGIN: &str = "https://github.com/o/r.git";
 const REVIEWERS: &str =
     r#"[{"id":"r1","model":"m","effort":"high","harness":"h","harness_version":"1"}]"#;
 
-/// A repository whose `origin` is a local bare one under a hosted URL, and a second clone that
-/// pushes what the repository under test never fetched.
+/// A repository whose `origin` is a local bare one under a hosted URL. A second clone pushes what
+/// the repository under test never fetched.
 struct Host {
     env: Env,
     author: PathBuf,
@@ -75,7 +75,7 @@ impl Host {
         self.git(&["push", "-q", "-f", "origin", &format!("HEAD:{reference}")]);
     }
 
-    /// Branch `name` from `from` with one commit, pushed as that branch and as the head of PR
+    /// Branch `name` from `from` with one commit. It is pushed as that branch and as the head of PR
     /// `number`.
     fn pull_branch(&self, number: u64, name: &str, from: &str) -> String {
         self.git(&["switch", "-q", "-C", name, from]);
@@ -269,8 +269,7 @@ fn paths(result: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Everything setup must leave alone: branches, tags, remote-tracking refs, HEAD, the index and
-/// the work tree.
+/// What setup must leave alone: all refs, HEAD, the index and the work tree.
 fn untouched(env: &Env) -> (String, String, String, Vec<u8>) {
     (
         env.git(&["for-each-ref"]),
@@ -370,7 +369,7 @@ fn a_fork_pull_on_a_reused_branch_name_is_the_one_asked_for() {
     let host = host();
     let base = host.git(&["rev-parse", "HEAD"]);
     let other = host.pull_branch(7, "feat", "main");
-    // PR 9 comes from a fork: only its pull ref is here, under the same branch name.
+    // PR 9 comes from a fork with the same branch name. Only its pull ref is here.
     host.git(&["switch", "-q", "-C", "feat", "main"]);
     let head = host.commit("fork.txt", "fork\n");
     host.push("refs/pull/9/head");
@@ -499,7 +498,7 @@ fn a_branch_at_the_head_of_your_open_pull_is_that_pull() {
     let head = host.pull_branch(9, "feat", "main");
     let pull = Pull::new(9, &head, &base);
     pull.serve(&host.env, &[]);
-    // Another of your PRs ends at the same commit under another branch name, and is listed first.
+    // Another of your PRs ends at the same commit under another branch name. It is listed first.
     let mut other = Pull::new(7, &head, &base);
     other.head_branch = "other";
     mine(&host.env, &[&other, &pull]);
@@ -532,6 +531,27 @@ fn a_branch_that_no_pull_of_yours_ends_at_stays_a_branch() {
     // No records yet: the rest of the result is still there.
     assert_eq!(facts(&result), ["reviews"], "{result}");
     assert_eq!(result["reviews"]["unreviewed_commits"], json!([head]));
+}
+
+#[test]
+fn a_clone_of_one_branch_measures_it_from_the_default_branch_of_the_remote() {
+    let host = host();
+    let base = host.git(&["rev-parse", "HEAD"]);
+    let head = host.pull_branch(9, "feat", "main");
+    mine(&host.env, &[]);
+    // `git clone --single-branch -b feat` leaves these refs.
+    host.env.git(&["fetch", "-q", "origin"]);
+    host.env.git(&["switch", "-q", "feat"]);
+    host.env.git(&["branch", "-q", "-D", "main"]);
+    host.env
+        .git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+
+    let result = host.setup(&[]);
+
+    assert_eq!(result["range"], json!({"base": base, "head": head}));
+    assert_eq!(facts(&result), ["reviews"], "{result}");
+    // Later commands find no default branch of their own.
+    assert_eq!(store_flags(&result), ["--default-branch", base.as_str()]);
 }
 
 #[test]
@@ -644,29 +664,43 @@ fn without_a_target_a_dirty_tree_is_the_target_else_the_branch() {
 }
 
 #[test]
-fn a_branch_reviewed_from_another_base_gets_flags_for_its_range() {
+fn a_branch_is_measured_from_its_stored_base_until_main_is_closer() {
     let env = local();
     env.git(&["switch", "-q", "-c", "top"]);
     env.write("c.txt", "c\n");
     env.commit_all("third");
     // This stores `feat` as the default branch of the target.
     start_pass(&env, REVIEWERS, &["--default-branch", "feat"]);
+    let assert_status_agrees = |result: &Value| {
+        let status = env.run(&[&["status"], store_flags(result).as_slice()].concat());
+        assert_eq!(status["base"], result["range"]["base"], "{result}");
+        assert_eq!(
+            status["unreviewed_commits"],
+            result["reviews"]["unreviewed_commits"]
+        );
+    };
 
-    let result = env.run(&["setup"]);
+    let stacked = env.run(&["setup"]);
+    assert_eq!(paths(&stacked), ["c.txt"]);
+    assert_eq!(stacked["store"]["flags"], json!([]));
+    assert_status_agrees(&stacked);
 
-    assert_eq!(paths(&result), ["b.txt", "c.txt"]);
-    let status = env.run(&[&["status"], store_flags(&result).as_slice()].concat());
-    assert_eq!(status["base"], result["range"]["base"], "{result}");
-    assert_eq!(
-        status["unreviewed_commits"],
-        result["reviews"]["unreviewed_commits"]
-    );
+    // The branch moves onto a `main` that `feat` is not part of.
+    env.git(&["switch", "-q", "main"]);
+    env.write("d.txt", "d\n");
+    env.commit_all("fourth");
+    let main = env.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    env.git(&["rebase", "-q", "--onto", "main", "feat", "top"]);
+    let moved = env.run(&["setup"]);
+    assert_eq!(moved["range"]["base"], main.as_str());
+    assert_eq!(paths(&moved), ["c.txt"]);
+    assert_status_agrees(&moved);
 
-    // The flags also replace a stored branch that is gone.
     env.git(&["branch", "-q", "-D", "feat"]);
     let without = env.run(&["setup"]);
-    assert_eq!(without["store"], result["store"], "{without}");
-    assert_eq!(without["reviews"], result["reviews"]);
+    assert_eq!(facts(&without), ["range"], "{without}");
+    assert_eq!(without["range"], moved["range"]);
+    assert_status_agrees(&without);
 }
 
 #[test]
@@ -951,7 +985,7 @@ fn reads_that_do_not_depend_on_each_other_run_at_the_same_time() {
     let base = host.git(&["rev-parse", "HEAD"]);
     let head = host.pull_branch(9, "feat", "main");
     Pull::new(9, &head, &base).serve(&host.env, &[]);
-    // Each of the sync and the CI read holds its answer until the other was asked for.
+    // The sync and the CI read each wait until the other was asked for.
     let log = host.env.path("forge").join("calls.log");
     let serial = host.env.path("serial");
     let wait_for = |other: &str| {
@@ -1145,7 +1179,7 @@ fn a_linked_issue_of_the_local_copy_is_listed() {
 fn a_pull_is_fetched_from_the_remote_of_its_repository() {
     let host = host();
     let base = host.git(&["rev-parse", "HEAD"]);
-    // `origin` becomes a fork with a PR 9 of its own; `upstream` has the PR asked for.
+    // `origin` becomes a fork with its own PR 9. `upstream` has the PR asked for.
     let fork = host.env.path("fork.git");
     let fork_url = "https://github.com/me/r.git";
     host.git(&["init", "-q", "--bare", fork.to_str().unwrap()]);

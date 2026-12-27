@@ -40,7 +40,7 @@ impl Provider for Gitlab {
         }
     }
 
-    /// The jobs and trigger jobs of the MR's head pipeline, when that pipeline ran its head.
+    /// The jobs and trigger jobs of the MR's head pipeline, if it ran the head.
     fn pull_checks(&self, target: &Resolved) -> Result<(PullView, Vec<Check>)> {
         let gitlab = gitlab::connect(&target.host);
         let base = project_path(&target.repo);

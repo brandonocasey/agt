@@ -31,7 +31,7 @@ const MAX_SYMLINK_HOPS: usize = 40;
 const NO_FILE: &str = "there is no such file";
 const BROKEN: &str = "its symlink target is not a file of the change's end";
 
-/// The rule files, guides and PR/MR templates for a change to `changed`, as `end_tree` holds them.
+/// The rule files, guides and PR/MR templates in `end_tree` for a change to `changed`.
 pub fn rule_paths<'p>(
     repo: &Repo,
     end_tree: &str,

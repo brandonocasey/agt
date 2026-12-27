@@ -474,8 +474,8 @@ impl Pr {
     }
 }
 
-/// The PR/MR `given` names, as `pr show` prints it, plus `squash`: `yes` when the PR/MR itself
-/// says it merges by squash, else `unknown`.
+/// The PR/MR `given` names, as `pr show` prints it, plus `squash`. That is `yes` when the PR/MR
+/// itself says it merges by squash, else `unknown`.
 pub fn facts(given: &str, gates: &dyn Gates) -> Result<Value> {
     let (repo, cli) = shown_cli(given)?;
     let provider = provider(&repo, &cli, gates)?;

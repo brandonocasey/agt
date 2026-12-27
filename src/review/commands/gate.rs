@@ -16,11 +16,23 @@ pub fn stored_pull_url(selection: Selection) -> Result<Option<String>> {
         .map(|review| review.url))
 }
 
-/// Imports the PR/MR at `url` as `review sync --pr` does, without the publish of `review sync`,
-/// and returns what that sync reports.
+/// Imports the PR/MR at `url` as `review sync --pr` does, but posts nothing. Returns what that sync
+/// reports.
 pub fn import_pull(url: &str) -> Result<Value> {
     let ctx = Ctx::new(Selection::default(), false, false, false)?;
     super::sync::sync(&ctx, Some(url), None)
+}
+
+/// The default branch stored with the target of local `branch` at `head`. The lookup uses `base`,
+/// since a clone may hold no default branch.
+pub fn stored_default_branch(branch: &str, head: &str, base: &str) -> Result<Option<String>> {
+    let selection = Selection {
+        default_branch: Some(base.to_owned()),
+        ..Selection::default()
+    };
+    let ctx = Ctx::new(selection, true, true, false)?;
+    let scope = ctx.scope_of_branch(branch.to_owned(), head.to_owned())?;
+    Ok(scope.existing.and_then(|target| target.default_branch))
 }
 
 /// The stored target `review setup` reads, and the commits it judges.

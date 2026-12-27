@@ -99,7 +99,7 @@ pub fn view(t: &dyn Transport, repo: &str, number: u64) -> Result<Pr> {
     }
 }
 
-/// `yes` when squash is the only merge method, `no` when it is not one, else `unknown`.
+/// `yes` when squash is the only merge method, `no` when it is off, else `unknown`.
 fn repository_squash(t: &dyn Transport, repo: &str) -> Result<&'static str> {
     let (owner, name) = forge::split_repo(repo);
     let query = "query MergeMethods($owner:String!,$name:String!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed}}";
