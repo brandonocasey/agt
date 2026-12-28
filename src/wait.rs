@@ -110,8 +110,11 @@ fn file_matches(pattern: &Regex, file: &Path) -> bool {
         && std::fs::read(file).is_ok_and(|bytes| pattern.is_match(&String::from_utf8_lossy(&bytes)))
 }
 
+/// The options before a subcommand that take the next word as their value.
+const GLOBAL_VALUE_OPTIONS: [&str; 4] = ["-C", "--directory", "--pick", "--format"];
+
 /// Whether `proc`, with the argv elements `argv`, is an `agt wait` started by the `agt` program
-/// named `agt_comm`, skipping the global `-C DIR` before the subcommand. `argv` is not the
+/// named `agt_comm`, skipping the global options before the subcommand. `argv` is not the
 /// space-joined `Proc::args`, which cannot tell `-C "my dir"` from two words.
 fn is_agt_wait(proc: &Proc, argv: &[String], agt_comm: &str) -> bool {
     if proc.comm != agt_comm {
@@ -119,7 +122,7 @@ fn is_agt_wait(proc: &Proc, argv: &[String], agt_comm: &str) -> bool {
     }
     let mut words = argv.iter().map(String::as_str).skip(1);
     while let Some(word) = words.next() {
-        if matches!(word, "-C" | "--directory") {
+        if GLOBAL_VALUE_OPTIONS.contains(&word) {
             words.next();
         } else if !word.starts_with('-') {
             return word == "wait";
@@ -243,6 +246,19 @@ mod tests {
     }
 
     #[test]
+    fn every_global_option_with_a_value_is_known() {
+        let command = <crate::cli::Cli as clap::CommandFactory>::command();
+        let mut names = Vec::new();
+        for option in command.get_arguments() {
+            if option.is_global_set() && option.get_action().takes_values() {
+                names.extend(option.get_short().map(|short| format!("-{short}")));
+                names.extend(option.get_long().map(|long| format!("--{long}")));
+            }
+        }
+        assert_eq!(names, GLOBAL_VALUE_OPTIONS);
+    }
+
+    #[test]
     fn agt_wait_is_found_after_global_options() {
         for (args, expected) in [
             (&["agt", "wait", "--gone-matching", "x"][..], true),
@@ -250,6 +266,9 @@ mod tests {
             (&["agt", "-C", "/tmp/my dir", "wait"], true),
             (&["agt", "--directory", "d", "wait"], true),
             (&["agt", "--offline", "wait"], true),
+            (&["agt", "--format", "text", "wait"], true),
+            (&["agt", "--format=text", "wait"], true),
+            (&["agt", "--pick", "a.b", "wait"], true),
             (&["agt", "ci", "wait", "x"], false),
             (&["agt", "-C", "wait"], false),
             (&["agt", "wait"], true),
