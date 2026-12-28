@@ -90,6 +90,9 @@ fn log_tail_limits_the_lines_and_a_short_log_prints_whole() {
     );
     assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(output.stdout_text(), "");
+    respond(&env, &glab_get(GITLAB_TRACE), "line 1\n\n");
+    let output = ci(&env, &["log", GITLAB_JOB, "--tail", "1"]);
+    assert_eq!(output.stdout_text(), "");
     let output = ci(&env, &["log", GITLAB_JOB, "--tail", "0"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
@@ -97,6 +100,92 @@ fn log_tail_limits_the_lines_and_a_short_log_prints_whole() {
         "{}",
         output.stderr_text()
     );
+}
+
+/// 300 lines with an error on lines 4, 6 and 20, far above the last 200.
+fn log_with_errors() -> String {
+    (1..=300)
+        .map(|n| match n {
+            4 | 6 | 20 => format!("error {n}\n"),
+            _ => format!("line {n}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn log_match_searches_the_whole_log_and_numbers_its_lines() {
+    let env = Env::new();
+    respond(&env, &glab_get(GITLAB_TRACE), &log_with_errors());
+    for (options, expected) in [
+        (
+            &["--match", "^error"][..],
+            "4:error 4\n6:error 6\n20:error 20\n",
+        ),
+        (
+            &["--match", "^error", "--context", "1"],
+            "3-line 3\n4:error 4\n5-line 5\n6:error 6\n7-line 7\n--\n19-line 19\n20:error 20\n21-line 21\n",
+        ),
+        (
+            &["--match", "^line (1|300)$", "--context", "1"],
+            "1:line 1\n2-line 2\n--\n299-line 299\n300:line 300\n",
+        ),
+        (&["--match", "(?i)ERROR 20"], "20:error 20\n"),
+    ] {
+        let output = ci(&env, &[&["log", GITLAB_JOB], options].concat());
+        assert!(output.status.success(), "{}", output.stderr_text());
+        assert_eq!(output.stdout_text(), expected, "{options:?}");
+        assert_eq!(output.stderr_text(), "", "{options:?}");
+    }
+    let everything = usize::MAX.to_string();
+    let output = ci(
+        &env,
+        &[
+            "log",
+            GITLAB_JOB,
+            "--match",
+            "error 4",
+            "--context",
+            &everything,
+            "--tail",
+            "300",
+        ],
+    );
+    assert_eq!(output.stdout_text().lines().count(), 300);
+}
+
+#[test]
+fn log_match_says_when_it_leaves_lines_out_or_finds_none() {
+    let env = Env::new();
+    respond(&env, &glab_get(GITLAB_TRACE), &log_with_errors());
+    let output = ci(
+        &env,
+        &["log", GITLAB_JOB, "--match", "error", "--tail", "2"],
+    );
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), "6:error 6\n20:error 20\n");
+    assert!(
+        output.stderr_text().contains("last 2 of 3"),
+        "{}",
+        output.stderr_text()
+    );
+    let output = ci(&env, &["log", GITLAB_JOB, "--match", "ERROR"]);
+    assert!(output.status.success(), "{}", output.stderr_text());
+    assert_eq!(output.stdout_text(), "");
+    assert!(
+        output.stderr_text().contains("no line"),
+        "{}",
+        output.stderr_text()
+    );
+}
+
+#[test]
+fn log_refuses_a_broken_pattern_and_context_without_one() {
+    let env = Env::new();
+    for options in [&["--match", "("][..], &["--context", "2"]] {
+        let output = ci(&env, &[&["log", GITLAB_JOB], options].concat());
+        assert_eq!(output.status.code(), Some(2), "{options:?}");
+    }
+    assert!(env.forge_calls().is_empty());
 }
 
 #[test]

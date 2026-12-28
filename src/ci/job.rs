@@ -1,6 +1,7 @@
 //! `agt ci log` prints one job's log. `agt ci retry` retries a job or the failed jobs of a run or
 //! pipeline. It also retries every job of a GitHub run or a Forgejo job or run.
 
+use std::borrow::Borrow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -226,15 +227,58 @@ pub(super) fn explain(error: TransportError, at: &Located, detail: &str) -> Erro
 
 /// The last `tail` lines of the log of the job `at` names.
 pub fn log(at: &Located, tail: usize) -> Result<String> {
+    let text = read_log(at)?;
+    Ok(last_lines(&text.lines().collect::<Vec<_>>(), tail))
+}
+
+/// Like [`log`], but only the lines `pattern` matches, with `context` lines around each.
+/// Stderr says when no line matches or `tail` leaves some out.
+pub fn search_log(at: &Located, pattern: &Regex, context: usize, tail: usize) -> Result<String> {
+    let found = matching_lines(&read_log(at)?, pattern, context);
+    if found.is_empty() {
+        eprintln!("agt: no line of the log matches");
+    } else if found.len() > tail {
+        eprintln!(
+            "agt: printing the last {tail} of {} found lines; raise --tail for more",
+            found.len()
+        );
+    }
+    Ok(last_lines(&found, tail))
+}
+
+fn read_log(at: &Located) -> Result<String> {
     if let Subject::Run(_) = at.subject {
         return usage("agt ci log takes a job, not a run: give a job URL or id");
     }
-    let text = provider(at.forge).log(at)?;
-    Ok(last_lines(&text, tail))
+    provider(at.forge).log(at)
 }
 
-fn last_lines(text: &str, count: usize) -> String {
+/// The matching lines and their context, as `grep -n` prints them.
+/// `--` separates groups that do not touch.
+fn matching_lines(text: &str, pattern: &Regex, context: usize) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
+    let matches: Vec<bool> = lines.iter().map(|line| pattern.is_match(line)).collect();
+    let mut found = Vec::new();
+    let mut printed_to = 0;
+    for (index, _) in matches.iter().enumerate().filter(|(_, matched)| **matched) {
+        let from = index.saturating_sub(context).max(printed_to);
+        let to = index
+            .saturating_add(context)
+            .saturating_add(1)
+            .min(lines.len());
+        if context > 0 && printed_to > 0 && from > printed_to {
+            found.push("--".to_owned());
+        }
+        for shown in from..to {
+            let mark = if matches[shown] { ':' } else { '-' };
+            found.push(format!("{}{mark}{}", shown + 1, lines[shown]));
+        }
+        printed_to = to;
+    }
+    found
+}
+
+fn last_lines<L: Borrow<str>>(lines: &[L], count: usize) -> String {
     let mut out = lines[lines.len().saturating_sub(count)..].join("\n");
     if !out.is_empty() {
         out.push('\n');

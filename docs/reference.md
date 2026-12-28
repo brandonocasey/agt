@@ -1967,7 +1967,7 @@ It also lists failed checks and failing specs, reads one job's log and retries j
 agt ci wait TARGET... [--job NAME... | --merged] [--timeout TIME] [--interval TIME] [--max-interval TIME] [--remote NAME|HOST/REPO]
 agt ci watch TARGET... [--on KIND,...] [--until WHEN,...] [--timeout TIME] [--interval TIME] [--max-interval TIME] [--remote NAME|HOST/REPO]
 agt ci failures <TARGET> [--limit N] [--remote NAME|HOST/REPO]
-agt ci log <JOB> [--tail N] [--remote NAME|HOST/REPO]
+agt ci log <JOB> [--tail N] [--match REGEX [--context N]] [--remote NAME|HOST/REPO]
 agt ci retry <TARGET> [--failed | --all-jobs] [--remote NAME|HOST/REPO] [--dry-run]
 ```
 
@@ -2147,6 +2147,17 @@ The id of a GitHub check is the job id that `log` and `retry` take.
 `log <JOB> [JOB_INDEX]` prints the last `--tail` (200) lines of one job's log.
 It removes terminal escape sequences and other control characters.
 It keeps tabs and newlines, and turns a lone carriage return into a line break.
+
+With `--match REGEX` it searches the whole log and prints only the matching lines.
+`--context N` adds the N lines before and after each match.
+The lines look like those of `grep -n`: `12:match`, `13-context`, and `--` between groups.
+
+Case matters unless the pattern starts with `(?i)`.
+GitHub starts each line with a timestamp, and GitLab can too. On such a line `^` does not reach the message.
+
+`--tail` then limits the found lines. Stderr says when it leaves some out, or when no line matches.
+Both cases exit 0.
+
 `<JOB>` is one of:
 
 - a GitLab job URL (`https://HOST/GROUP/PROJECT/-/jobs/N`)

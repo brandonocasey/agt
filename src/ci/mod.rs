@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
+use regex::Regex;
 
 use crate::core::duration;
 use crate::core::error::{Error, Result, usage};
@@ -42,7 +43,8 @@ Examples:
   agt ci watch '#123'                 # an event for each change of PR 123, until it merges
   agt ci watch '#123' --on comment,review --until checks_done
   agt ci failures '#123'              # failed jobs and failing specs
-  agt ci log 456 --tail 50            # the last 50 lines of job 456")]
+  agt ci log 456 --tail 50            # the last 50 lines of job 456
+  agt ci log 456 --match 'error|panicked' --context 3   # search the whole log of job 456")]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -204,7 +206,7 @@ enum Command {
         #[arg(long, value_name = "NAME|HOST/REPO")]
         remote: Option<String>,
     },
-    /// Print the end of one job's log.
+    /// Print the end of one job's log, or search the log.
     ///
     /// <JOB> is one of:
     ///   a GitLab job URL (https://HOST/GROUP/PROJECT/-/jobs/N)
@@ -227,9 +229,16 @@ enum Command {
         /// Optional 0-based job index when <JOB> is a Forgejo/Gitea run number.
         #[arg(value_name = "JOB_INDEX")]
         job_index: Option<u64>,
-        /// How many of the last lines to print.
+        /// How many of the last lines to print. With --match, of the found lines.
         #[arg(long, value_name = "N", default_value_t = 200, value_parser = at_least_one)]
         tail: usize,
+        /// Print the lines of the whole log that match, with their line numbers.
+        /// `(?i)` at the start ignores case; `^` misses text after a timestamp.
+        #[arg(long = "match", value_name = "REGEX")]
+        pattern: Option<Regex>,
+        /// With --match, how many lines to print before and after each match.
+        #[arg(long, value_name = "N", default_value_t = 0, requires = "pattern")]
+        context: usize,
         /// Tracker for a job id, run/index, or relative link: a git remote name or `host/repo`.
         /// Default: origin's tracker, else the only one.
         #[arg(long, value_name = "NAME|HOST/REPO")]
@@ -355,10 +364,15 @@ pub fn run(cli: Cli) -> Result<Output> {
             job,
             job_index,
             tail,
+            pattern,
+            context,
             remote,
         } => {
             let at = job::locate_with_index(&job, job_index, remote.as_deref())?;
-            return Ok(Output::Text(job::log(&at, tail)?));
+            return Ok(Output::Text(match pattern {
+                Some(pattern) => job::search_log(&at, &pattern, context, tail)?,
+                None => job::log(&at, tail)?,
+            }));
         }
         Command::Retry {
             target,
