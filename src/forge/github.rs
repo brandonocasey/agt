@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::core::clock;
 use crate::core::error::{Error, Result, fail};
+use crate::core::parallel::join;
 use crate::forge::anchors;
 use crate::forge::service::{
     ApproveCap, BatchPoster, Capabilities, Inline, Kind, Method, Pagination, Placement, Position,
@@ -684,7 +685,13 @@ fn issue_comments(pager: &Pager) -> Result<Vec<ThreadData>> {
 
 fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
     let pager = pager(gh, repo, number)?;
-    let (first, mut threads) = review_threads(&pager)?;
+    // Each waits on the network and none needs another.
+    let (threads, reviews, comments) = std::thread::scope(|scope| {
+        let reviews = scope.spawn(|| review_bodies(&pager, Reviews::WithBody));
+        let comments = scope.spawn(|| issue_comments(&pager));
+        (review_threads(&pager), join(reviews), join(comments))
+    });
+    let (first, mut threads) = threads?;
     let pull = first
         .pointer(&format!("/data/repository/{}", pager.root))
         .ok_or_else(|| Error::new(format!("GitHub has no PR {repo}#{number}")))?;
@@ -704,8 +711,8 @@ fn fetch(gh: &dyn Transport, repo: &str, number: u64) -> Result<Fetched> {
             .map(|time| clock::normalize(&time))
             .transpose()?,
     };
-    threads.extend(review_bodies(&pager, Reviews::WithBody)?);
-    threads.extend(issue_comments(&pager)?);
+    threads.extend(reviews?);
+    threads.extend(comments?);
     Ok(Fetched {
         pr,
         threads,

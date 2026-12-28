@@ -7,6 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::core::harness::Harness;
 use crate::core::local;
+use crate::core::parallel::{parallel, workers};
 use crate::core::transcripts::json::text;
 use crate::core::transcripts::{Step, Transcript, Walker, is_scratch, roots};
 use crate::sessions::Scope;
@@ -282,26 +283,38 @@ pub(super) fn scoped(root: &Path) -> Scope {
     }
 }
 
+/// Transcripts per batch: enough to keep every thread busy, few enough to hold in memory.
+const BATCH: usize = 64;
+
+/// The transcripts in scope, in order. Several threads read them.
 pub fn load(scope: &Scope, needs: Needs) -> impl Iterator<Item = Loaded> + '_ {
-    transcripts(scope).into_iter().map(move |transcript| {
-        let mut records = Vec::new();
-        transcript.records(&scope.since_iso, |record| {
-            records.extend(match text(record, "type") {
-                "result" => needs.calls.then(|| record.clone()),
-                _ => compact(record, needs, &scope.home),
-            });
-        });
-        let links = if needs.agents {
-            super::agents::links(&transcript, &scope.since_iso)
-        } else {
-            super::agents::Links::default()
-        };
-        Loaded {
-            transcript,
-            records,
-            links,
-        }
+    let mut waiting = transcripts(scope);
+    std::iter::from_fn(move || {
+        let batch: Vec<Transcript> = waiting.drain(..BATCH.min(waiting.len())).collect();
+        let read = |transcript: &Transcript| read(transcript, scope, needs);
+        (!batch.is_empty()).then(|| parallel(&batch, workers(), read))
     })
+    .flatten()
+}
+
+fn read(transcript: &Transcript, scope: &Scope, needs: Needs) -> Loaded {
+    let mut records = Vec::new();
+    transcript.records(&scope.since_iso, |record| {
+        records.extend(match text(record, "type") {
+            "result" => needs.calls.then(|| record.clone()),
+            _ => compact(record, needs, &scope.home),
+        });
+    });
+    let links = if needs.agents {
+        super::agents::links(transcript, &scope.since_iso)
+    } else {
+        super::agents::Links::default()
+    };
+    Loaded {
+        transcript: transcript.clone(),
+        records,
+        links,
+    }
 }
 
 #[cfg(test)]
@@ -309,6 +322,24 @@ mod tests {
     use super::*;
 
     const HOME: &str = "/home/al";
+
+    #[test]
+    fn transcripts_past_one_batch_load_in_order() {
+        let dir = tempfile::tempdir().expect("temporary transcript root");
+        let files: Vec<String> = (0..=2 * BATCH)
+            .map(|number| {
+                let path = dir.path().join(format!("{number}.jsonl"));
+                fs::write(&path, "{}\n").expect("write transcript");
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
+        let mut scope = scoped(dir.path());
+        scope.files.clone_from(&files);
+        let loaded: Vec<String> = load(&scope, Needs::default())
+            .map(|transcript| transcript.path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(loaded, files);
+    }
 
     #[test]
     fn reports_reuse_records_after_the_source_disappears() {

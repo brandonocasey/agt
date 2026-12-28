@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::{NOT_PUSHED, Request, tip};
 use crate::core::config::{Config, Kind, RemoteSet};
 use crate::core::error::{Result, fail};
+use crate::core::parallel::join;
 use crate::forge;
 use crate::forge::landed::Source;
 use crate::forge::select::{Selected, select_tracker};
@@ -23,11 +24,17 @@ pub fn run(request: &mut Request) -> Result<(Value, u8)> {
     let (remote, selected) = choose(repo, remote)?;
     let remote = remote.as_str();
     let local = tip(repo, branch)?;
-    let remote_commit = if wants_default {
-        fetch_with_default(request, remote)?
-    } else {
-        fetch(repo, remote, branch)?
-    };
+    // The PR/MR lookup needs only the local commit, so it runs beside the fetch.
+    let (remote_commit, pr) = std::thread::scope(|scope| {
+        let pr = scope.spawn(|| pull_report(selected.as_ref(), branch, &local));
+        let remote_commit = if wants_default {
+            fetch_with_default(request, remote)
+        } else {
+            fetch(repo, remote, branch)
+        };
+        (remote_commit, join(pr))
+    });
+    let remote_commit = remote_commit?;
     let (state, ahead, behind) = match &remote_commit {
         None => ("missing", None, None),
         Some(commit) if *commit == local => ("equal", Some(0), Some(0)),
@@ -44,7 +51,7 @@ pub fn run(request: &mut Request) -> Result<(Value, u8)> {
         }
     };
     // The git comparison stands without the forge: a failed lookup leaves `pr` null.
-    let pr = pull_report(selected.as_ref(), branch, &local).unwrap_or_else(|error| {
+    let pr = pr.unwrap_or_else(|error| {
         eprintln!("warning: PR/MR lookup failed, `pr` is null: {error}");
         None
     });

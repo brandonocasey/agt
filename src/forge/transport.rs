@@ -84,7 +84,7 @@ pub fn parse<'a, T: Deserialize<'a>>(value: &'a Value, what: &str) -> Result<T, 
         .map_err(|error| TransportError::new(format!("unexpected {what} reply: {error}")))
 }
 
-pub trait Transport {
+pub trait Transport: Sync {
     fn send(&self, request: &Request) -> std::result::Result<Response, TransportError>;
     /// What a dry run shows for a request; nothing for a transport that has no command line.
     fn render(&self, _request: &Request) -> Vec<String> {

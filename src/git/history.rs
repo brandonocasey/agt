@@ -98,7 +98,7 @@ impl Repo {
             return Ok(found);
         }
         let input = format!("{}\n", present.join("\n")).into_bytes();
-        let listing = text(self.checked(
+        let listing = self.checked(
             &[
                 "log",
                 "--no-walk=unsorted",
@@ -107,8 +107,9 @@ impl Repo {
             ],
             Some(input),
             &[],
-        )?)?;
-        for line in listing.lines() {
+        )?;
+        // A strict decode would lose every commit over one name in another encoding.
+        for line in String::from_utf8_lossy(&listing).lines() {
             let mut parts = line.splitn(3, '\0');
             if let (Some(sha), Some(author), Some(subject)) =
                 (parts.next(), parts.next(), parts.next())
@@ -117,6 +118,61 @@ impl Repo {
             }
         }
         Ok(found)
+    }
+
+    /// The subject of each of `commits` that names a commit, keyed by the name given.
+    pub fn subjects_by_commit<'a>(&self, commits: &[&'a str]) -> Result<HashMap<&'a str, String>> {
+        let ids = self.commit_ids(commits)?;
+        let shas: Vec<&str> = ids.values().map(String::as_str).collect();
+        let authored = self.authored(&shas)?;
+        Ok(ids
+            .iter()
+            .filter_map(|(name, id)| Some((*name, authored.get(id)?.1.clone())))
+            .collect())
+    }
+
+    /// For each of `merges`, the commits of `tips` that reach it, from one git process. `base`
+    /// MUST reach none of `merges`: the walk leaves out every commit it reaches.
+    pub fn tips_reaching<'a>(
+        &self,
+        merges: &[&'a str],
+        tips: &HashSet<&str>,
+        base: Option<&str>,
+    ) -> Result<HashMap<&'a str, HashSet<String>>> {
+        let mut input: String = tips.iter().map(|tip| format!("{tip}\n")).collect();
+        if let Some(base) = base {
+            input.push_str(&format!("^{base}\n"));
+        }
+        let args = ["rev-list", "--parents", "--stdin"];
+        let listing = text(self.checked(&args, Some(input.into_bytes()), &[])?)?;
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for line in listing.lines() {
+            let mut commits = line.split(' ');
+            let commit = commits.next().unwrap_or_default();
+            for parent in commits {
+                children.entry(parent).or_default().push(commit);
+            }
+        }
+        let reaching = |merge: &'a str| {
+            let mut found = HashSet::from([merge]);
+            let mut pending = vec![merge];
+            while let Some(commit) = pending.pop() {
+                for child in children.get(commit).into_iter().flatten().copied() {
+                    if found.insert(child) {
+                        pending.push(child);
+                    }
+                }
+            }
+            found
+                .into_iter()
+                .filter(|commit| tips.contains(commit))
+                .map(str::to_owned)
+                .collect()
+        };
+        Ok(merges
+            .iter()
+            .map(|merge| (*merge, reaching(merge)))
+            .collect())
     }
 
     /// The facts of each non-merge commit in `from..to`, oldest first. With `authors`, only

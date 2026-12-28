@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::core::clock;
 use crate::core::error::{Error, Result};
+use crate::core::parallel::join;
 use crate::forge::anchors;
 use crate::forge::service::{
     ApproveCap, Capabilities, DraftPoster, Inline, Kind, Method, Pagination, Placement, Position,
@@ -640,12 +641,18 @@ fn fetch(glab: &dyn Transport, project: &str, iid: u64) -> Result<Fetched> {
             .transpose()?,
         url: url.clone(),
     };
-    let threads = discussions(glab, &base, &url)?;
-    let drafts = glab
-        .items(
-            &Request::get(format!("{base}/draft_notes?per_page=100")),
-            &CAPS.pagination,
-        )?
+    // Each waits on the network and neither needs the other.
+    let (threads, drafts) = std::thread::scope(|scope| {
+        let drafts = scope.spawn(|| {
+            glab.items(
+                &Request::get(format!("{base}/draft_notes?per_page=100")),
+                &CAPS.pagination,
+            )
+        });
+        (discussions(glab, &base, &url), join(drafts))
+    });
+    let threads = threads?;
+    let drafts = drafts?
         .iter()
         .filter_map(|draft| {
             Some(Draft {

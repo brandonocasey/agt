@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
 
@@ -77,9 +77,9 @@ fn read_cursors(
     std::result::Result<usize, TransportError>,
     Vec<Option<String>>,
 ) {
-    let reads_so_far = Cell::new(0);
+    let reads_so_far = AtomicUsize::new(0);
     let host = Scripted::new(move |_| {
-        let next = cursor.get(reads_so_far.replace(reads_so_far.get() + 1));
+        let next = cursor.get(reads_so_far.fetch_add(1, Ordering::SeqCst));
         Ok(json!({"pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}}))
     });
     let transport: &dyn Transport = &host;

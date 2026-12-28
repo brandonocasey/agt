@@ -119,6 +119,22 @@ fn a_remembering_repo_does_not_keep_a_read_that_failed() {
 }
 
 #[test]
+fn a_remembering_repo_finds_an_ancestor_that_a_later_fetch_brings() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo();
+    let (_, revs) = history(&sandbox);
+    let repo = sandboxed(&sandbox).remembering_refs();
+    let copy = sandbox.path().join("copy");
+    let copy_path = copy.to_str().unwrap();
+    sandbox.git(&root, &["clone", "-q", ".", copy_path]);
+    sandbox.git(&copy, &["commit", "-q", "--allow-empty", "-m", "c3"]);
+    let c3 = sandboxed_at(&sandbox, &copy).head().unwrap();
+    assert!(!repo.is_ancestor(&revs[0], &c3).unwrap());
+    sandbox.git(&root, &["fetch", "-q", copy_path]);
+    assert!(repo.is_ancestor(&revs[0], &c3).unwrap());
+}
+
+#[test]
 fn the_default_branch_honours_init_default_branch_everywhere() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo();

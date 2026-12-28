@@ -11,6 +11,7 @@ use crate::core::clock;
 use crate::core::config::same_location;
 use crate::core::error::{Result, usage};
 use crate::core::output::{self, Output};
+use crate::core::parallel::{parallel, workers};
 use crate::core::table::table;
 use crate::forge::auto::Offline;
 use crate::forge::landed::Source;
@@ -19,7 +20,7 @@ use crate::review::cli::ReportArgs;
 use crate::store::model::{Check, Forge, Outcome, Resolution, Target, TargetKind, Thread};
 
 use super::run::check_review_name;
-use super::status::{earlier_versions, review_entry, status};
+use super::status::{earlier_versions, review_entry, status, status_among};
 use super::{Ctx, qa};
 
 /// Which part of a target's state a command reports.
@@ -185,21 +186,30 @@ fn fixed(ctx: &Ctx, target: Option<&Target>) -> Value {
     let Some(target) = target else {
         return json!({ "threads": [], "checks": [] });
     };
-    let threads: Vec<Value> = target
+    let resolved: Vec<(&Thread, &str)> = target
         .threads
         .iter()
         .filter(|thread| thread.resolved)
         .filter_map(|thread| match &thread.resolution {
-            Some(Resolution::Fixed { sha }) => Some(json!({
+            Some(Resolution::Fixed { sha }) => Some((thread, sha.as_str())),
+            _ => None,
+        })
+        .collect();
+    let shas: Vec<&str> = resolved.iter().map(|(_, sha)| *sha).collect();
+    // A commit that cannot be read has no subject.
+    let subjects = ctx.repo.subjects_by_commit(&shas).unwrap_or_default();
+    let threads: Vec<Value> = resolved
+        .iter()
+        .map(|(thread, sha)| {
+            json!({
                 "id": thread.id,
                 "type": thread.kind,
                 "severity": thread.severity,
                 "check": thread.check,
                 "sha": sha,
-                "subject": ctx.repo.subject(sha).ok(),
+                "subject": subjects.get(sha),
                 "summary": summary_line(thread),
-            })),
-            _ => None,
+            })
         })
         .collect();
     let mut checks: Vec<&Check> = target.qa_runs.iter().flat_map(|run| &run.checks).collect();
@@ -765,16 +775,16 @@ fn counts(status: &Value, section: Section) -> Value {
 }
 
 /// Every open PR/MR, and local targets with no PR/MR, with their review and QA counts.
-fn summary(ctx: &mut Ctx, section: Section, limit: Option<u32>) -> Result<Value> {
+fn summary(ctx: &Ctx, section: Section, limit: Option<u32>) -> Result<Value> {
     let (mut rows, note) = rows(ctx)?;
     rows.truncate(crate::core::shape::row_limit(limit));
-    let selected = ctx.selection.target.take();
+    let stored = ctx.store.targets(&ctx.dir)?;
+    let statuses = parallel(&rows, workers(), |row| {
+        let target = row.target.as_ref()?;
+        Some(status_among(ctx, &stored, &target.key))
+    });
     let mut entries = Vec::new();
-    for row in rows {
-        let evaluated = row.target.as_ref().map(|target| {
-            ctx.selection.target = Some(target.key.clone());
-            status(ctx, None)
-        });
+    for (row, evaluated) in rows.iter().zip(statuses) {
         let mut entry = json!({
             "number": row.number,
             "url": row.url,
@@ -798,7 +808,6 @@ fn summary(ctx: &mut Ctx, section: Section, limit: Option<u32>) -> Result<Value>
         }
         entries.push(entry);
     }
-    ctx.selection.target = selected;
     Ok(json!({
         "repo": ctx.repo_key,
         "offline": note.is_some(),

@@ -2,6 +2,7 @@
 //! commits, what was fixed, and the `--all` summary. Piped output is JSON; the text renderers
 //! are unit-tested on fixed JSON.
 
+use std::fs;
 use std::process::Output;
 
 use serde_json::{Value, json};
@@ -225,6 +226,23 @@ fn fixed_threads_and_checks_name_their_fix_commit() {
 }
 
 #[test]
+fn a_fix_by_an_author_git_prints_in_another_encoding_keeps_its_subject() {
+    let (env, _, finding) = reviewed();
+    env.write("a.txt", &numbered(10, &[(3, "fixed")]));
+    env.git_env(
+        &["commit", "-qam", "fix the total"],
+        &[("GIT_AUTHOR_NAME", "José")],
+    );
+    let fix = env.git(&["rev-parse", "HEAD"]);
+    env.run(&["resolve", &finding, "--fixed", &fix]);
+    env.git(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+
+    let status = env.run(&["status"]);
+    let threads = &status["fixed"]["threads"];
+    assert_eq!(threads[0]["subject"], "fix the total", "{status}");
+}
+
+#[test]
 fn a_branch_and_a_worktree_name_the_same_target() {
     let (env, _, _) = reviewed();
     env.git(&["switch", "-q", "main"]);
@@ -388,6 +406,24 @@ fn the_summary_lists_open_mrs_oldest_first_then_local_targets() {
     let qa_only = success(&agt(&env, &["qa", "status"], &["--all"], &[]));
     assert_eq!(qa_only["targets"][1]["open"], 0);
     assert_eq!(qa_only["targets"][1]["qa"], Value::Null);
+}
+
+#[test]
+fn a_target_that_cannot_be_read_leaves_the_others_listed() {
+    let env = Env::with_branch().offline();
+    local_only(&env, "broken");
+    let tree = env.git(&["rev-parse", "HEAD^{tree}"]);
+    local_only(&env, "intact");
+    let object = format!(".git/objects/{}/{}", &tree[..2], &tree[2..]);
+    fs::remove_file(env.repo.join(object)).unwrap();
+
+    let summary = success(&agt(&env, &["status"], &["--all"], &[]));
+    let row = |branch: &str| {
+        let rows = summary["targets"].as_array().unwrap();
+        rows.iter().find(|row| row["branch"] == branch).unwrap()
+    };
+    assert!(row("broken")["error"].is_string(), "{summary}");
+    assert_eq!(row("intact")["unreviewed"], 1, "{summary}");
 }
 
 #[test]
