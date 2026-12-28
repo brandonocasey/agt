@@ -7,6 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::core::harness::Harness;
 use crate::core::local;
+use crate::core::transcripts::json::text;
 use crate::core::transcripts::{Step, Transcript, Walker, is_scratch, roots};
 use crate::sessions::Scope;
 
@@ -131,7 +132,7 @@ impl Loaded {
 }
 
 fn compact(record: &serde_json::Value, needs: Needs, home: &Path) -> Option<serde_json::Value> {
-    use crate::core::transcripts::json::{get, head, text};
+    use crate::core::transcripts::json::{get, head};
     use serde_json::{Value, json};
 
     let kind = text(record, "type");
@@ -240,6 +241,7 @@ fn compact(record: &serde_json::Value, needs: Needs, home: &Path) -> Option<serd
         "type": kind,
         "subtype": get(record, "subtype"),
         "timestamp": get(record, "timestamp"),
+        "session_id": get(record, "session_id"),
         "typed": typed,
         "message": message_summary,
     });
@@ -284,9 +286,10 @@ pub fn load(scope: &Scope, needs: Needs) -> impl Iterator<Item = Loaded> + '_ {
     transcripts(scope).into_iter().map(move |transcript| {
         let mut records = Vec::new();
         transcript.records(&scope.since_iso, |record| {
-            if let Some(summary) = compact(record, needs, &scope.home) {
-                records.push(summary);
-            }
+            records.extend(match text(record, "type") {
+                "result" => needs.calls.then(|| record.clone()),
+                _ => compact(record, needs, &scope.home),
+            });
         });
         let links = if needs.agents {
             super::agents::links(&transcript, &scope.since_iso)

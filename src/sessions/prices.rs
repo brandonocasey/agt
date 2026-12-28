@@ -8,31 +8,21 @@ use serde_json::{Map, Value};
 
 use crate::core::error::{Error, Result};
 use crate::core::local;
+use crate::core::transcripts::Call;
 use crate::core::transcripts::json::{count, get, text};
-
-/// The usage keys of a response, in the order input, cache write, cache read, output.
-pub const USAGE_KEYS: [&str; 4] = [
-    "input_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-    "output_tokens",
-];
-
-/// The tokens of a response's `usage`, in the order of [`USAGE_KEYS`].
-pub fn tokens(usage: &Value) -> [i64; 4] {
-    USAGE_KEYS.map(|key| count(usage, key))
-}
-
-/// The context a response read: its input, cache write and cache read tokens.
-pub fn context(usage: &Value) -> i64 {
-    tokens(usage)[..3].iter().sum()
-}
+use crate::core::transcripts::usage::tokens;
 
 pub struct Prices {
     /// The user's file; searched first.
     user: Map<String, Value>,
     built_in: Map<String, Value>,
 }
+
+/// Cost of a cache write, a cache read and an output token, in input tokens.
+/// These estimate shares of a cost; per-model prices are not used.
+pub const WRITE_WEIGHT: f64 = 2.0;
+pub const READ_WEIGHT: f64 = 0.1;
+pub const OUTPUT_WEIGHT: f64 = 5.0;
 
 /// USD for one response, split by what was billed.
 #[derive(Clone, Copy, Default)]
@@ -51,6 +41,32 @@ impl Parts {
 
     pub fn total(self) -> f64 {
         self.values().iter().fold(0.0, |sum, value| sum + value)
+    }
+
+    /// The parts relative to an input token, for a model without rates.
+    fn weighted(usage: &Value) -> Self {
+        let [input, written, read, output] = tokens(usage).map(|count| count as f64);
+        Self {
+            input,
+            write: written * WRITE_WEIGHT,
+            read: read * READ_WEIGHT,
+            output: output * OUTPUT_WEIGHT,
+        }
+    }
+
+    /// Scales the parts to a total of `usd`.
+    fn of_total(self, usd: f64) -> Self {
+        let sum = self.total();
+        if sum == 0.0 {
+            return self;
+        }
+        let factor = usd / sum;
+        Self {
+            input: self.input * factor,
+            write: self.write * factor,
+            read: self.read * factor,
+            output: self.output * factor,
+        }
     }
 }
 
@@ -82,6 +98,12 @@ fn models_of(raw: &str) -> std::result::Result<Map<String, Value>, String> {
     }
 }
 
+/// Whether the rest of a model's name starts with a version such as `-6`. A date has more digits.
+fn adds_version(rest: &str) -> bool {
+    let number = rest.split('-').nth(1).unwrap_or_default();
+    (1..=2).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn rate(rates: &Value, key: &str) -> f64 {
     get(rates, key).as_f64().unwrap_or_default()
 }
@@ -108,8 +130,8 @@ impl Prices {
         Ok(Self { user, built_in })
     }
 
-    /// The rates of the longest name in `models` that equals `model` or prefixes it before a `-`.
-    fn longest<'a>(models: &'a Map<String, Value>, model: &str) -> Option<&'a Value> {
+    /// The entry with the longest name that equals `model` or prefixes it before a `-`.
+    fn longest<'a>(models: &'a Map<String, Value>, model: &str) -> Option<(&'a String, &'a Value)> {
         let mut best: Option<(&String, &Value)> = None;
         for (name, rates) in models {
             let fits = model == name
@@ -120,16 +142,30 @@ impl Prices {
                 best = Some((name, rates));
             }
         }
-        best.map(|(_, rates)| rates)
+        best
     }
 
     /// Uses the user's rates for `model` when a key matches, else the built-in ones.
     /// A user key for a model family beats a more specific built-in key.
     fn rates(&self, model: &str) -> Option<&Value> {
-        Self::longest(&self.user, model).or_else(|| Self::longest(&self.built_in, model))
+        if let Some((_, rates)) = Self::longest(&self.user, model) {
+            return Some(rates);
+        }
+        let (name, rates) = Self::longest(&self.built_in, model)?;
+        (!adds_version(&model[name.len()..])).then_some(rates)
     }
 
-    /// USD parts for one response, or `None` for a model neither table prices.
+    /// Like [`Self::usd`] for one call. If its log states the cost, the rates only split it.
+    pub fn call_usd(&self, call: &Call) -> Option<Parts> {
+        let parts = self.usd(&call.model, &call.usage);
+        let Some(usd) = call.usd else {
+            return parts;
+        };
+        let parts = parts.unwrap_or_else(|| Parts::weighted(&call.usage));
+        Some(parts.of_total(usd))
+    }
+
+    /// USD parts of `usage`, or `None` for a model neither table prices.
     pub fn usd(&self, model: &str, usage: &Value) -> Option<Parts> {
         let base = self.rates(model)?;
         let [input, written, read, output] = tokens(usage).map(|count| count as f64);
@@ -187,5 +223,23 @@ mod tests {
         let parts = prices.usd("claude-opus-4-8-20260101", &usage).unwrap();
         assert!((parts.input - 5.0).abs() < 1e-9);
         assert!(prices.usd("no-such-model", &usage).is_none());
+    }
+
+    #[test]
+    fn a_built_in_price_covers_dates_but_no_other_version() {
+        let prices = Prices {
+            user: Map::new(),
+            built_in: models_of(r#"{"models": {"claude-opus-5": {"input": 5}}}"#).unwrap(),
+        };
+        let usage = serde_json::json!({"input_tokens": 1_000_000});
+        for (model, priced) in [
+            ("claude-opus-5", true),
+            ("claude-opus-5-20260101", true),
+            ("claude-opus-5-2026-01-01", true),
+            ("claude-opus-5-6", false),
+            ("claude-opus-5-10-20260101", false),
+        ] {
+            assert_eq!(prices.usd(model, &usage).is_some(), priced, "{model}");
+        }
     }
 }

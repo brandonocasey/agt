@@ -14,9 +14,10 @@ use crate::core::clock;
 use crate::core::error::Result;
 use crate::core::harness::{self, Harness};
 use crate::core::transcripts::json::{count, display, get, head, key, object, text, truthy};
+use crate::core::transcripts::usage::tokens;
 use crate::sessions::Scope;
 use crate::sessions::fmt::{self, grouped, tok};
-use crate::sessions::prices::{Prices, tokens};
+use crate::sessions::prices::{OUTPUT_WEIGHT, Prices, READ_WEIGHT, WRITE_WEIGHT};
 use crate::sessions::source::Loaded;
 use crate::sessions::spend::short_project;
 
@@ -135,12 +136,6 @@ pub(super) fn tool_key(name: &str, input: &Value, home: &Path) -> String {
     }
     name.to_owned()
 }
-
-/// Cost of a cache write, a cache read and an output token, relative to an input token.
-/// These estimate tool traffic's share of cost; per-model prices are not used.
-const WRITE_WEIGHT: f64 = 2.0;
-const READ_WEIGHT: f64 = 0.1;
-const OUTPUT_WEIGHT: f64 = 5.0;
 
 /// About four characters per token.
 pub(super) fn est_text_tokens(text: &str) -> f64 {
