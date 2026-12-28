@@ -13,7 +13,7 @@ use crate::forge::service::{
     Posted, ReplyCap, Request, ReviewService, ReviewSubject, Service, Wanted,
 };
 use crate::forge::transport::{Cli, CliTransport, Transport};
-use crate::forge::{self, CommentData, Draft, Fetched, PrInfo, PullNode, ThreadData};
+use crate::forge::{self, CommentData, Draft, Fetched, Mergeability, PrInfo, PullNode, ThreadData};
 use crate::git::Repo;
 use crate::store::model::{
     Anchor, Forge, RemoteComment, RemoteKind, RemoteThread, Review, ReviewState, Side,
@@ -82,9 +82,25 @@ pub fn pull_node(node: &Value) -> PullNode {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect(),
-        mergeable: node["has_conflicts"].as_bool().map(|conflicts| !conflicts),
+        mergeability: mergeability(node),
         base_sha: forge::text(node, "/diff_refs/base_sha"),
         reviewers: forge::names(node, "/reviewers", "/username"),
+    }
+}
+
+/// `has_conflicts` is false until GitLab has worked out `merge_status`; reading one MR starts that
+/// check. <https://docs.gitlab.com/api/merge_requests/#get-single-mr>
+fn mergeability(node: &Value) -> Mergeability {
+    match (
+        node["has_conflicts"].as_bool(),
+        node["merge_status"].as_str(),
+    ) {
+        (Some(true), _) => Mergeability::Conflict,
+        (Some(false), Some("unchecked" | "checking" | "cannot_be_merged_recheck")) => {
+            Mergeability::Checking
+        }
+        (Some(false), _) => Mergeability::Clean,
+        (None, _) => Mergeability::Unknown,
     }
 }
 
@@ -851,11 +867,21 @@ mod tests {
             "updated_at": "2026-10-01T00:00:00Z",
         }));
         assert_eq!(node.body.as_deref(), Some("text"));
-        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.mergeability, Mergeability::Conflict);
         assert_eq!(node.base_sha.as_deref(), Some("b1"));
         assert_eq!(node.labels, ["bug", "ui"]);
         assert_eq!(node.reviewers, ["ann"]);
-        assert_eq!(pull_node(&json!({})).mergeable, None);
+        assert_eq!(pull_node(&json!({})).mergeability, Mergeability::Unknown);
+        let merge_status = |status: &str| {
+            pull_node(&json!({"has_conflicts": false, "merge_status": status})).mergeability
+        };
+        assert_eq!(merge_status("unchecked"), Mergeability::Checking);
+        assert_eq!(merge_status("checking"), Mergeability::Checking);
+        assert_eq!(
+            merge_status("cannot_be_merged_recheck"),
+            Mergeability::Checking
+        );
+        assert_eq!(merge_status("can_be_merged"), Mergeability::Clean);
     }
 
     #[test]

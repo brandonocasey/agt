@@ -29,8 +29,9 @@ fn pr(node: &Value) -> Pr {
     let draft = shared.draft;
     let state = shared.state.unwrap_or(ReviewState::Open);
     let (mergeable, merge_state) = match (state, node["mergeable"].as_bool()) {
+        // Forgejo reports every draft as not mergeable, with or without a conflict.
+        (ReviewState::Open, Some(_)) if draft => ("blocked", "draft"),
         (ReviewState::Open, Some(false)) => ("conflicting", "conflict"),
-        (ReviewState::Open, Some(true)) if draft => ("blocked", "draft"),
         (ReviewState::Open, Some(true)) => ("mergeable", "mergeable"),
         (ReviewState::Open, None) => ("unknown", "unknown"),
         _ => ("unknown", ""),
@@ -350,6 +351,12 @@ mod tests {
         assert!(found.same_repo);
         let conflicting = pr(&json!({"state": "open", "mergeable": false}));
         assert!(conflicting.conflicts);
+        let draft = pr(&json!({"state": "open", "draft": true, "mergeable": false}));
+        assert_eq!(
+            (draft.mergeable.as_str(), draft.merge_state.as_str()),
+            ("blocked", "draft")
+        );
+        assert!(!draft.conflicts);
         let merged = pr(&json!({"state": "closed", "merged": true, "mergeable": false}));
         assert_eq!(
             (merged.state, merged.mergeable.as_str()),

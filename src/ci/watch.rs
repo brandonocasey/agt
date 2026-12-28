@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::classify::{State, is_query_error, query_error, reason, status};
 use super::events::{Event, Kind, diff};
-use super::poll::{Checked, failure, snapshot};
+use super::poll::{Carried, Checked, failure, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
 use super::snapshot::{Conversation, Snapshot};
 use super::target::Resolved;
@@ -135,8 +135,7 @@ impl Options {
 #[derive(Clone)]
 pub struct Watched {
     target: Resolved,
-    /// Carried between polls for the checks read.
-    idle_since: Option<i64>,
+    carried: Carried,
     /// Whether a poll reads the conversation.
     conversation: bool,
     /// The head the last read found.
@@ -227,19 +226,19 @@ impl Subject for Watched {
 
     fn read(&self, waited_secs: i64) -> Read<Self> {
         // No head is pinned: a push is an event, not a reason to stop reading.
-        let mut checked = snapshot(&self.target, None, false, waited_secs, self.idle_since);
+        let mut checked = snapshot(&self.target, None, false, waited_secs, &self.carried);
         // The idle clock of the old head says nothing about a new one: read again without it.
-        if self.idle_since.is_some() && self.head_moved(&checked) {
-            checked = snapshot(&self.target, None, false, waited_secs, None);
+        if self.carried.idle_since.is_some() && self.head_moved(&checked) {
+            checked = snapshot(&self.target, None, false, waited_secs, &Carried::default());
         }
-        let idle_since = checked.idle_since;
+        let carried = checked.carried.clone();
         let (value, transient) = self.seen(checked);
         let head = match &value {
             Seen::Read(snapshot) => Some(snapshot.pull.head_sha.clone()),
             Seen::Failed(_) => self.head.clone(),
         };
         let next = Self {
-            idle_since,
+            carried,
             head,
             ..self.clone()
         };
@@ -279,7 +278,7 @@ fn initial_event(key: &str, snapshot: &Snapshot) -> Value {
         "state": state_name(snapshot), "draft": pull.draft, "head": pull.head_sha,
         "base": {"branch": pull.base, "sha": pull.base_sha},
         "title": pull.title, "labels": pull.labels, "reviewers": pull.reviewers,
-        "conflicting": pull.mergeable.map(|clean| !clean),
+        "conflicting": pull.mergeability.conflicting(),
         "checks": checks_summary(&snapshot.checks),
     });
     if let Some(conversation) = &snapshot.conversation {
@@ -416,7 +415,7 @@ pub fn run(options: &Options) -> u8 {
                 pipeline_status_only,
                 ..target.clone()
             },
-            idle_since: None,
+            carried: Carried::default(),
             conversation: reads_conversation,
             head: None,
         })

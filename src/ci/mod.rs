@@ -122,15 +122,21 @@ enum Command {
     ///
     /// Stdout gets one JSON event per line: `initial` and `change` per target, then `final` with
     /// each target's state and failed jobs or checks. Exit codes: 0 all targets passed or
-    /// merged, 1 a target needs action (failed, canceled, skipped or manual, head changed,
-    /// closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or SIGTERM.
+    /// merged, 1 a target needs action (failed, canceled, skipped or manual, merge conflict, head
+    /// changed, closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or
+    /// SIGTERM.
+    ///
+    /// An open PR or MR that conflicts with its base branch ends the wait as `merge_conflict`,
+    /// whatever its checks do. While the host still works out whether it conflicts, a pass is
+    /// held back as `mergeability_pending`, for at most 120 seconds. On Forgejo a conflict takes
+    /// two polls in a row, and a draft never shows one.
     ///
     /// With --job, only the jobs (on GitHub and Forgejo, the checks or commit statuses of the
     /// head, by exact context name) with those exact names count, whatever else the pipeline
     /// runs. A named job that is absent while checks still run is pending; once they are idle
     /// (GitLab: the pipeline stopped running) it is `job_not_found` (exit 1).
     ///
-    /// With --merged: exit 0 once every PR or MR merged, exit 1 when one closes.
+    /// With --merged: exit 0 once every PR or MR merged, exit 1 when one closes or conflicts.
     /// Failed checks and new heads do not end the wait. They show as `pending` events.
     /// On GitLab only the pipeline's status is read, not its jobs.
     /// It takes only PRs and MRs, with no @SHA, and no --job.
@@ -352,7 +358,7 @@ pub fn run(cli: Cli) -> Result<Output> {
                 return usage("--interval cannot exceed --max-interval");
             }
             watch::run(&watch::Options {
-                targets: watch_targets(&targets, &until, remote.as_deref())?,
+                targets: watch_targets(&targets, remote.as_deref())?,
                 on,
                 until,
                 timeout,
@@ -458,16 +464,8 @@ fn wait_targets(
     reject_duplicates(resolved)
 }
 
-/// Resolves the targets of `agt ci watch`: only PRs and MRs, without `@SHA`. A Forgejo PR cannot
-/// report `conflict`, so waiting for one there is refused instead of running to the timeout.
-fn watch_targets(
-    targets: &[String],
-    until: &[watch::Until],
-    remote: Option<&str>,
-) -> Result<Vec<target::Resolved>> {
-    let until_conflict = until
-        .iter()
-        .any(|until| matches!(until, watch::Until::Kind(events::Kind::Conflict)));
+/// Resolves the targets of `agt ci watch`: only PRs and MRs, without `@SHA`.
+fn watch_targets(targets: &[String], remote: Option<&str>) -> Result<Vec<target::Resolved>> {
     let resolved = targets
         .iter()
         .map(|arg| {
@@ -475,13 +473,7 @@ fn watch_targets(
             if parsed.pipeline || parsed.commit || parsed.sha.is_some() {
                 return usage(format!("watch takes a PR or MR without @SHA, not {arg}"));
             }
-            let resolved = target::resolve(parsed, remote)?;
-            if until_conflict && resolved.target.platform == Forge::Forgejo {
-                return usage(format!(
-                    "--until conflict is not available on Forgejo, which does not report merge conflicts: {arg}"
-                ));
-            }
-            Ok(resolved)
+            target::resolve(parsed, remote)
         })
         .collect::<Result<Vec<_>>>()?;
     reject_duplicates(resolved)
@@ -492,7 +484,7 @@ fn watch_targets(
 pub fn state_of(url: &str) -> Result<serde_json::Value> {
     Offline::current().forbid("agt ci")?;
     let resolved = target::resolve(target::parse(url)?, None)?;
-    let state = poll::snapshot(&resolved, None, false, 0, None).state;
+    let state = poll::snapshot(&resolved, None, false, 0, &poll::Carried::default()).state;
     Ok(serde_json::json!({"status": state["status"], "reason": state["reason"]}))
 }
 
@@ -503,7 +495,8 @@ pub fn jobs_of(url: &str) -> Result<(serde_json::Value, Option<String>)> {
     let resolved = target::resolve(target::parse(url)?, None)?;
     let forge = provider::provider(resolved.target.platform);
     let (checked, jobs) = std::thread::scope(|scope| {
-        let checked = scope.spawn(|| poll::snapshot(&resolved, None, false, 0, None));
+        let checked =
+            scope.spawn(|| poll::snapshot(&resolved, None, false, 0, &poll::Carried::default()));
         let jobs = forge.pull_checks(&resolved);
         (join(checked), jobs)
     });

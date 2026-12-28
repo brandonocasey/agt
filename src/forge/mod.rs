@@ -182,6 +182,38 @@ pub fn percent_encode(text: &str, keep: &[u8]) -> String {
     out
 }
 
+/// Whether a PR merges cleanly into its base, as one read of the forge tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mergeability {
+    Clean,
+    Conflict,
+    /// The forge has not worked it out yet; a later read tells.
+    Checking,
+    /// The PR conflicts, or its check is still running: the forge does not say which.
+    ConflictOrChecking {
+        /// The commit the base branch is at.
+        base_tip: Option<String>,
+    },
+    /// The node does not say, and a later read will not either.
+    Unknown,
+}
+
+impl Mergeability {
+    /// Whether the PR conflicts with its base; `None` while that is not known.
+    pub fn conflicting(&self) -> Option<bool> {
+        match self {
+            Self::Clean => Some(false),
+            Self::Conflict => Some(true),
+            Self::Checking | Self::ConflictOrChecking { .. } | Self::Unknown => None,
+        }
+    }
+
+    /// Whether a later read may tell what this one could not.
+    pub fn is_unsettled(&self) -> bool {
+        matches!(self, Self::Checking | Self::ConflictOrChecking { .. })
+    }
+}
+
 /// The fields of a PR/MR node that every read of one shares, as the forge wrote them. Each reader
 /// decides what a missing number, state or fork flag means.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,9 +238,7 @@ pub struct PullNode {
     /// The description; `None` when the node carries none, so a read that omits it is not an edit.
     pub body: Option<String>,
     pub labels: Vec<String>,
-    /// Whether the PR merges cleanly: `Some(false)` on a conflict, `None` while the forge has not
-    /// worked it out or the node does not say.
-    pub mergeable: Option<bool>,
+    pub mergeability: Mergeability,
     /// The commit the base branch was at, as the forge names it.
     pub base_sha: Option<String>,
     /// Who or what a review is requested from.

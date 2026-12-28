@@ -2016,11 +2016,20 @@ Every call goes through the forge layer (`gh` or `glab`, replaced by `AGT_GH_BIN
 state first appears or changes, then one `final` event with every result and the failed jobs or
 checks of each under `failed`. A result's `reason` is, for instance, `merged`,
 `required_checks_passed`, `checks_pending`, `check_failed`, `check_cancelled`,
-`manual_action_required`, `required_checks_missing`, `head_changed`, `closed` or `query_error`. Defaults: 3600 seconds, a
+`manual_action_required`, `required_checks_missing`, `merge_conflict`, `head_changed`, `closed` or `query_error`. Defaults: 3600 seconds, a
 15 second interval doubling up to 120 seconds. A GitHub head whose status check rollup holds no checks at all is `checks_pending` during the first 120 seconds of the wait (right after a push the checks may not exist yet) and `no_required_checks` after; a rollup that has checks but none required waits for all checks and passes or fails from their results. Exit status: 0 all targets passed or merged, 1 a
-target needs action (failed, canceled, skipped or manual, head changed, closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or SIGTERM. If a reader closes stdout (`| head -1`), the wait stops at its next event.
+target needs action (failed, canceled, skipped or manual, merge conflict, head changed, closed), 2 usage, 3 timeout, 6 query or runtime error, 130 or 143 after SIGINT or SIGTERM. If a reader closes stdout (`| head -1`), the wait stops at its next event.
 It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
+
+An open PR or MR that conflicts with its base branch ends the wait as `merge_conflict` (exit 1), whatever its
+checks do, also with `--job` and `--merged`. Its `checks` and `failed` stay in the event. A conflict of a head
+other than the pinned one does not count. Commits, pipelines and Actions runs have no conflict.
+A host works out conflicts after a push. Until it has, checks that passed show as `mergeability_pending`
+(`pending`). After 120 seconds without an answer the target passes.
+Forgejo and Gitea report `mergeable: false` for a conflict, during that check, after a failed check and for every
+draft. So there a conflict is two such polls in a row with the same head and base commits, and a draft never
+shows one.
 
 `--job NAME` (repeatable, never split on commas, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
 
@@ -2028,6 +2037,7 @@ A pipe that closes at the `final` event keeps the exit status above.
 A merged target is complete. A closed one needs action and stops the wait (exit 1).
 A target that cannot be read stops it as above.
 So does an unknown PR or MR state (exit 1).
+A merge conflict stops it too (exit 1).
 Other states, such as `check_failed`, show as `pending` with their own reason.
 No head is pinned: a push or rebase before the merge does not end the wait.
 On GitLab it reads the pipeline's own status, not its jobs.
@@ -2072,12 +2082,10 @@ A `change` has the `target`, a `kind` and the fields of that kind:
 | `reviewers` | review requests were added or removed | `added`, `removed` |
 
 A value the host does not report is `null`, and a read that leaves a value out is not a change.
-GitHub reports `mergeable` as unknown until it has worked it out, so `conflict` comes with the first
-answer.
+`conflicting` is `null` until the host has worked it out, so `conflict` comes with the first answer.
 
-Forgejo's `mergeable` is false while its check runs, after an error and for a WIP title too. A Forgejo PR
-therefore never reports `conflict` and shows `conflicting` as `null`. `--until conflict` on a Forgejo
-target is a usage error (exit 2). A Forgejo review request is not a review.
+On Forgejo a conflict is two polls in a row that say so, as for `agt ci wait`, and a draft shows `conflicting`
+as `null`. So `--until conflict` on a Forgejo draft runs to the timeout. A Forgejo review request is not a review.
 
 Comments are the human ones. GitLab system notes ("added 1 commit") are not comments. The user's own
 GitLab draft notes are not read. Deleted comments are not reported. An edit is a changed body.
@@ -2313,7 +2321,7 @@ A local PR is the branch, and nothing stores a state or comment for it.
 else the newest) and prints `number`, `url`, `title`, `state` (`open`, `merged`, `closed`),
 `draft`, `head_branch`, `base_branch`, `head_sha`, `author`, `labels`, `auto_merge` (`on`, `off`, or `unknown` where the forge does not say, as on Forgejo)
 with `auto_merge_method`, `queue` (the merge queue or train state, `null` when not
-queued), `mergeable` (`mergeable`, `conflicting`, `blocked` or `unknown` while the forge computes it), the forge's own `merge_state` and `conflicts`. `list` prints an array of the same rows
+queued), `mergeable` (`mergeable`, `conflicting`, `blocked` or `unknown` while the forge computes it), the forge's own `merge_state` and `conflicts` (`false` for a Forgejo draft, which does not say whether it conflicts). `list` prints an array of the same rows
 (newest first, at most `--limit`). `create` fails, printing the existing one, when the branch has an
 open PR/MR. `merge` fails unless the PR/MR is open, not a draft and its head starts with `--sha`
 (at least 7 characters), then sends the full head to the forge's own guard (GitHub `sha`, GitLab

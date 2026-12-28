@@ -16,7 +16,9 @@ use crate::forge::service::{
     review_batch_request,
 };
 use crate::forge::transport::{CliTransport, Transport, TransportError, tea_login_for, tea_logins};
-use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData, anchors};
+use crate::forge::{
+    self, CommentData, Fetched, Mergeability, PrInfo, PullNode, Reviews, ThreadData, anchors,
+};
 use crate::git::Repo;
 use crate::store::model::{
     Forge, RemoteComment, RemoteKind, RemoteThread, Review, ReviewState, Side,
@@ -58,6 +60,7 @@ pub fn connect(host: &str) -> Forgejo {
 pub fn pull_node(node: &Value) -> PullNode {
     let text = |pointer: &str| forge::text(node, pointer).unwrap_or_default();
     let title = text("/title");
+    let draft = node["draft"].as_bool() == Some(true) || plain(&title) != title;
     PullNode {
         number: node["number"].as_u64(),
         url: text("/html_url"),
@@ -76,15 +79,26 @@ pub fn pull_node(node: &Value) -> PullNode {
         },
         created_at: forge::text(node, "/created_at"),
         author: forge::text(node, "/user/login"),
-        draft: node["draft"].as_bool() == Some(true) || plain(&title) != title,
+        draft,
         body: forge::text_or_empty(node, "/body"),
         labels: forge::names(node, "/labels", "/name"),
-        // Forgejo's `mergeable` is false for a conflict. It is also false during a check, after an
-        // error and for a WIP title. The payload cannot tell them apart.
-        mergeable: None,
+        mergeability: mergeability(node, draft),
         base_sha: forge::text(node, "/merge_base").or_else(|| forge::text(node, "/base/sha")),
         reviewers: forge::names(node, "/requested_reviewers", "/login"),
         title,
+    }
+}
+
+/// Forgejo's `mergeable` is false for a conflict. It is also false during a check, after a failed
+/// one and for every draft.
+fn mergeability(node: &Value, draft: bool) -> Mergeability {
+    match node["mergeable"].as_bool() {
+        _ if draft => Mergeability::Unknown,
+        Some(true) => Mergeability::Clean,
+        Some(false) => Mergeability::ConflictOrChecking {
+            base_tip: forge::text(node, "/base/sha"),
+        },
+        None => Mergeability::Unknown,
     }
 }
 
@@ -817,7 +831,12 @@ mod tests {
             "updated_at": "2026-10-01T00:00:00Z",
         }));
         assert_eq!(node.body.as_deref(), Some("text"));
-        assert_eq!(node.mergeable, None);
+        assert_eq!(
+            node.mergeability,
+            Mergeability::ConflictOrChecking {
+                base_tip: Some("b1".to_owned())
+            }
+        );
         assert_eq!(node.base_sha.as_deref(), Some("m1"));
         assert_eq!(node.labels, ["bug"]);
         assert_eq!(node.reviewers, ["ann"]);
@@ -826,10 +845,12 @@ mod tests {
     }
 
     #[test]
-    fn forgejo_never_reports_a_conflict_it_cannot_tell_from_a_check_in_progress() {
+    fn a_draft_does_not_say_whether_it_conflicts() {
         for mergeable in [json!(false), json!(true), Value::Null] {
             let node = pull_node(&json!({"title": "WIP: t", "mergeable": mergeable}));
-            assert_eq!(node.mergeable, None);
+            assert_eq!(node.mergeability, Mergeability::Unknown);
         }
+        let ready = pull_node(&json!({"title": "t", "mergeable": true}));
+        assert_eq!(ready.mergeability, Mergeability::Clean);
     }
 }

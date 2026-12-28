@@ -5,8 +5,8 @@ use serde_json::json;
 use super::classify::{State, blocked_detail, rollup_grace_secs};
 use super::provider::provider;
 use super::target::Resolved;
-use crate::forge::PullNode;
 use crate::forge::transport::TransportError;
+use crate::forge::{Mergeability, PullNode};
 
 /// Whether repeating the read may succeed: a rate limit, a timeout, a server error or a failure
 /// with no HTTP status (the tool or network). Authentication and permission errors are not.
@@ -53,11 +53,41 @@ pub struct Checked {
     pub head: Option<String>,
     /// Whether repeating a failed read may succeed.
     pub transient: bool,
-    /// When the rollup went idle with a required context or a named job missing, carried from
-    /// the previous poll.
-    pub idle_since: Option<i64>,
+    pub carried: Carried,
     /// The PR or MR itself, when the read had it.
     pub pull: Option<PullNode>,
+}
+
+/// What one poll of a target hands to the next.
+#[derive(Clone, Default)]
+pub struct Carried {
+    /// When the rollup went idle with a required context or a named job missing.
+    pub idle_since: Option<i64>,
+    /// Where the last read found a PR that may conflict.
+    pub suspect: Option<Suspect>,
+}
+
+/// The commits at which the forge said a PR conflicts or is still being checked.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Suspect {
+    head: String,
+    base_tip: Option<String>,
+}
+
+/// Turns the second [`Mergeability::ConflictOrChecking`] in a row at the same commits into a
+/// conflict, since a check ends within seconds. Returns the commits for the next poll to compare.
+fn confirm_conflict(pull: &mut PullNode, before: Option<&Suspect>) -> Option<Suspect> {
+    let Mergeability::ConflictOrChecking { base_tip } = &pull.mergeability else {
+        return None;
+    };
+    let suspect = Suspect {
+        head: pull.head_sha.clone(),
+        base_tip: base_tip.clone(),
+    };
+    if before == Some(&suspect) {
+        pull.mergeability = Mergeability::Conflict;
+    }
+    Some(suspect)
 }
 
 /// The state of `target` and what to carry to the next poll. While `awaiting`, a head or
@@ -67,36 +97,45 @@ pub fn snapshot(
     head: Option<String>,
     awaiting: bool,
     waited_secs: i64,
-    idle_since: Option<i64>,
+    carried: &Carried,
 ) -> Checked {
     let progress = Progress {
         awaiting,
         waited_secs,
-        idle_since,
+        idle_since: carried.idle_since,
     };
     let result = provider(target.target.platform).poll(target, head.clone(), progress);
     match result {
-        Ok(found) => Checked {
-            state: found.state,
-            head: found.head,
-            transient: false,
-            idle_since: found.idle_since,
-            pull: found.pull,
-        },
+        Ok(mut found) => {
+            let suspect = found
+                .pull
+                .as_mut()
+                .and_then(|pull| confirm_conflict(pull, carried.suspect.as_ref()));
+            Checked {
+                state: found.state,
+                head: found.head,
+                transient: false,
+                carried: Carried {
+                    idle_since: found.idle_since,
+                    suspect,
+                },
+                pull: found.pull,
+            }
+        }
         Err(error) => {
             let (state, retry) = failure(&error);
             Checked {
                 state,
                 head,
                 transient: retry,
-                idle_since,
+                carried: carried.clone(),
                 pull: None,
             }
         }
     }
 }
 
-/// How far the wait had come when a poll started; the fields are the arguments of [`snapshot`].
+/// How far the wait had come when a poll started; the fields come from the arguments of [`snapshot`].
 #[derive(Clone, Copy)]
 pub(super) struct Progress {
     pub(super) awaiting: bool,

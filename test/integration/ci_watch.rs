@@ -947,11 +947,20 @@ fn a_target_that_is_not_a_pull_request_is_a_usage_error() {
 }
 
 #[test]
-fn waiting_for_a_conflict_on_forgejo_is_a_usage_error() {
-    let outcome = watch(&[], FORGEJO_TARGET, &["--until", "conflict"], &[]);
-    assert_eq!(outcome.status, 2, "{}", outcome.stderr);
-    assert!(outcome.stderr.contains("Forgejo"), "{}", outcome.stderr);
-    assert!(outcome.events.is_empty());
+fn a_forgejo_conflict_is_an_event_at_the_second_poll_that_says_so() {
+    let polls = [true, false, false].map(|mergeable| {
+        let fields = json!({"title": "Ready", "mergeable": mergeable});
+        forgejo_poll(&fields, "pending", &ForgejoTalk::default())
+    });
+    let steps: Vec<Step> = std::iter::once(step("logins list", FORGEJO_LOGIN))
+        .chain(polls.into_iter().flat_map(|poll| poll.into_iter().take(2)))
+        .collect();
+    let only_conflicts = ["--on", "conflict", "--until", "conflict"];
+    let outcome = watch(&steps, FORGEJO_TARGET, &only_conflicts, &[]);
+    assert_eq!(outcome.status, 0, "{}", outcome.stderr);
+    assert_eq!(outcome.events[0]["conflicting"], false);
+    assert_eq!(outcome.kinds(), ["conflict"]);
+    assert_eq!(outcome.change("conflict")["conflicting"], true);
 }
 
 #[test]
@@ -1308,7 +1317,7 @@ fn forgejo_reports_every_kind_within_one_poll() {
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
     let mut kinds = outcome.kinds();
     kinds.sort_unstable();
-    // Forgejo cannot tell a conflict from a check in progress, so it reports none.
+    // One poll cannot tell a Forgejo conflict from a check in progress.
     let mut expected = all_kinds();
     expected.retain(|kind| *kind != "conflict");
     expected.sort_unstable();
