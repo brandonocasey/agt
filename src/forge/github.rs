@@ -16,7 +16,9 @@ use crate::forge::service::{
     approval_request, review_batch_request,
 };
 use crate::forge::transport::{Cli, CliTransport, GraphqlPager, Transport};
-use crate::forge::{self, CommentData, Fetched, PrInfo, PullNode, Reviews, ThreadData};
+use crate::forge::{
+    self, CommentData, Fetched, Mergeability, PrInfo, PullNode, Reviews, ThreadData,
+};
 use crate::git::Repo;
 use crate::store::model::{
     Anchor, Forge, RemoteComment, RemoteKind, RemoteThread, Review, ReviewState, Side,
@@ -99,10 +101,11 @@ pub fn pull_node(node: &Value) -> PullNode {
         draft: node["isDraft"].as_bool() == Some(true),
         body: forge::text_or_empty(node, "/body"),
         labels: forge::names(node, "/labels/nodes", "/name"),
-        mergeable: match node["mergeable"].as_str() {
-            Some("MERGEABLE") => Some(true),
-            Some("CONFLICTING") => Some(false),
-            _ => None,
+        mergeability: match node["mergeable"].as_str() {
+            Some("MERGEABLE") => Mergeability::Clean,
+            Some("CONFLICTING") => Mergeability::Conflict,
+            Some("UNKNOWN") => Mergeability::Checking,
+            _ => Mergeability::Unknown,
         },
         base_sha: forge::text(node, "/baseRefOid"),
         reviewers: requested_reviewers(node),
@@ -923,12 +926,13 @@ mod tests {
             ]},
         }));
         assert_eq!(node.body.as_deref(), Some("text"));
-        assert_eq!(node.mergeable, Some(false));
+        assert_eq!(node.mergeability, Mergeability::Conflict);
         assert_eq!(node.base_sha.as_deref(), Some("b1"));
         assert_eq!(node.labels, ["bug"]);
         assert_eq!(node.reviewers, ["ann", "core"]);
         let bare = pull_node(&json!({"mergeable": "UNKNOWN", "body": null}));
-        assert_eq!((bare.mergeable, bare.body.as_deref()), (None, Some("")));
+        assert_eq!(bare.mergeability, Mergeability::Checking);
+        assert_eq!(bare.body.as_deref(), Some(""));
         assert_eq!(pull_node(&json!({})).body, None);
     }
 }

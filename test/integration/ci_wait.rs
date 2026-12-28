@@ -3280,3 +3280,189 @@ fn a_commit_target_that_is_not_a_commit_is_rejected() {
         );
     }
 }
+
+// ---- merge conflicts ----
+
+/// The one result of the final event, after asserting that the wait ended with `status`.
+fn ended(outcome: &Outcome, status: i32) -> &Value {
+    assert_eq!(
+        outcome.status, status,
+        "{}{:?}",
+        outcome.stderr, outcome.events
+    );
+    &last(outcome)["results"][0]
+}
+
+#[test]
+fn a_conflict_ends_the_wait_whatever_the_checks_do() {
+    let conflicting = |contexts: &[Value]| {
+        step(
+            "PullChecks",
+            &pull(json!({"mergeable": "CONFLICTING"}), contexts),
+        )
+    };
+    let cases: [(&[Value], &[&str]); 5] = [
+        (&[], &[]),
+        (&[run_node("test", "IN_PROGRESS", None)], &[]),
+        (&[run_node("test", "COMPLETED", Some("SUCCESS"))], &[]),
+        (&[run_node("test", "IN_PROGRESS", None)], &["--merged"]),
+        (&[run_node("test", "IN_PROGRESS", None)], &["--job", "test"]),
+    ];
+    for (contexts, extra) in cases {
+        let outcome = run_with(&[conflicting(contexts)], GITHUB_TARGET, extra, &[]);
+        assert_eq!(ended(&outcome, 1)["reason"], "merge_conflict", "{extra:?}");
+        assert_eq!(last(&outcome)["reason"], "action_required");
+    }
+    let failed = [run_node("test", "COMPLETED", Some("FAILURE"))];
+    let outcome = run(&[conflicting(&failed)]);
+    let result = ended(&outcome, 1);
+    assert_eq!(result["reason"], "merge_conflict");
+    assert_eq!(result["failed"][0]["name"], "test");
+}
+
+#[test]
+fn a_conflict_that_appears_during_the_wait_ends_it() {
+    let running = [run_node("test", "IN_PROGRESS", None)];
+    for extra in [&[][..], &["--merged"][..]] {
+        let steps = ["MERGEABLE", "UNKNOWN", "CONFLICTING"]
+            .map(|answer| step("PullChecks", &pull(json!({"mergeable": answer}), &running)));
+        let outcome = run_with(&steps, GITHUB_TARGET, extra, &[]);
+        ended(&outcome, 1);
+        assert_eq!(
+            reasons(&outcome),
+            ["checks_pending", "merge_conflict", "action_required"]
+        );
+    }
+}
+
+#[test]
+fn a_conflict_counts_only_for_an_open_pull_request_at_the_awaited_head() {
+    let passed = [run_node("test", "COMPLETED", Some("SUCCESS"))];
+    let old = json!({"headRefOid": "0ld0ld0", "mergeable": "CONFLICTING"});
+    let outcome = run_with(
+        &[
+            step("PullChecks", &pull(old, &passed)),
+            step(
+                "PullChecks",
+                &pull(json!({"mergeable": "MERGEABLE"}), &passed),
+            ),
+        ],
+        "owner/repo#42@abc123",
+        &[],
+        &[],
+    );
+    assert_eq!(ended(&outcome, 0)["reason"], "required_checks_passed");
+    for (state, status, reason) in [("MERGED", 0, "merged"), ("CLOSED", 1, "closed")] {
+        let fields = json!({"state": state, "mergeable": "CONFLICTING"});
+        let outcome = run(&[step("PullChecks", &pull(fields, &passed))]);
+        assert_eq!(ended(&outcome, status)["reason"], reason);
+    }
+}
+
+#[test]
+fn a_pass_waits_for_the_host_to_say_whether_the_pull_request_conflicts() {
+    let passed = [run_node("test", "COMPLETED", Some("SUCCESS"))];
+    let reply = |answer: &str| step("PullChecks", &pull(json!({"mergeable": answer}), &passed));
+    for (answer, status, reason) in [
+        ("MERGEABLE", 0, "required_checks_passed"),
+        ("CONFLICTING", 1, "merge_conflict"),
+    ] {
+        let outcome = run(&[reply("UNKNOWN"), reply("UNKNOWN"), reply(answer)]);
+        ended(&outcome, status);
+        assert_eq!(reasons(&outcome)[..2], ["mergeability_pending", reason]);
+    }
+    let no_grace = [("AGT_ROLLUP_GRACE_SECS", "0")];
+    let outcome = run_with(&[reply("UNKNOWN")], GITHUB_TARGET, &[], &no_grace);
+    assert_eq!(ended(&outcome, 0)["reason"], "required_checks_passed");
+}
+
+#[test]
+fn a_failed_poll_does_not_restart_the_time_a_pass_is_held() {
+    let passed = [run_node("test", "COMPLETED", Some("SUCCESS"))];
+    let unknown = || {
+        step(
+            "PullChecks",
+            &pull(json!({"mergeable": "UNKNOWN"}), &passed),
+        )
+    };
+    let outcome = run_with(
+        &[unknown(), bad_gateway(), unknown()],
+        GITHUB_TARGET,
+        &[
+            "--interval",
+            "1s",
+            "--max-interval",
+            "1s",
+            "--timeout",
+            "20",
+        ],
+        &[("AGT_ROLLUP_GRACE_SECS", "1")],
+    );
+    ended(&outcome, 0);
+    assert_eq!(
+        reasons(&outcome),
+        [
+            "mergeability_pending",
+            "required_checks_passed",
+            "checks_complete"
+        ]
+    );
+}
+
+#[test]
+fn a_gitlab_conflict_ends_the_wait_once_gitlab_has_checked_for_it() {
+    // A poll whose jobs passed reads the MR again before it reports success.
+    let poll = |conflicts: bool, merge_status: &str| {
+        let reply = merge_request(json!({
+            "has_conflicts": conflicts, "merge_status": merge_status,
+            "head_pipeline": {"id": 99, "status": "success", "sha": "abc123"},
+        }));
+        [
+            step(&mr_path("merge_requests/7"), &reply),
+            step(&jobs_path(), &jobs("success")),
+            step(&mr_path("merge_requests/7"), &reply),
+        ]
+    };
+    let steps: Vec<Step> = [poll(false, "checking"), poll(true, "cannot_be_merged")]
+        .into_iter()
+        .flatten()
+        .collect();
+    let outcome = gitlab(&steps);
+    assert_eq!(ended(&outcome, 1)["reason"], "merge_conflict");
+    assert_eq!(outcome.events[0]["reason"], "mergeability_pending");
+}
+
+#[test]
+fn a_forgejo_conflict_is_two_polls_in_a_row_at_the_same_commits() {
+    let passed = [commit_status("ci/build", "success")];
+    let read = |mergeable: bool, base: &str| {
+        let base = json!({"ref": "main", "sha": base, "repo": {"full_name": "o/r"}});
+        forgejo_poll(json!({"mergeable": mergeable, "base": base}), &passed)
+    };
+    let conflict = forgejo_run(vec![read(false, "b1"), read(false, "b1")], FORGEJO_TARGET);
+    ended(&conflict, 1);
+    assert_eq!(
+        reasons(&conflict),
+        ["mergeability_pending", "merge_conflict", "action_required"]
+    );
+    // The base moved, so the new base's check may still be running at the second read.
+    let moved = forgejo_run(
+        vec![read(false, "b1"), read(false, "b2"), read(true, "b2")],
+        FORGEJO_TARGET,
+    );
+    assert_eq!(ended(&moved, 0)["reason"], "required_checks_passed");
+    // The head moved to the awaited one, so its check may still be running too.
+    let old_head = json!({"mergeable": false, "head": {"ref": "feat", "sha": "old1111"}});
+    let pushed = forgejo_run(
+        vec![
+            forgejo_poll(old_head, &passed),
+            forgejo_poll(json!({"mergeable": false}), &passed),
+            forgejo_poll(json!({"mergeable": true}), &passed),
+        ],
+        "https://codeberg.org/o/r/pulls/5@abc123",
+    );
+    assert_eq!(ended(&pushed, 0)["reason"], "required_checks_passed");
+    let draft = json!({"draft": true, "mergeable": false});
+    let draft = forgejo_run(vec![forgejo_poll(draft, &passed)], FORGEJO_TARGET);
+    assert_eq!(ended(&draft, 0)["reason"], "required_checks_passed");
+}

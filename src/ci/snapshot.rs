@@ -59,7 +59,9 @@ impl Snapshot {
     /// Keeps each value this poll could not read from the poll before. An unreadable value, or its
     /// return, is not a change.
     pub fn keep_known(&mut self, prior: &Self) {
-        self.pull.mergeable = self.pull.mergeable.or(prior.pull.mergeable);
+        if self.pull.mergeability.conflicting().is_none() {
+            self.pull.mergeability = prior.pull.mergeability.clone();
+        }
         self.pull.base_sha = self
             .pull
             .base_sha

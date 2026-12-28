@@ -6,11 +6,14 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::classify::{
-    State, blocked, failed_checks, is_query_error, is_waiting, query_error, status, until_merged,
+    State, blocked, failed_checks, is_query_error, is_waiting, query_error, rollup_grace_secs,
+    status, until_merged,
 };
-use super::poll::{Checked, snapshot};
+use super::poll::{Carried, Checked, snapshot};
 use super::poller::{self, Limits, Mode, Observed, Read, Subject, Tracked, Verdict, write_event};
 use super::target::Resolved;
+use crate::forge::{Mergeability, PullNode};
+use crate::store::model::ReviewState;
 
 pub struct Options {
     pub targets: Vec<Resolved>,
@@ -30,10 +33,40 @@ pub struct Pinned {
     head: Option<String>,
     /// The pinned head came from `@SHA` and the host may not show it yet.
     awaiting: bool,
-    /// Seconds into the wait at which the rollup went idle with a required context or a named job missing, while
-    /// it has stayed so.
-    idle_since: Option<i64>,
+    carried: Carried,
+    /// Seconds into the wait at which a pass was first held back for [`judge_merge`].
+    held_since: Option<i64>,
     merged: bool,
+}
+
+/// Blocks an open PR or MR that conflicts. Holds back a pass, for at most the grace, while the
+/// host still checks for conflicts. `clock` is the seconds into the wait and when the hold began.
+/// The second value is that start, for the next poll.
+fn judge_merge(
+    mut state: State,
+    mergeability: &Mergeability,
+    clock: (i64, Option<i64>),
+) -> (State, Option<i64>) {
+    if *mergeability == Mergeability::Conflict {
+        state["status"] = json!("blocked");
+        state["reason"] = json!("merge_conflict");
+        return (state, None);
+    }
+    if status(&state) != "complete" || !mergeability.is_unsettled() {
+        return (state, None);
+    }
+    let (waited_secs, held_since) = clock;
+    let since = held_since.unwrap_or(waited_secs);
+    if waited_secs - since < rollup_grace_secs() {
+        state["status"] = json!("pending");
+        state["reason"] = json!("mergeability_pending");
+    }
+    (state, Some(since))
+}
+
+/// Whether `pull` is open at the head the wait is pinned to.
+fn is_current(pull: &PullNode, head: Option<&str>) -> bool {
+    pull.state == Some(ReviewState::Open) && head == Some(pull.head_sha.as_str())
 }
 
 impl Subject for Pinned {
@@ -44,18 +77,27 @@ impl Subject for Pinned {
             state,
             head,
             transient,
-            idle_since,
-            ..
+            carried,
+            pull,
         } = snapshot(
             &self.target,
             self.head.clone(),
             self.awaiting,
             waited_secs,
-            self.idle_since,
+            &self.carried,
         );
+        let (state, held_since) = match pull {
+            Some(pull) if is_current(&pull, head.as_deref()) => {
+                judge_merge(state, &pull.mergeability, (waited_secs, self.held_since))
+            }
+            Some(_) => (state, None),
+            // A failed read says nothing new, so the hold goes on.
+            None => (state, self.held_since),
+        };
         let mut next = Self {
             head,
-            idle_since,
+            carried,
+            held_since,
             ..self.clone()
         };
         if next.awaiting && !is_waiting(&state) && !is_query_error(&state) {
@@ -155,7 +197,8 @@ pub fn run(options: &Options) -> u8 {
             target: target.clone(),
             head: target.target.sha.clone(),
             awaiting: target.target.awaiting,
-            idle_since: None,
+            carried: Carried::default(),
+            held_since: None,
             merged: options.merged,
         })
         .collect();

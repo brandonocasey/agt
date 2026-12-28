@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::snapshot::{Comment, Review, Snapshot};
 use crate::core::output::{Rule, WATCH_BODY_SHORT, WATCH_COMMENT_SHORT};
+use crate::forge::Mergeability;
 use crate::store::model::ReviewState;
 
 /// What an event reports a change of.
@@ -125,7 +126,7 @@ pub fn diff(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
         ));
     }
     events.extend(state_events(prior, now));
-    if let Some(conflicting) = conflict_change(before.mergeable, after.mergeable) {
+    if let Some(conflicting) = conflict_change(&before.mergeability, &after.mergeability) {
         events.push(event(Kind::Conflict, json!({"conflicting": conflicting})));
     }
     if before.title != after.title {
@@ -219,11 +220,11 @@ fn state_events(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
 }
 
 /// Whether the PR conflicts now, when that changed. A mergeability the host has not worked out
-/// yet reads as `None`: it is not a change, but a conflict that appears from it is.
-fn conflict_change(before: Option<bool>, after: Option<bool>) -> Option<bool> {
-    match (before, after) {
-        (Some(true) | None, Some(false)) => Some(true),
-        (Some(false), Some(true)) => Some(false),
+/// is no change. A conflict that appears from it is one.
+fn conflict_change(before: &Mergeability, after: &Mergeability) -> Option<bool> {
+    match (before.conflicting(), after.conflicting()) {
+        (Some(false) | None, Some(true)) => Some(true),
+        (Some(true), Some(false)) => Some(false),
         _ => None,
     }
 }
@@ -240,7 +241,7 @@ fn set_event(kind: Kind, before: &[String], after: &[String]) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::PullNode;
+    use crate::forge::{Mergeability, PullNode};
     use crate::store::model::ReviewState;
 
     fn snapshot(state: ReviewState, draft: bool) -> Snapshot {
@@ -262,7 +263,7 @@ mod tests {
                 draft,
                 body: None,
                 labels: Vec::new(),
-                mergeable: None,
+                mergeability: Mergeability::Unknown,
                 base_sha: None,
                 reviewers: Vec::new(),
             },
