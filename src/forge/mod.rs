@@ -182,7 +182,7 @@ pub fn percent_encode(text: &str, keep: &[u8]) -> String {
     out
 }
 
-/// Whether a PR merges cleanly into its base, as one read of the forge tells it.
+/// Whether a PR merges cleanly into its base, as one forge read tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mergeability {
     Clean,

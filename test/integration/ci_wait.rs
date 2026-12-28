@@ -3445,7 +3445,7 @@ fn a_forgejo_conflict_is_two_polls_in_a_row_at_the_same_commits() {
         reasons(&conflict),
         ["mergeability_pending", "merge_conflict", "action_required"]
     );
-    // The base moved, so the second read may find the check of the new base still running.
+    // The base moved, so the new base's check may still be running at the second read.
     let moved = forgejo_run(
         vec![read(false, "b1"), read(false, "b2"), read(true, "b2")],
         FORGEJO_TARGET,

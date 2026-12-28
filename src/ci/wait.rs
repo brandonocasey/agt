@@ -39,10 +39,9 @@ pub struct Pinned {
     merged: bool,
 }
 
-/// The state of an open PR or MR with what the host says about merging it: a conflict blocks it,
-/// and a pass is held back, for at most the grace, while the host is still working that out.
-/// `clock` is the seconds into the wait and when the hold began; the returned value is the start
-/// of the hold to carry to the next poll.
+/// Blocks an open PR or MR that conflicts. Holds back a pass, for at most the grace, while the
+/// host still checks for conflicts. `clock` is the seconds into the wait and when the hold began.
+/// The second value is that start, for the next poll.
 fn judge_merge(
     mut state: State,
     mergeability: &Mergeability,

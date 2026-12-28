@@ -220,7 +220,7 @@ fn state_events(prior: &Snapshot, now: &Snapshot) -> Vec<Event> {
 }
 
 /// Whether the PR conflicts now, when that changed. A mergeability the host has not worked out
-/// yet is not a change, but a conflict that appears from it is.
+/// is no change. A conflict that appears from it is one.
 fn conflict_change(before: &Mergeability, after: &Mergeability) -> Option<bool> {
     match (before.conflicting(), after.conflicting()) {
         (Some(false) | None, Some(true)) => Some(true),

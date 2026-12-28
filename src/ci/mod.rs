@@ -127,9 +127,9 @@ enum Command {
     /// SIGTERM.
     ///
     /// An open PR or MR that conflicts with its base branch ends the wait as `merge_conflict`,
-    /// whatever its checks do. While the host still works out whether it conflicts, a pass is
-    /// held back as `mergeability_pending`, for at most 120 seconds. On Forgejo a conflict takes
-    /// two polls in a row, and a draft never shows one.
+    /// whatever its checks do. Until the host has checked for conflicts, a pass is held back as
+    /// `mergeability_pending`. That lasts at most 120 seconds. On Forgejo a conflict takes two
+    /// polls in a row, and a draft never shows one.
     ///
     /// With --job, only the jobs (on GitHub and Forgejo, the checks or commit statuses of the
     /// head, by exact context name) with those exact names count, whatever else the pipeline
@@ -479,8 +479,8 @@ fn watch_targets(targets: &[String], remote: Option<&str>) -> Result<Vec<target:
     reject_duplicates(resolved)
 }
 
-/// The checks of the PR/MR at `url`, read once: its `status` and `reason` as `ci wait` would
-/// report them at this moment, leaving out merge conflicts.
+/// Reads the checks of the PR/MR at `url` once. Returns the `status` and `reason` that `ci wait`
+/// would report now, without merge conflicts.
 pub fn state_of(url: &str) -> Result<serde_json::Value> {
     Offline::current().forbid("agt ci")?;
     let resolved = target::resolve(target::parse(url)?, None)?;

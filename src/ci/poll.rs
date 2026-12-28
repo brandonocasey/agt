@@ -75,7 +75,7 @@ pub struct Suspect {
 }
 
 /// Turns the second [`Mergeability::ConflictOrChecking`] in a row at the same commits into a
-/// conflict, since a check ends within seconds. Returns the commits for the next poll to compare.
+/// conflict: a check ends within seconds. Returns the commits for the next poll to compare.
 fn confirm_conflict(pull: &mut PullNode, before: Option<&Suspect>) -> Option<Suspect> {
     let Mergeability::ConflictOrChecking { base_tip } = &pull.mergeability else {
         return None;
@@ -135,7 +135,7 @@ pub fn snapshot(
     }
 }
 
-/// How far the wait had come when a poll started; the fields come from the arguments of [`snapshot`].
+/// How far the wait had come when a poll started. The fields come from the arguments of [`snapshot`].
 #[derive(Clone, Copy)]
 pub(super) struct Progress {
     pub(super) awaiting: bool,

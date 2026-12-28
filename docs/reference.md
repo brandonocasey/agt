@@ -2023,14 +2023,16 @@ target needs action (failed, canceled, skipped or manual, merge conflict, head c
 It polls no more and prints no error. It exits 0, as it has no result yet.
 A pipe that closes at the `final` event keeps the exit status above.
 
-An open PR or MR that conflicts with its base branch ends the wait as `merge_conflict` (exit 1), whatever its
-checks do, also with `--job` and `--merged`. Its `checks` and `failed` stay in the event. A conflict of a head
-other than the pinned one does not count. Commits, pipelines and Actions runs have no conflict.
+An open PR or MR that conflicts with its base branch ends the wait as `merge_conflict` (exit 1).
+This holds whatever its checks do, also with `--job` and `--merged`. Its `checks` and `failed` stay in the event.
+A conflict of a head other than the pinned one does not count.
+
 A host works out conflicts after a push. Until it has, checks that passed show as `mergeability_pending`
 (`pending`). After 120 seconds without an answer the target passes.
-Forgejo and Gitea report `mergeable: false` for a conflict, during that check, after a failed check and for every
-draft. So there a conflict is two such polls in a row with the same head and base commits, and a draft never
-shows one.
+
+Forgejo and Gitea report `mergeable: false` for a conflict. They also do so during that check, after a failed
+one, and for every draft. So a conflict there is two such polls in a row at the same head and base commits.
+A draft never shows one.
 
 `--job NAME` (repeatable, never split on commas, exact and case-sensitive) waits only for the jobs of that name, for every target: on GitHub any check of the head, required or not, on Forgejo the statuses of the head, by exact context name, and on GitLab the jobs of the head pipeline, whose own status is ignored. All named jobs must pass (`required_checks_passed`); a failed one is `check_failed` or `check_cancelled` and is listed under `failed`. A named job that has not appeared is `checks_pending` with `missingChecks` while checks run (GitHub and Forgejo: until no check or status of the head has been pending for 120 seconds; GitLab: until the pipeline stops running, including when it waits on a manual job), then `job_not_found` (exit 1). A named GitLab job that has not started when the pipeline is blocked, for instance behind a manual job, gives the pipeline's reason (`manual_action_required`, `check_failed`) at once. A named job that failed counts even when GitLab allows it to fail. A skipped job passes on GitHub and Forgejo (`skipping`) but needs action on GitLab (`unknown_check_state`). Without `--job` nothing changes.
 
@@ -2083,10 +2085,10 @@ A `change` has the `target`, a `kind` and the fields of that kind:
 | `reviewers` | review requests were added or removed | `added`, `removed` |
 
 A value the host does not report is `null`, and a read that leaves a value out is not a change.
-`conflicting` is `null` until the host has worked it out. On GitHub and GitLab `conflict` comes with the first answer.
+`conflicting` is `null` until the host has worked it out. A conflict found then is a `conflict` event.
 
-On Forgejo a conflict is two polls in a row that say so, as for `agt ci wait`, and a draft shows `conflicting`
-as `null`. So `--until conflict` on a Forgejo draft runs to the timeout. A Forgejo review request is not a review.
+On Forgejo a conflict is two polls in a row that say so, as for `agt ci wait`. A draft shows `conflicting` as
+`null`, so `--until conflict` on it runs to the timeout. A Forgejo review request is not a review.
 
 Comments are the human ones. GitLab system notes ("added 1 commit") are not comments. The user's own
 GitLab draft notes are not read. Deleted comments are not reported. An edit is a changed body.
