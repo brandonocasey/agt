@@ -226,6 +226,23 @@ fn fixed_threads_and_checks_name_their_fix_commit() {
 }
 
 #[test]
+fn a_fix_by_an_author_git_prints_in_another_encoding_keeps_its_subject() {
+    let (env, _, finding) = reviewed();
+    env.write("a.txt", &numbered(10, &[(3, "fixed")]));
+    env.git_env(
+        &["commit", "-qam", "fix the total"],
+        &[("GIT_AUTHOR_NAME", "José")],
+    );
+    let fix = env.git(&["rev-parse", "HEAD"]);
+    env.run(&["resolve", &finding, "--fixed", &fix]);
+    env.git(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+
+    let status = env.run(&["status"]);
+    let threads = &status["fixed"]["threads"];
+    assert_eq!(threads[0]["subject"], "fix the total", "{status}");
+}
+
+#[test]
 fn a_branch_and_a_worktree_name_the_same_target() {
     let (env, _, _) = reviewed();
     env.git(&["switch", "-q", "main"]);

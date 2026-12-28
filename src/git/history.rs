@@ -98,7 +98,7 @@ impl Repo {
             return Ok(found);
         }
         let input = format!("{}\n", present.join("\n")).into_bytes();
-        let listing = text(self.checked(
+        let listing = self.checked(
             &[
                 "log",
                 "--no-walk=unsorted",
@@ -107,8 +107,9 @@ impl Repo {
             ],
             Some(input),
             &[],
-        )?)?;
-        for line in listing.lines() {
+        )?;
+        // One commit in another encoding must not hide the others.
+        for line in String::from_utf8_lossy(&listing).lines() {
             let mut parts = line.splitn(3, '\0');
             if let (Some(sha), Some(author), Some(subject)) =
                 (parts.next(), parts.next(), parts.next())
