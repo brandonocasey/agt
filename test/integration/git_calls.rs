@@ -117,8 +117,8 @@ fn a_detached_head_is_read_in_one_git_call() {
     assert_eq!(head_reads, 1, "{calls:#?}");
 }
 
-/// The `git` calls of `agt review status` on a branch with `reviews` ended reviews, each with a
-/// fixed finding, and then a merge that nobody reviewed.
+/// The `git` calls of `agt review status` after `reviews` ended reviews, each with a fix.
+/// A merge that nobody reviewed follows them.
 fn status_calls_after(reviews: u32) -> Vec<String> {
     let env = Env::with_branch().offline();
     for review in 1..=reviews {
@@ -163,7 +163,7 @@ fn status_calls_after(reviews: u32) -> Vec<String> {
 
 #[test]
 fn review_status_starts_no_git_process_per_past_review() {
-    // Each repaired head and each commit with a thread still costs one call of its own.
+    // Each repaired head and each commit with a thread costs one call of its own.
     let batched = |reviews| {
         status_calls_after(reviews)
             .into_iter()

@@ -28,7 +28,7 @@ pub struct Call {
     pub(super) session: String,
 }
 
-/// Transcripts reach hundreds of megabytes, so they are read in large blocks.
+/// Large blocks mean fewer reads of a long transcript.
 const READ_BYTES: usize = 1 << 20;
 
 fn lines(path: &Path, mut each: impl FnMut(&Value)) {

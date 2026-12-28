@@ -283,8 +283,7 @@ pub(super) fn scoped(root: &Path) -> Scope {
     }
 }
 
-/// How many transcripts are loaded side by side before a report takes them: enough to keep every
-/// thread busy, and few enough to hold in memory.
+/// Transcripts per batch: enough to keep every thread busy, few enough to hold in memory.
 const BATCH: usize = 64;
 
 /// The transcripts in scope, in order. Several threads read them.

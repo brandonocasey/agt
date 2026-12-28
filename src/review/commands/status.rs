@@ -88,7 +88,6 @@ pub(super) fn run_reviews_at(ctx: &Ctx, target: &Target, run: &str, head: &str) 
     Ok(count(&covered))
 }
 
-/// The `stored` targets other than `target`.
 fn other_targets<'a>(stored: &'a [Target], target: Option<&Target>) -> Vec<&'a Target> {
     stored
         .iter()
@@ -685,8 +684,7 @@ pub(super) fn status_of(ctx: &Ctx, scope: &Scope, head_given: bool) -> Result<Va
     status_for(ctx, scope, &ctx.store.targets(&ctx.dir)?, &wanted)
 }
 
-/// The status of the target `key`, for a caller that asks about several and has read `stored`,
-/// every stored target, once for all of them.
+/// The status of the target `key`, given every stored target in `stored`.
 pub(super) fn status_among(ctx: &Ctx, stored: &[Target], key: &str) -> Result<Value> {
     let wanted = Wanted {
         head_given: false,

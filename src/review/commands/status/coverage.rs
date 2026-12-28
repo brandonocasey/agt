@@ -264,12 +264,12 @@ pub(super) fn merge_origins<'a, 'h>(
     Ok(found)
 }
 
-/// Whether a merge lies in the `base..head` range of `pass`, from the `tips` that reach it. A
-/// pass whose ends are not both `known` holds none. Ancestors of a reviewed head, tree matches
-/// and repairs do not count.
+/// Whether the `base..head` range of `pass` holds a merge, given the `tips` that reach it.
+/// A pass with an end that is not `known` holds none.
 fn in_range(pass: &Pass, known: &HashMap<&str, String>, tips: &HashSet<String>) -> bool {
     let reaches = |rev: &str| known.get(rev).map(|id| tips.contains(id));
     let base_reaches = pass.base.as_deref().map_or(Some(false), reaches);
+    // Ancestors of a reviewed head, tree matches and repairs do not count.
     reaches(&pass.head) == Some(true) && base_reaches == Some(false)
 }
 

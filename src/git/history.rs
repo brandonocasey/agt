@@ -108,7 +108,7 @@ impl Repo {
             Some(input),
             &[],
         )?;
-        // One commit in another encoding must not hide the others.
+        // A strict decode would lose every commit over one name in another encoding.
         for line in String::from_utf8_lossy(&listing).lines() {
             let mut parts = line.splitn(3, '\0');
             if let (Some(sha), Some(author), Some(subject)) =
