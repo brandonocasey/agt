@@ -14,7 +14,7 @@ pub(crate) const GITHUB_TARGET: &str = "owner/repo#42";
 const GITLAB_TARGET: &str = "group/sub/project!7";
 const GITLAB_PROJECT: &str = "projects/group%2Fsub%2Fproject";
 const FORGEJO_TARGET: &str = "https://codeberg.org/o/r/pulls/5";
-/// Polls at once. A busy machine never reaches the limit, so it cannot end the wait.
+/// Polls every 1 to 2 ms. The 60-second limit leaves a busy machine room to finish.
 const FAST: [&str; 6] = [
     "--interval",
     "0.001",

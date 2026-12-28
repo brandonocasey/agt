@@ -94,7 +94,7 @@ fn events(stdout: &[u8]) -> Vec<Value> {
         .collect()
 }
 
-/// Polls at once. A busy machine never reaches the limit, so it cannot end the wait.
+/// Polls every 1 to 2 ms. The 60-second limit leaves a busy machine room to finish.
 const FAST: [&str; 6] = [
     "--interval",
     "0.001",
@@ -966,7 +966,7 @@ fn stops_at_the_timeout_with_status_3() {
             &open(&[run_node("test", "IN_PROGRESS", None)]),
         )],
         GITHUB_TARGET,
-        &["--interval", "2", "--max-interval", "2", "--timeout", "1"],
+        &["--interval", "60", "--max-interval", "60", "--timeout", "3"],
         &[],
     );
     assert_eq!(outcome.status, 3, "{}", outcome.stderr);
@@ -3148,14 +3148,14 @@ fn an_unfinished_run_is_pending_even_when_its_jobs_so_far_passed() {
 
 #[test]
 fn a_run_with_no_job_is_judged_as_one_check() {
-    let queued = run_poll(&actions_run("queued", None), &[]);
-    let outcome = run_with(&queued, RUN_URL, &["--timeout", "1"], &[]);
-    assert_eq!(outcome.status, 3, "{}", outcome.stderr);
-    assert_eq!(outcome.events[0]["reason"], "checks_pending");
-    let broken = run_poll(&actions_run("completed", Some("startup_failure")), &[]);
-    let outcome = run_with(&broken, RUN_URL, &[], &[]);
+    let mut steps = run_poll(&actions_run("queued", None), &[]);
+    steps.extend(run_poll(
+        &actions_run("completed", Some("startup_failure")),
+        &[],
+    ));
+    let outcome = run_with(&steps, RUN_URL, &[], &[]);
     assert_eq!(outcome.status, 1, "{}", outcome.stderr);
-    assert_eq!(outcome.events[0]["reason"], "check_failed");
+    assert_eq!(reasons(&outcome)[..2], ["checks_pending", "check_failed"]);
 }
 
 #[test]

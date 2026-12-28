@@ -130,8 +130,8 @@ fn an_overdue_check_cannot_report_late_success() {
 fn an_overdue_check_loses_its_descendants() {
     let env = Env::new();
     let pid = env.path("child.pid");
-    let script = format!("sleep 3 & echo $! > '{}'; wait", pid.display());
-    let (code, _) = wait(&env, &["--timeout", "1", "--", "sh", "-c", &script]);
+    let script = format!("sleep 60 & echo $! > '{}'; wait", pid.display());
+    let (code, _) = wait(&env, &["--timeout", "3", "--", "sh", "-c", &script]);
     assert_eq!(code, Some(3));
     crate::support::process::assert_gone(&pid);
 }
@@ -302,7 +302,7 @@ fn gone_matching_ignores_other_agt_wait_processes() {
             .args([
                 "wait",
                 "--timeout",
-                "30",
+                "600",
                 "--exists",
                 &format!("/nonexistent/{marker}"),
             ])
