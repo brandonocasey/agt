@@ -154,6 +154,15 @@ impl Repo {
         text(self.checked(args, None, &[])?)
     }
 
+    /// Like [`Self::git`], for output that holds commit text. A commit can hold text that is not
+    /// UTF-8, and its bad bytes become `\u{fffd}`.
+    pub fn commit_text(&self, args: &[&str]) -> Result<String> {
+        let output = self.checked(args, None, &[])?;
+        Ok(String::from_utf8_lossy(&output)
+            .trim_end_matches('\n')
+            .to_owned())
+    }
+
     pub fn git_opt(&self, args: &[&str]) -> Result<Option<String>> {
         Ok(self.ask(args)?.0)
     }
