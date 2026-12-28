@@ -18,7 +18,7 @@ pub struct Prices {
     built_in: Map<String, Value>,
 }
 
-/// Cost of a cache write, a cache read and an output token, relative to an input token.
+/// Cost of a cache write, a cache read and an output token, in input tokens.
 /// These estimate shares of a cost; per-model prices are not used.
 pub const WRITE_WEIGHT: f64 = 2.0;
 pub const READ_WEIGHT: f64 = 0.1;

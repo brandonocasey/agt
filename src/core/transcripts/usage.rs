@@ -83,8 +83,8 @@ impl ModelTotal {
         call.usd = (!self.unpriced).then_some(self.usd);
     }
 
-    /// Makes `replies` add up to this total, which goes on the first one. The others keep their
-    /// usage if the cost is not known. A price can depend on the size of one prompt.
+    /// Makes `replies` add up to this total, which goes on the first one. Without a known cost,
+    /// the others keep their usage: prices can depend on prompt size.
     fn apply_to_all(mut self, mut replies: Replies) {
         // The total misses killed replies whose session went on in the same log.
         self.unpriced |= !can_include(self.tokens, &replies);
@@ -200,7 +200,7 @@ impl LogTotals {
     /// Takes a `result` record, which ends a turn. The log held `calls` calls before it.
     pub fn take(&mut self, record: &Value, calls: usize) {
         let turn = object(record, "model_usage_since_last_result");
-        // The docs only name this total. It includes the earlier runs of a resumed session.
+        // The page linked above only names this total. It includes a resumed session's earlier runs.
         let running = object(record, "modelUsage");
         let is_running = turn.is_null();
         let models = if is_running { running } else { turn };
