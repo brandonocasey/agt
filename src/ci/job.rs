@@ -253,8 +253,8 @@ fn read_log(at: &Located) -> Result<String> {
     provider(at.forge).log(at)
 }
 
-/// The matching lines and their context in the format of `grep -n`: `12:match`, `13-context`,
-/// and `--` between groups that do not touch.
+/// The matching lines and their context, as `grep -n` prints them.
+/// `--` separates groups that do not touch.
 fn matching_lines(text: &str, pattern: &Regex, context: usize) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let matches: Vec<bool> = lines.iter().map(|line| pattern.is_match(line)).collect();

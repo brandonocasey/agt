@@ -2151,8 +2151,10 @@ It keeps tabs and newlines, and turns a lone carriage return into a line break.
 With `--match REGEX` it searches the whole log and prints only the matching lines.
 `--context N` adds the N lines before and after each match.
 The lines look like those of `grep -n`: `12:match`, `13-context`, and `--` between groups.
+
 Case matters unless the pattern starts with `(?i)`.
 GitHub starts each line with a timestamp, and GitLab can too. On such a line `^` does not reach the message.
+
 `--tail` then limits the found lines. Stderr says when it leaves some out, or when no line matches.
 Both cases exit 0.
 

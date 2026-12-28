@@ -232,9 +232,8 @@ enum Command {
         /// How many of the last lines to print. With --match, of the found lines.
         #[arg(long, value_name = "N", default_value_t = 200, value_parser = at_least_one)]
         tail: usize,
-        /// Print only the lines of the whole log that match this regular expression, with
-        /// their line numbers. `(?i)` at its start ignores case. `^` can miss: GitHub starts each
-        /// line with a timestamp, and GitLab can too.
+        /// Print the lines of the whole log that match, with their line numbers.
+        /// `(?i)` at the start ignores case; `^` misses text after a timestamp.
         #[arg(long = "match", value_name = "REGEX")]
         pattern: Option<Regex>,
         /// With --match, how many lines to print before and after each match.
