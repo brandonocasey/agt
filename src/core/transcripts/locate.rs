@@ -26,6 +26,7 @@ pub fn is_scratch(project: &str) -> bool {
 }
 
 /// A transcript file and what its location and first line say about it.
+#[derive(Clone)]
 pub struct Transcript {
     pub path: PathBuf,
     pub project: String,

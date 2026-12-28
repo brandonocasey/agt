@@ -28,11 +28,14 @@ pub struct Call {
     pub(super) session: String,
 }
 
+/// Transcripts reach hundreds of megabytes, so they are read in large blocks.
+const READ_BYTES: usize = 1 << 20;
+
 fn lines(path: &Path, mut each: impl FnMut(&Value)) {
     let Ok(file) = File::open(path) else {
         return;
     };
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(READ_BYTES, file);
     let mut line = Vec::new();
     loop {
         line.clear();
