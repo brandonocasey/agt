@@ -91,7 +91,9 @@ impl Subject for Pinned {
             Some(pull) if is_current(&pull, head.as_deref()) => {
                 judge_merge(state, &pull.mergeability, (waited_secs, self.held_since))
             }
-            _ => (state, None),
+            Some(_) => (state, None),
+            // A failed read says nothing new, so the hold goes on.
+            None => (state, self.held_since),
         };
         let mut next = Self {
             head,

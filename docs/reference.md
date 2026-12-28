@@ -783,6 +783,7 @@ fix commit. New JSON keys: `opened_at`, `untested_commits`, `tested_head` and
 Its JSON adds `pr`, `ci`, `pushed` and `landable`.
 `pr` has the fields of `agt pr show`.
 `ci` has the `status` and `reason` of the PR/MR's checks, as `ci wait` reads them.
+It leaves out a merge conflict, which `pr.conflicts` shows.
 
 `pr` is the PR/MR that you name by number or URL.
 Otherwise it is the one stored with the target, or the one of the branch when none is stored.
@@ -1006,7 +1007,7 @@ The other fields:
 | `reviews` | `reviewed`, `reviews_at_head`, `unreviewed_commits`, `open_threads` and `runs` (ids), as [`review status`](#commands) reports them |
 | `pr` | The fields of [`pr show`](#pr), `own`, and `squash` (`yes`, `no` or `unknown`) |
 | `writing_prs` | For a commit or range: URLs of your open PRs/MRs that end at its head |
-| `ci` | For a PR/MR: `status` and `reason` as [`ci wait`](#ci) reports them, `head`, and the `failed` and `pending` jobs (`name`, `url`), required or not. A GitLab trigger job counts |
+| `ci` | For a PR/MR: `status` and `reason` of the checks as [`ci wait`](#ci) reports them, without a merge conflict (see `pr.conflicts`), `head`, and the `failed` and `pending` jobs (`name`, `url`), required or not. A GitLab trigger job counts |
 | `issues` | Linked issues (`key`, `title`, `url`) from the local copy. No tracker is pulled. With none synced yet, `issues` is in `unknown` |
 | `changed` | `lines` and, for each file, `path`, `added`, `deleted` |
 | `rules` | `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `CONTRIBUTING.md` and `REVIEW.md` at the root and above each changed file, and PR/MR templates, as the head holds them |
@@ -2082,7 +2083,7 @@ A `change` has the `target`, a `kind` and the fields of that kind:
 | `reviewers` | review requests were added or removed | `added`, `removed` |
 
 A value the host does not report is `null`, and a read that leaves a value out is not a change.
-`conflicting` is `null` until the host has worked it out, so `conflict` comes with the first answer.
+`conflicting` is `null` until the host has worked it out. On GitHub and GitLab `conflict` comes with the first answer.
 
 On Forgejo a conflict is two polls in a row that say so, as for `agt ci wait`, and a draft shows `conflicting`
 as `null`. So `--until conflict` on a Forgejo draft runs to the timeout. A Forgejo review request is not a review.

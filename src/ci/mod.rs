@@ -480,7 +480,7 @@ fn watch_targets(targets: &[String], remote: Option<&str>) -> Result<Vec<target:
 }
 
 /// The checks of the PR/MR at `url`, read once: its `status` and `reason` as `ci wait` would
-/// report them at this moment.
+/// report them at this moment, leaving out merge conflicts.
 pub fn state_of(url: &str) -> Result<serde_json::Value> {
     Offline::current().forbid("agt ci")?;
     let resolved = target::resolve(target::parse(url)?, None)?;
@@ -489,7 +489,7 @@ pub fn state_of(url: &str) -> Result<serde_json::Value> {
 }
 
 /// Every failed and pending job of the PR/MR at `url`, required or not. It adds the head and the
-/// state `agt ci wait` reports. The second value says why that state could not be read.
+/// state [`state_of`] reports. The second value says why that state could not be read.
 pub fn jobs_of(url: &str) -> Result<(serde_json::Value, Option<String>)> {
     Offline::current().forbid("agt ci")?;
     let resolved = target::resolve(target::parse(url)?, None)?;

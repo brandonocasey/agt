@@ -3377,6 +3377,39 @@ fn a_pass_waits_for_the_host_to_say_whether_the_pull_request_conflicts() {
 }
 
 #[test]
+fn a_failed_poll_does_not_restart_the_time_a_pass_is_held() {
+    let passed = [run_node("test", "COMPLETED", Some("SUCCESS"))];
+    let unknown = || {
+        step(
+            "PullChecks",
+            &pull(json!({"mergeable": "UNKNOWN"}), &passed),
+        )
+    };
+    let outcome = run_with(
+        &[unknown(), bad_gateway(), unknown()],
+        GITHUB_TARGET,
+        &[
+            "--interval",
+            "1s",
+            "--max-interval",
+            "1s",
+            "--timeout",
+            "20",
+        ],
+        &[("AGT_ROLLUP_GRACE_SECS", "1")],
+    );
+    ended(&outcome, 0);
+    assert_eq!(
+        reasons(&outcome),
+        [
+            "mergeability_pending",
+            "required_checks_passed",
+            "checks_complete"
+        ]
+    );
+}
+
+#[test]
 fn a_gitlab_conflict_ends_the_wait_once_gitlab_has_checked_for_it() {
     // A poll whose jobs passed reads the MR again before it reports success.
     let poll = |conflicts: bool, merge_status: &str| {
@@ -3418,6 +3451,17 @@ fn a_forgejo_conflict_is_two_polls_in_a_row_at_the_same_commits() {
         FORGEJO_TARGET,
     );
     assert_eq!(ended(&moved, 0)["reason"], "required_checks_passed");
+    // The head moved to the awaited one, so its check may still be running too.
+    let old_head = json!({"mergeable": false, "head": {"ref": "feat", "sha": "old1111"}});
+    let pushed = forgejo_run(
+        vec![
+            forgejo_poll(old_head, &passed),
+            forgejo_poll(json!({"mergeable": false}), &passed),
+            forgejo_poll(json!({"mergeable": true}), &passed),
+        ],
+        "https://codeberg.org/o/r/pulls/5@abc123",
+    );
+    assert_eq!(ended(&pushed, 0)["reason"], "required_checks_passed");
     let draft = json!({"draft": true, "mergeable": false});
     let draft = forgejo_run(vec![forgejo_poll(draft, &passed)], FORGEJO_TARGET);
     assert_eq!(ended(&draft, 0)["reason"], "required_checks_passed");
