@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 
 use super::json::{count, get, key, object, text};
@@ -16,12 +16,13 @@ pub const USAGE_KEYS: [&str; 4] = [
     "output_tokens",
 ];
 
-/// The same keys in a `modelUsage` entry.
-const MODEL_USAGE_KEYS: [&str; 4] = [
+/// The same keys in a `modelUsage` entry, then the cache writes that last an hour.
+const MODEL_USAGE_KEYS: [&str; 5] = [
     "inputTokens",
     "cacheCreationInputTokens",
     "cacheReadInputTokens",
     "outputTokens",
+    "cacheCreationEphemeral1hInputTokens",
 ];
 
 /// The tokens of a response's `usage`, in the order of [`USAGE_KEYS`].
@@ -34,14 +35,20 @@ pub fn context(usage: &Value) -> i64 {
     tokens(usage)[..3].iter().sum()
 }
 
+/// The tokens of a response's `usage`, in the order of [`MODEL_USAGE_KEYS`].
+fn all_tokens(usage: &Value) -> [i64; 5] {
+    let [input, written, read, output] = tokens(usage);
+    let write_1h = count(get(usage, "cache_creation"), "ephemeral_1h_input_tokens");
+    [input, written, read, output, write_1h]
+}
+
 /// What one model used.
 #[derive(Default)]
 struct ModelTotal {
-    /// The name in the request. Some gateways repeat it in the reply.
-    requested: String,
-    /// In the order of [`USAGE_KEYS`].
-    tokens: [i64; 4],
-    write_1h: i64,
+    /// The names in the requests. Some gateways repeat them in the replies.
+    requested: IndexSet<String>,
+    /// In the order of [`MODEL_USAGE_KEYS`].
+    tokens: [i64; 5],
     usd: f64,
     /// Whether the log does not know a part of the cost.
     unpriced: bool,
@@ -52,7 +59,6 @@ impl ModelTotal {
         for (total, name) in self.tokens.iter_mut().zip(MODEL_USAGE_KEYS) {
             *total += count(entry, name);
         }
-        self.write_1h += count(entry, "cacheCreationEphemeral1hInputTokens");
         // Claude Code guesses the cost of a model it does not know.
         let known = text(entry, "costBasis") != "unknown";
         let usd = get(entry, "costUSD").as_f64().filter(|_| known);
@@ -60,22 +66,15 @@ impl ModelTotal {
         self.unpriced |= usd.is_none();
     }
 
-    fn subtract(&mut self, usage: &Value) {
-        for (total, used) in self.tokens.iter_mut().zip(tokens(usage)) {
-            *total -= used;
-        }
-        self.write_1h -= count(get(usage, "cache_creation"), "ephemeral_1h_input_tokens");
-    }
-
     /// Replaces the usage of `call`.
     fn apply_to(self, call: &mut Call) {
-        let [input, written, read, output] = self.tokens;
+        let [input, written, read, output, write_1h] = self.tokens;
         call.usage = json!({
             "input_tokens": input,
             "cache_creation_input_tokens": written,
             "cache_creation": {
-                "ephemeral_5m_input_tokens": written - self.write_1h,
-                "ephemeral_1h_input_tokens": self.write_1h,
+                "ephemeral_5m_input_tokens": written - write_1h,
+                "ephemeral_1h_input_tokens": write_1h,
             },
             "cache_read_input_tokens": read,
             "output_tokens": output,
@@ -87,34 +86,51 @@ impl ModelTotal {
     /// Makes `replies` add up to this total, which goes on the first one. The others keep their
     /// usage if the cost is not known. A price can depend on the size of one prompt.
     fn apply_to_all(mut self, mut replies: Replies) {
-        for (_, call) in replies.iter_mut().skip(1) {
-            if self.unpriced {
-                self.subtract(&call.usage);
-            } else {
+        let mut missing = self.tokens;
+        for (_, call) in &replies {
+            for (missing, own) in missing.iter_mut().zip(all_tokens(&call.usage)) {
+                *missing -= own;
+            }
+        }
+        // The total misses killed replies whose session went on in the same log.
+        // The output tokens of a reply are left out, because they are not exact.
+        self.unpriced |= missing[..3].iter().any(|tokens| *tokens < 0);
+        let Some(((_, first), others)) = replies.split_first_mut() else {
+            return;
+        };
+        if self.unpriced {
+            self.tokens = all_tokens(&first.usage);
+            for (tokens, missing) in self.tokens.iter_mut().zip(missing) {
+                *tokens += missing.max(0);
+            }
+        } else {
+            for (_, call) in others {
                 Self::default().apply_to(call);
             }
         }
-        if let Some((_, first)) = replies.first_mut() {
-            self.apply_to(first);
-        }
+        self.apply_to(first);
     }
 }
 
 /// Calls with their ids.
 type Replies<'a> = Vec<(&'a String, &'a mut Call)>;
 
-/// Whether a reply of `model` can belong to `name`, which can miss the date.
-fn is_same_model(name: &str, model: &str) -> bool {
-    let Some(rest) = model.strip_prefix(name) else {
-        return false;
-    };
-    let date = rest.replace('-', "");
-    rest.is_empty() || (date.len() == 8 && date.bytes().all(|byte| byte.is_ascii_digit()))
+/// `model` without a suffix such as `[1m]`. Replies usually leave it out.
+fn without_suffix(model: &str) -> &str {
+    model.split('[').next().unwrap_or(model)
+}
+
+/// `model` without a date at its end, such as `-20250929`.
+fn undated(model: &str) -> &str {
+    let is_date = |end: &str| end.len() == 8 && end.bytes().all(|byte| byte.is_ascii_digit());
+    let name = model.rsplit_once('-').filter(|(_, end)| is_date(end));
+    name.map_or(model, |(name, _)| name)
 }
 
 /// What the `result` records of one session state.
 #[derive(Default)]
 struct SessionTotal {
+    /// By the public name of the model, without its date.
     models: IndexMap<String, ModelTotal>,
     /// How many calls the log held before the last of these records.
     covered: usize,
@@ -129,11 +145,14 @@ impl SessionTotal {
         // An earlier file can have counted one of them. The others then keep their own usage.
         let is_counted = |replies: &Replies| replies.iter().any(|(id, _)| seen.contains(*id));
         let mut added = Vec::new();
-        for (model, total) in self.models {
-            let is_own =
-                |call: &Call| is_same_model(&model, &call.model) || call.model == total.requested;
+        for (name, total) in self.models {
+            let is_own = |call: &Call| {
+                let model = without_suffix(&call.model);
+                undated(model) == name || total.requested.contains(model)
+            };
             let own: Replies = replies.extract_if(.., |(_, call)| is_own(call)).collect();
             if own.is_empty() {
+                let model = total.requested.first().cloned().unwrap_or(name);
                 let id = key(&format!("{}/{model}", self.record).into());
                 let mut call = Call {
                     model,
@@ -184,14 +203,14 @@ impl LogTotals {
             session.models.clear();
         }
         for (name, entry) in used {
-            // Replies name the model without a suffix such as `[1m]`.
-            let requested = name.split('[').next().unwrap_or(name);
+            let requested = without_suffix(name);
             let model = match text(entry, "canonicalModel") {
                 "" => requested,
                 model => model,
             };
-            let total = session.models.entry(model.to_owned()).or_default();
-            requested.clone_into(&mut total.requested);
+            let total = session.models.entry(undated(model).to_owned());
+            let total = total.or_default();
+            total.requested.insert(requested.to_owned());
             total.add(entry);
         }
         session.covered = calls;

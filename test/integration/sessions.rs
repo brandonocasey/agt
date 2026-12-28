@@ -626,6 +626,16 @@ fn replies_that_no_result_record_covers_keep_their_own_usage() {
             vec![with_second_reply],
         ),
         (
+            // Its input is not in the record's cost: 0.0012 input and 0.04 output.
+            "a run that was killed and went on in the same log",
+            vec![
+                reply("m1", OPUS, 100),
+                reply("m2", OPUS, 200),
+                result(&second, &second),
+            ],
+            vec!["claude-opus-5-6: 2, 300, 2000, 0.0412"],
+        ),
+        (
             "a reply of a model that the record leaves out",
             vec![
                 reply("m1", OPUS, 100),
@@ -658,8 +668,22 @@ fn a_result_record_can_name_a_model_differently_than_its_reply() {
     // Per million tokens, Sonnet 4.5 costs 3 USD (input) and 15 USD (output).
     let long_context = used("claude-sonnet-4-5-20250929[1m]", 100, 3000, 0.0453);
     let undated = used("claude-sonnet-4-5", 100, 3000, 0.0453);
+    let with_side_call = json!({
+        DATED: used(DATED, 1000, 0, 0.003)[DATED],
+        "claude-sonnet-4-5": undated["claude-sonnet-4-5"],
+    });
     let mut provider = used(PROVIDER, 100, 3000, 0.0604);
     provider[PROVIDER]["canonicalModel"] = json!(OPUS);
+    let mut both_names = json!({
+        PROVIDER: provider[PROVIDER],
+        OPUS: used(OPUS, 200, 2000, 0.0408)[OPUS],
+    });
+    both_names[OPUS]["canonicalModel"] = json!(OPUS);
+    let mut no_reply = json!({
+        OPUS: first_turn()[OPUS],
+        "claude-sonnet-4-5-20250929[1m]": long_context["claude-sonnet-4-5-20250929[1m]"],
+    });
+    no_reply["claude-sonnet-4-5-20250929[1m]"]["canonicalModel"] = json!("claude-sonnet-4-5");
     let alias = used("my-gateway-model", 100, 3000, 0.0604);
     let versions = json!({
         "claude-opus-5": used("claude-opus-5", 200, 1000, 0.026)["claude-opus-5"],
@@ -672,9 +696,19 @@ fn a_result_record_can_name_a_model_differently_than_its_reply() {
             vec!["claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453"],
         ),
         (
+            "a suffix, also in the reply",
+            one_turn("claude-sonnet-4-5-20250929[1m]", &long_context),
+            vec!["claude-sonnet-4-5-20250929[1m]: 1, 100, 3000, 0.0453"],
+        ),
+        (
             "no date",
             one_turn(DATED, &undated),
             vec!["claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453"],
+        ),
+        (
+            "no date, next to a side call that has one",
+            one_turn(DATED, &with_side_call),
+            vec!["claude-sonnet-4-5-20250929: 1, 1100, 3000, 0.0483"],
         ),
         (
             "the name of a provider",
@@ -685,6 +719,26 @@ fn a_result_record_can_name_a_model_differently_than_its_reply() {
             "the name of a provider, also in the reply",
             one_turn(PROVIDER, &provider),
             vec!["us.anthropic.claude-opus-5-6-v1: 1, 100, 3000, 0.0604"],
+        ),
+        (
+            "the name of a provider next to the public one",
+            vec![
+                reply("m1", PROVIDER, 100),
+                reply("m2", OPUS, 200),
+                result(&both_names, &both_names),
+            ],
+            vec![
+                "us.anthropic.claude-opus-5-6-v1: 1, 300, 5000, 0.1012",
+                "claude-opus-5-6: 1, 0, 0, 0.0",
+            ],
+        ),
+        (
+            "a date next to a public name, without a reply",
+            one_turn(OPUS, &no_reply),
+            vec![
+                "claude-opus-5-6: 1, 100, 3000, 0.0604",
+                "claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453",
+            ],
         ),
         (
             "a name that only a gateway knows",

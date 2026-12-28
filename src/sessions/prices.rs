@@ -11,13 +11,18 @@ use crate::core::local;
 use crate::core::transcripts::Call;
 use crate::core::transcripts::json::{count, get, text};
 use crate::core::transcripts::usage::tokens;
-use crate::sessions::tools::{OUTPUT_WEIGHT, READ_WEIGHT, WRITE_WEIGHT};
 
 pub struct Prices {
     /// The user's file; searched first.
     user: Map<String, Value>,
     built_in: Map<String, Value>,
 }
+
+/// Cost of a cache write, a cache read and an output token, relative to an input token.
+/// These estimate shares of a cost; per-model prices are not used.
+pub const WRITE_WEIGHT: f64 = 2.0;
+pub const READ_WEIGHT: f64 = 0.1;
+pub const OUTPUT_WEIGHT: f64 = 5.0;
 
 /// USD for one response, split by what was billed.
 #[derive(Clone, Copy, Default)]
