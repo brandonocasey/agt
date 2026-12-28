@@ -2456,9 +2456,9 @@ discovers transcripts once and parses each transcript once for the selected repo
 session's cost is `--by session`, per-agent totals `--by agent`); `FILE...` prices those
 transcript or stream-json files instead of the roots.
 
-The tokens and USD of a stream-json file come from its `result` records. The shares in `tools` use the
-same tokens. Claude Code writes one at the end of each turn. Replies after the last one keep their own
-usage, whose output tokens are too low.
+The tokens and USD of a stream-json file come from its `result` records. Claude Code writes one at the
+end of each turn. Replies after the last one keep their own usage, whose output tokens are too low.
+The total behind the `tools` shares uses the same tokens.
 
 `time` splits wall-clock time by the same
 `--by` groups: the time before each model response (`model`; a Codex response ends at its last

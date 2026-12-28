@@ -366,8 +366,8 @@ impl Ctx {
         Ok(default == format!("refs/heads/{branch}"))
     }
 
-    /// The default branch: the one `--default-branch` names, else `stored`, the one a target was
-    /// started with, else the repository's.
+    /// The default branch: `--default-branch` if set, else the target's `stored` one, else the
+    /// repository's.
     fn default_branch(&self, stored: Option<&str>) -> Result<String> {
         let chosen = self.selection.default_branch.as_deref();
         let found = self.repo.default_branch(chosen.or(stored));
