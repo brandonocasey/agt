@@ -231,7 +231,7 @@ impl Repo {
             args.push("--first-parent");
         }
         args.extend(["--end-of-options", &range, "--"]);
-        let listing = self.git(&args)?;
+        let listing = self.commit_text(&args)?;
         listing
             .lines()
             .filter(|line| !line.is_empty())
@@ -302,23 +302,15 @@ impl Repo {
     /// Short id and subject of up to `limit` commits of `range`, newest first.
     pub fn subjects(&self, range: &str, limit: usize) -> Result<Vec<String>> {
         let limit = format!("--max-count={limit}");
-        let log = self.checked(
-            &[
-                "log",
-                "--format=%h %s",
-                "--abbrev=12",
-                "--encoding=UTF-8",
-                &limit,
-                "--end-of-options",
-                range,
-            ],
-            None,
-            &[],
-        )?;
-        Ok(String::from_utf8_lossy(&log)
-            .lines()
-            .map(str::to_owned)
-            .collect())
+        let log = self.commit_text(&[
+            "log",
+            "--format=%h %s",
+            "--abbrev=12",
+            &limit,
+            "--end-of-options",
+            range,
+        ])?;
+        Ok(log.lines().map(str::to_owned).collect())
     }
 
     /// Patch-id of the whole change from `from` (empty tree when `None`) to a commit or tree.

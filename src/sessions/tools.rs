@@ -175,7 +175,17 @@ impl Tools {
             grand: 0.0,
         }
     }
+
+    fn add_estimated_cost(&mut self, transcript: &Loaded) {
+        for call in transcript.api_calls(&mut HashSet::new()) {
+            let [input, written, cached, produced] = tokens(&call.usage).map(|count| count as f64);
+            self.grand +=
+                input + written * WRITE_WEIGHT + cached * READ_WEIGHT + produced * OUTPUT_WEIGHT;
+        }
+    }
+
     pub fn feed(&mut self, transcript: &Loaded) {
+        self.add_estimated_cost(transcript);
         let mut seen = HashSet::new();
         let mut pending: HashMap<String, (String, f64)> = HashMap::new();
         let mut results: Vec<(i64, f64, f64, String)> = Vec::new();
@@ -193,12 +203,6 @@ impl Tools {
                 let id = get(message, "id");
                 if truthy(id) && truthy(get(message, "usage")) && seen.insert(key(id)) {
                     calls += 1;
-                    let [input_tokens, written, cached, produced] =
-                        tokens(get(message, "usage")).map(|count| count as f64);
-                    self.grand += input_tokens
-                        + written * WRITE_WEIGHT
-                        + cached * READ_WEIGHT
-                        + produced * OUTPUT_WEIGHT;
                 }
                 for block in get(message, "content").as_array().into_iter().flatten() {
                     if text(block, "type") == "tool_use" {

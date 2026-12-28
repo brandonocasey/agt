@@ -47,7 +47,7 @@ impl Repo {
     /// The first line of the message of `commit`.
     pub fn subject(&self, commit: &str) -> Result<String> {
         let spec = format!("{commit}^{{commit}}");
-        self.git(&["log", "-1", "--format=%s", "--end-of-options", &spec, "--"])
+        self.commit_text(&["log", "-1", "--format=%s", "--end-of-options", &spec, "--"])
             .map(|text| text.trim_end().to_owned())
     }
 

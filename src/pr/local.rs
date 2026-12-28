@@ -68,9 +68,9 @@ impl<'a> Local<'a> {
     fn pr(&self, branch: &str, target: &str, target_tip: &str) -> Result<Pr> {
         let tip = self.tip(branch)?;
         let range = format!("{target_tip}..{tip}");
-        let messages = self
-            .repo
-            .git(&["log", "--format=%B%x00", "--end-of-options", &range])?;
+        let messages =
+            self.repo
+                .commit_text(&["log", "--format=%B%x00", "--end-of-options", &range])?;
         let messages: Vec<&str> = messages
             .split('\0')
             .map(str::trim)
@@ -101,7 +101,7 @@ impl<'a> Local<'a> {
         ];
         args.extend(selector);
         args.push("refs/heads/");
-        let listing = self.repo.git(&args)?;
+        let listing = self.repo.commit_text(&args)?;
         Ok(listing
             .lines()
             .filter_map(|line| {

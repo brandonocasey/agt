@@ -619,6 +619,25 @@ fn without_a_target_a_dirty_tree_is_the_target_else_the_branch() {
 }
 
 #[test]
+fn a_deleted_stored_base_is_named_with_the_way_to_go_on() {
+    let env = local();
+    env.git(&["switch", "-q", "-c", "top"]);
+    env.write("c.txt", "c\n");
+    env.commit_all("third");
+    start_pass(&env, REVIEWERS, &["--default-branch", "feat"]);
+    env.git(&["branch", "-q", "-D", "feat"]);
+
+    let gone = env.fail(&["status"], None);
+    let advice =
+        "feat, the default branch stored for this review, is gone; pass --default-branch <ref>";
+    assert!(gone.contains(advice), "{gone}");
+    let status = env.run(&["status", "--default-branch", "main"]);
+    assert_eq!(status["base"], env.git(&["rev-parse", "main"]).trim());
+    let mistyped = env.fail(&["status", "--default-branch", "mian"], None);
+    assert!(mistyped.contains("unknown commit: mian"), "{mistyped}");
+}
+
+#[test]
 fn a_branch_is_measured_from_its_stored_base_until_main_is_closer() {
     let env = local();
     env.git(&["switch", "-q", "-c", "top"]);

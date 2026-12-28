@@ -225,21 +225,71 @@ fn fixed_threads_and_checks_name_their_fix_commit() {
     assert_eq!(qa(&env, &["status"])["fixed"], fixed);
 }
 
+/// Rewrites `HEAD` in ISO-8859-1 without naming that encoding, as an import can leave a commit.
+fn recode_head(env: &Env) {
+    let commit = env.git(&["cat-file", "commit", "HEAD"]);
+    let mut raw: Vec<u8> = commit
+        .chars()
+        .map(|letter| u8::try_from(u32::from(letter)).unwrap())
+        .collect();
+    raw.push(b'\n');
+    let file = env.path("raw-commit");
+    std::fs::write(&file, raw).unwrap();
+    let sha = env.git(&["hash-object", "-t", "commit", "-w", file.to_str().unwrap()]);
+    env.git(&["reset", "-q", "--soft", &sha]);
+}
+
 #[test]
-fn a_fix_by_an_author_git_prints_in_another_encoding_keeps_its_subject() {
+fn a_fix_that_is_not_utf_8_keeps_its_subject() {
     let (env, _, finding) = reviewed();
     env.write("a.txt", &numbered(10, &[(3, "fixed")]));
     env.git_env(
-        &["commit", "-qam", "fix the total"],
+        &["commit", "-qam", "fix café"],
         &[("GIT_AUTHOR_NAME", "José")],
     );
+    recode_head(&env);
     let fix = env.git(&["rev-parse", "HEAD"]);
     env.run(&["resolve", &finding, "--fixed", &fix]);
-    env.git(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
 
     let status = env.run(&["status"]);
     let threads = &status["fixed"]["threads"];
-    assert_eq!(threads[0]["subject"], "fix the total", "{status}");
+    assert_eq!(threads[0]["subject"], "fix caf\u{fffd}", "{status}");
+}
+
+#[test]
+fn an_accented_subject_reads_the_same_in_another_log_encoding() {
+    let env = Env::with_branch().offline();
+    env.write("a.txt", "a\n");
+    env.commit_all("fix café");
+    let review = env.run(&["status"]);
+    let branch = top(&env, &[]);
+    env.git(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+
+    assert_eq!(env.run(&["status"]), review);
+    assert_eq!(top(&env, &[]), branch);
+}
+
+#[test]
+fn a_subject_that_is_not_utf_8_shows_its_readable_part() {
+    let env = Env::with_branch().offline();
+    env.write("a.txt", "a\n");
+    env.commit_all("fix café");
+    recode_head(&env);
+
+    let status = env.run(&["status", "--full"]);
+    assert!(status.to_string().contains("fix caf\u{fffd}"), "{status}");
+    assert_eq!(top(&env, &[])["branch"], "feat");
+    for args in [
+        &["pr", "show", "--local", "feat"][..],
+        &["pr", "list", "--local"],
+    ] {
+        let output = env.bin(&env.repo).args(args).output().unwrap();
+        assert!(
+            output.stdout_text().contains("fix caf\u{fffd}"),
+            "{args:?}: {}",
+            output.stderr_text()
+        );
+    }
 }
 
 #[test]

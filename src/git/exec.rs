@@ -25,12 +25,15 @@ impl Repo {
             // `git status` and friends would otherwise refresh and rewrite the index of a
             // worktree that is only being read.
             // A user's `log.showSignature` would put signature text ahead of every parsed field.
+            // Their `i18n.logOutputEncoding` would print text that is not UTF-8.
             .args([
                 "--no-optional-locks",
                 "-c",
                 "core.quotepath=false",
                 "-c",
                 "log.showSignature=false",
+                "-c",
+                "i18n.logOutputEncoding=UTF-8",
             ])
             .args(args)
             .envs(self.env.iter().map(|(key, value)| (key, value)));
@@ -149,6 +152,15 @@ impl Repo {
 
     pub fn git(&self, args: &[&str]) -> Result<String> {
         text(self.checked(args, None, &[])?)
+    }
+
+    /// Like [`Self::git`], for output that holds commit text. A commit can hold text that is not
+    /// UTF-8, and its bad bytes become `\u{fffd}`.
+    pub fn commit_text(&self, args: &[&str]) -> Result<String> {
+        let output = self.checked(args, None, &[])?;
+        Ok(String::from_utf8_lossy(&output)
+            .trim_end_matches('\n')
+            .to_owned())
     }
 
     pub fn git_opt(&self, args: &[&str]) -> Result<Option<String>> {

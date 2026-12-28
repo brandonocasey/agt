@@ -362,8 +362,25 @@ impl Ctx {
         else {
             return Ok(false);
         };
-        let default = self.repo.default_branch(scope.default_branch.as_deref())?;
+        let default = self.default_branch(scope.default_branch.as_deref())?;
         Ok(default == format!("refs/heads/{branch}"))
+    }
+
+    /// The default branch: `--default-branch` if set, else the target's `stored` one, else the
+    /// repository's.
+    fn default_branch(&self, stored: Option<&str>) -> Result<String> {
+        let chosen = self.selection.default_branch.as_deref();
+        let found = self.repo.default_branch(chosen.or(stored));
+        if found.is_err()
+            && chosen.is_none()
+            && let Some(name) = stored
+            && !self.repo.object_exists(&format!("{name}^{{commit}}"))?
+        {
+            return fail(format!(
+                "{name}, the default branch stored for this review, is gone; pass --default-branch <ref>"
+            ));
+        }
+        found
     }
 
     /// Returns the review base and the commit that names the target. On the default branch
@@ -374,9 +391,7 @@ impl Ctx {
         head: &str,
         stored: Option<&str>,
     ) -> Result<(String, String)> {
-        let default = self
-            .repo
-            .default_branch(self.selection.default_branch.as_deref().or(stored))?;
+        let default = self.default_branch(stored)?;
         if default == format!("refs/heads/{branch}") {
             return Ok((head.to_owned(), self.repo.root_commit(head)?));
         }
