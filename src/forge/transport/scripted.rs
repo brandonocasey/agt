@@ -1,35 +1,37 @@
 //! A transport for tests: a closure answers each request, and the requests are kept.
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 use serde_json::Value;
 
 use super::{Response, Transport, TransportError};
 use crate::forge::service::{Endpoint, Request};
 
-type Script = Box<dyn Fn(&Request) -> Result<Value, TransportError>>;
+type Script = Box<dyn Fn(&Request) -> Result<Value, TransportError> + Sync>;
 
 pub struct Scripted {
     script: Script,
-    asked: RefCell<Vec<Request>>,
+    asked: Mutex<Vec<Request>>,
 }
 
 impl Scripted {
-    pub fn new(script: impl Fn(&Request) -> Result<Value, TransportError> + 'static) -> Self {
+    pub fn new(
+        script: impl Fn(&Request) -> Result<Value, TransportError> + Sync + 'static,
+    ) -> Self {
         Self {
             script: Box::new(script),
-            asked: RefCell::new(Vec::new()),
+            asked: Mutex::default(),
         }
     }
 
     pub fn asked(&self) -> Vec<Request> {
-        self.asked.borrow().clone()
+        self.asked.lock().unwrap().clone()
     }
 }
 
 impl Transport for Scripted {
     fn send(&self, request: &Request) -> Result<Response, TransportError> {
-        self.asked.borrow_mut().push(request.clone());
+        self.asked.lock().unwrap().push(request.clone());
         (self.script)(request).map(|body| Response { body })
     }
 }
