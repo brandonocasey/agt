@@ -139,10 +139,6 @@ impl Repo {
         tips: &HashSet<&str>,
         base: Option<&str>,
     ) -> Result<HashMap<&'a str, HashSet<String>>> {
-        // Without a revision `rev-list` prints its usage and fails.
-        if tips.is_empty() {
-            return Ok(HashMap::new());
-        }
         let mut input: String = tips.iter().map(|tip| format!("{tip}\n")).collect();
         if let Some(base) = base {
             input.push_str(&format!("^{base}\n"));
