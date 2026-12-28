@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::status::status;
 use crate::support::forge::argv::{tea_bodyless, tea_get, tea_get_as, tea_write};
 use crate::support::forge::forgejo;
-use crate::support::forge::github::{empty_pr, login};
+use crate::support::forge::github::{check_run, empty_pr, login, pull_checks};
 use crate::support::forge::pull::{github_pull, overlay};
 use crate::support::{Env, OutputText, strs};
 
@@ -389,6 +389,25 @@ fn status_of_a_branch_keeps_the_stored_pr_when_no_other_is_open() {
     gh_list(&env, "feat", &[node(7, &closed)]);
     gh_view(&env, 7, &closed);
     assert_eq!(status(&env, &["--sync", "--pr", "9"])["pr"]["number"], 9);
+}
+
+#[test]
+fn status_shows_the_checks_of_the_pr_it_reports() {
+    // PR 9 is the stored one. Once it is merged, the report is about PR 7.
+    for (stored, shown, reason) in [
+        ("OPEN", 9, "check_failed"),
+        ("MERGED", 7, "required_checks_passed"),
+    ] {
+        let env = with_fork_pr(stored);
+        for (number, conclusion) in [(9, "FAILURE"), (7, "SUCCESS")] {
+            let pull = serde_json::from_str(&node(number, &json!({}))).unwrap();
+            let check = check_run("test", "COMPLETED", Some(conclusion), true);
+            pull_checks(&env, pull, &[check]);
+        }
+        let report = status(&env, &["--sync", "--pr", "9"]);
+        assert_eq!(report["pr"]["number"], shown, "{report}");
+        assert_eq!(report["ci"]["reason"], reason, "{report}");
+    }
 }
 
 #[test]

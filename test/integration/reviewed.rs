@@ -1,3 +1,6 @@
+use std::fs;
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use crate::support::scenario::end_first_pass;
@@ -828,13 +831,16 @@ fn unreviewed(status: &Value) -> Vec<String> {
 }
 
 /// The stored target file of the repository's only target.
-fn stored_target(env: &Env) -> Value {
+fn target_file(env: &Env) -> PathBuf {
     let key = env.run(&["status"])["target"].as_str().unwrap().to_owned();
-    let file = walk(&env.state())
+    walk(&env.state())
         .into_iter()
         .find(|path| path.file_name().unwrap() == format!("{key}.json").as_str())
-        .unwrap();
-    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        .unwrap()
+}
+
+fn stored_target(env: &Env) -> Value {
+    serde_json::from_slice(&fs::read(target_file(env)).unwrap()).unwrap()
 }
 
 /// A conflicting merge of `main` into `feat`, resolved by hand; returns the merge commit.
@@ -1021,6 +1027,25 @@ fn conflict_merge_after_the_last_pass_stays_unreviewed_after_run_end() {
     let status = env.run(&["status"]);
     assert_eq!(unreviewed(&status), [merge], "{status}");
     assert_eq!(status["reviewed"], false, "{status}");
+}
+
+#[test]
+fn a_pass_whose_range_git_no_longer_holds_does_not_cover_a_merge() {
+    let env = Env::with_branch();
+    env.write("a.txt", &numbered(10, &[(3, "three")]));
+    env.commit_all("change");
+    let merge = conflict_merge(&env);
+    pass_without_run_end(&env, &[]);
+    assert!(!unreviewed(&env.run(&["status"])).contains(&merge));
+
+    let (path, stored) = (target_file(&env), stored_target(&env));
+    for end in ["base", "head"] {
+        let mut target = stored.clone();
+        target["runs"][0]["passes"][0][end] = json!("deadbeef".repeat(5));
+        fs::write(&path, target.to_string()).unwrap();
+        let status = env.run(&["status"]);
+        assert!(unreviewed(&status).contains(&merge), "{end}: {status}");
+    }
 }
 
 #[test]

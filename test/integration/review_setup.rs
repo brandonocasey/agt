@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::support::forge::github::{empty_pr, login};
+use crate::support::forge::argv::gh_paginate;
+use crate::support::forge::github::{check_run, empty_pr, graphql, login, pull_checks};
 use crate::support::forge::gitlab;
 use crate::support::issue::{Github, IssueFake, Spec};
 use crate::support::scenario::{end_first_pass, start_pass};
-use crate::support::{Env, OutputText};
+use crate::support::{Env, OutputText, strs};
 
 const ORIGIN: &str = "https://github.com/o/r.git";
 const REVIEWERS: &str =
@@ -147,20 +148,7 @@ impl Pull {
             &self.head,
             &self.base,
         );
-        let mut pull = self.node();
-        pull["commits"] = json!({"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
-            "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": checks,
-        }}}}]});
-        env.respond(&rules_call(self.base_branch), "[]");
-        let branch = format!("repos/o/r/branches/{}", self.base_branch);
-        env.respond(
-            &["api", "--method", "GET", &branch],
-            r#"{"protected":false}"#,
-        );
-        env.respond(
-            &checks_call(&number),
-            &json!({"data": {"repository": {"pullRequest": pull}}}).to_string(),
-        );
+        pull_checks(env, self.node(), checks);
         env.respond(
             &["api", "graphql", "-f", "query=MergeMethods", "-f", "owner=o", "-f", "name=r"],
             r#"{"data":{"repository":{"squashMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":false}}}"#,
@@ -181,30 +169,6 @@ fn view_call(number: &str) -> [&str; 10] {
         "-F",
         number,
     ]
-}
-
-fn checks_call(number: &str) -> [&str; 10] {
-    [
-        "api",
-        "graphql",
-        "-f",
-        "owner=o",
-        "-f",
-        "name=r",
-        "-F",
-        number,
-        "-f",
-        "query=PullChecks",
-    ]
-}
-
-/// The read of the rules that say which checks `branch` requires.
-fn rules_call(branch: &str) -> [&str; 5] {
-    let path = match branch {
-        "main" => "repos/o/r/rules/branches/main?per_page=100",
-        _ => "repos/o/r/rules/branches/parent?per_page=100",
-    };
-    ["api", "--method", "GET", "--paginate", path]
 }
 
 /// Answers the search for your open PRs with `pulls`.
@@ -234,15 +198,6 @@ fn mine(env: &Env, pulls: &[&Pull]) {
         ],
         &json!({"data": {"search": {"nodes": nodes}}}).to_string(),
     );
-}
-
-fn check_run(name: &str, status: &str, conclusion: Option<&str>, required: bool) -> Value {
-    json!({
-        "__typename": "CheckRun", "databaseId": 1, "name": name, "status": status,
-        "conclusion": conclusion, "title": "", "detailsUrl": format!("https://ci.example.com/{name}"),
-        "isRequired": required,
-        "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "CI"}}},
-    })
 }
 
 fn facts(result: &Value) -> Vec<&str> {
@@ -942,7 +897,7 @@ fn a_fact_that_cannot_be_read_is_unknown_and_the_rest_stays() {
     let head = host.pull_branch(9, "feat", "main");
     Pull::new(9, &head, &base).serve(&host.env, &[]);
     host.env
-        .fail_call_with(&checks_call("number=9"), "gh: HTTP 502");
+        .fail_call_with(&strs(&graphql("o", "r", "9", "PullChecks")), "gh: HTTP 502");
     host.env.fail_call_with(
         &["api", "--method", "GET", "user"],
         "gh: HTTP 401 Unauthorized",
@@ -1008,8 +963,10 @@ fn reads_that_do_not_depend_on_each_other_run_at_the_same_time() {
         "query=PullRequest",
     ];
     host.env.hook_call(&sync, &wait_for("PullChecks"));
-    host.env
-        .hook_call(&checks_call("number=9"), &wait_for("PullRequest"));
+    host.env.hook_call(
+        &strs(&graphql("o", "r", "9", "PullChecks")),
+        &wait_for("PullRequest"),
+    );
 
     host.setup(&["9"]);
 
@@ -1132,7 +1089,8 @@ fn a_check_state_that_cannot_be_read_is_unknown_and_the_jobs_stay() {
     let head = host.pull_branch(9, "feat", "main");
     let checks = [check_run("lint", "COMPLETED", Some("FAILURE"), false)];
     Pull::new(9, &head, &base).serve(&host.env, &checks);
-    host.env.fail_call_with(&rules_call("main"), "gh: HTTP 502");
+    let rules = gh_paginate("repos/o/r/rules/branches/main?per_page=100");
+    host.env.fail_call_with(&strs(&rules), "gh: HTTP 502");
 
     let result = host.setup(&["9"]);
 

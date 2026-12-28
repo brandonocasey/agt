@@ -495,6 +495,21 @@ fn pushed_prints_the_git_state_when_the_forge_lookup_fails() {
 }
 
 #[test]
+fn pushed_fails_when_the_remote_cannot_be_read() {
+    let site = Site::new();
+    site.pulls(&[]);
+    site.commit("a");
+    std::fs::remove_dir_all(site.env.path("origin.git")).unwrap();
+    for checks in ["pushed", "pushed,landable"] {
+        let output = site.agt(&["check", "--checks", checks]);
+        assert_eq!(output.status.code(), Some(6), "{checks}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = report["checks"]["pushed"]["error"].as_str().unwrap();
+        assert!(error.contains("cannot read origin"), "{checks}: {error}");
+    }
+}
+
+#[test]
 fn check_defaults_to_both_and_matches_each_selected_alone() {
     let site = Site::new();
     site.pulls(&[]);

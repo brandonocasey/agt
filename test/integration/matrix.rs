@@ -5,6 +5,8 @@
 //!
 //! A service's tests are enabled by adding it to the `matrix!` list below.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use crate::support::forge::{Call, Comment, FakeService, Remote, assert_read_only};
@@ -43,6 +45,7 @@ macro_rules! matrix {
 
 matrix!(
     sync_is_read_only_and_a_second_sync_imports_nothing,
+    a_sync_with_any_failed_read_changes_nothing,
     publish_posts_every_payload_once,
     publish_refuses_a_pr_by_someone_else,
     not_own_publish_posts_only_replies_and_resolves_on_others_threads,
@@ -172,6 +175,32 @@ fn sync_is_read_only_and_a_second_sync_imports_nothing(svc: Svc) {
     assert_eq!(again["threads"]["imported"], 0);
     assert_eq!(again["threads"]["total"], synced["threads"]["total"]);
     assert!(again["renamed_from"].is_null());
+}
+
+fn a_sync_with_any_failed_read_changes_nothing(svc: Svc) {
+    let setup = Setup::reviewed(svc.origin());
+    let env = &setup.env;
+    svc.sync(&setup, &svc.before(&setup));
+    sync(env, svc);
+    let stored = env.run(&["list"]);
+    let calls = env.forge_calls();
+    let reads: BTreeSet<&str> = calls
+        .iter()
+        .filter_map(|call| call.split_once('\t'))
+        .map(|(_, args)| args)
+        .filter(|args| args.starts_with("api "))
+        .collect();
+    assert!(reads.len() > 1, "{reads:?}");
+    for read in reads {
+        // The fake leaves the page of a list out of the arguments it matches.
+        let args = read.split("?limit=").next().unwrap();
+        let args: Vec<&str> = args.split(' ').collect();
+        env.fail_call_with(&args, "HTTP 502");
+        let error = env.fail(&["sync", "--pr", svc.number()], None);
+        assert!(error.contains("502"), "{read}: {error}");
+        env.pass_call(&args);
+    }
+    assert_eq!(env.run(&["list"]), stored);
 }
 
 fn publish_posts_every_payload_once(svc: Svc) {

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::super::scenario::{Setup, ids, marked, sent, thread};
 use super::super::{Env, args, fixture, strs};
-use super::argv::{gh_get, gh_is_get, gh_write};
+use super::argv::{gh_get, gh_is_get, gh_paginate, gh_write};
 use super::{Call, Comment, Expect, FakeService, Item, Remote, TIME, assert_inline_finding_body};
 
 pub const REVIEWS: &str = "repos/me/repo/pulls/42/reviews";
@@ -85,6 +85,32 @@ pub fn graphql(owner: &str, name: &str, number: &str, query: &str) -> Vec<String
     ]
     .map(str::to_owned)
     .to_vec()
+}
+
+pub fn check_run(name: &str, status: &str, conclusion: Option<&str>, required: bool) -> Value {
+    json!({
+        "__typename": "CheckRun", "databaseId": 1, "name": name, "status": status,
+        "conclusion": conclusion, "title": "", "detailsUrl": format!("https://ci.example.com/{name}"),
+        "isRequired": required,
+        "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "CI"}}},
+    })
+}
+
+/// Answers the reads of `checks`, the checks of `pull`, a PR of `o/r`. Its base has no rules.
+pub fn pull_checks(env: &Env, mut pull: Value, checks: &[Value]) {
+    pull["commits"] = json!({"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
+        "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": checks,
+    }}}}]});
+    let base = pull["baseRefName"].as_str().unwrap();
+    let rules = gh_paginate(&format!("repos/o/r/rules/branches/{base}?per_page=100"));
+    env.respond(&strs(&rules), "[]");
+    let branch = gh_get(&format!("repos/o/r/branches/{base}"));
+    env.respond(&strs(&branch), r#"{"protected":false}"#);
+    let number = pull["number"].to_string();
+    env.respond(
+        &strs(&graphql("o", "r", &number, "PullChecks")),
+        &json!({"data": {"repository": {"pullRequest": pull}}}).to_string(),
+    );
 }
 
 pub fn with_cursor(mut list: Vec<String>, cursor: &str) -> Vec<String> {
