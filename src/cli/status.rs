@@ -8,6 +8,7 @@ use crate::ci;
 use crate::core::config::same_location;
 use crate::core::error::{Error, ErrorKind, Result};
 use crate::core::output::Output;
+use crate::core::parallel::join;
 use crate::forge::auto::Offline;
 use crate::forge::{PrRef, parse_pr};
 use crate::git::Repo;
@@ -173,10 +174,7 @@ impl Forge {
                 }
             });
             let reports = run(&["branch", "check", branch, "--checks", checks]).ok();
-            let pull = pull
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            (pull, reports)
+            (join(pull), reports)
         });
         let report = |name: &str| reports.as_ref().map(|all| all["checks"][name].clone());
         Self {
@@ -194,7 +192,11 @@ impl Forge {
         stored: Option<&str>,
         subject: &Subject,
     ) -> (Option<Value>, &'static str, Option<Value>) {
-        let found = find_pull(branch, stored, subject);
+        // Most reports are about the stored PR/MR, so its checks are read beside the lookup.
+        let (found, stored_ci) = std::thread::scope(|scope| {
+            let ci = stored.map(|url| scope.spawn(|| ci::state_of(url).ok()));
+            (find_pull(branch, stored, subject), ci.and_then(join))
+        });
         // "none" only when the host answered that there is no PR, or no host is configured.
         let missing_pr = match &found {
             Err(error) if error.kind == ErrorKind::NotFound => "none",
@@ -204,7 +206,13 @@ impl Forge {
         let ci = pr
             .as_ref()
             .and_then(|pr| pr["url"].as_str())
-            .and_then(|url| ci::state_of(url).ok());
+            .and_then(|url| {
+                if Some(url) == stored {
+                    stored_ci
+                } else {
+                    ci::state_of(url).ok()
+                }
+            });
         (pr, missing_pr, ci)
     }
 
