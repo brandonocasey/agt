@@ -501,6 +501,36 @@ fn second_turn() -> Value {
 }
 
 #[test]
+fn tool_shares_of_a_stream_json_log_use_its_result_records() {
+    let env = Env::new();
+    let shares = |name: &str, output: i64, end: Option<Value>| {
+        let mut call = reply("m1", OPUS, 100);
+        call["message"]["usage"]["output_tokens"] = json!(output);
+        call["message"]["content"] = json!([
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "git status"}},
+        ]);
+        let answer = json!({"type": "user", "session_id": "one", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "clean ".repeat(200)},
+        ]}});
+        let records: Vec<String> = [Some(call), Some(answer), end]
+            .into_iter()
+            .flatten()
+            .map(|record| record.to_string())
+            .collect();
+        let path = env.path(name);
+        std::fs::write(&path, records.join("\n")).unwrap();
+        let mut command = bare(&env, &["tools"]);
+        command.arg(path);
+        stdout(command)
+    };
+    let turn = first_turn();
+    let transcript = shares("transcript.jsonl", 3000, None);
+    let log = shares("log.jsonl", 1, Some(result(&turn, &turn)));
+    assert_eq!(log, transcript);
+    assert!(log.contains("Bash:git status"), "{log}");
+}
+
+#[test]
 fn a_stream_json_log_costs_what_its_result_records_say() {
     let (first, second) = (first_turn(), second_turn());
     let both = used(OPUS, 300, 5000, 0.1012);

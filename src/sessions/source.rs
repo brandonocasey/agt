@@ -301,7 +301,7 @@ fn read(transcript: &Transcript, scope: &Scope, needs: Needs) -> Loaded {
     let mut records = Vec::new();
     transcript.records(&scope.since_iso, |record| {
         records.extend(match text(record, "type") {
-            "result" => needs.calls.then(|| record.clone()),
+            "result" => (needs.calls || needs.tools).then(|| record.clone()),
             _ => compact(record, needs, &scope.home),
         });
     });
