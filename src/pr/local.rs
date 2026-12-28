@@ -101,7 +101,7 @@ impl<'a> Local<'a> {
         ];
         args.extend(selector);
         args.push("refs/heads/");
-        let listing = self.repo.git(&args)?;
+        let listing = self.repo.commit_text(&args)?;
         Ok(listing
             .lines()
             .filter_map(|line| {

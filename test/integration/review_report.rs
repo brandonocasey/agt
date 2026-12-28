@@ -240,11 +240,11 @@ fn recode_head(env: &Env) {
 }
 
 #[test]
-fn a_fix_by_an_author_that_is_not_utf_8_keeps_its_subject() {
+fn a_fix_that_is_not_utf_8_keeps_its_subject() {
     let (env, _, finding) = reviewed();
     env.write("a.txt", &numbered(10, &[(3, "fixed")]));
     env.git_env(
-        &["commit", "-qam", "fix the total"],
+        &["commit", "-qam", "fix café"],
         &[("GIT_AUTHOR_NAME", "José")],
     );
     recode_head(&env);
@@ -253,7 +253,7 @@ fn a_fix_by_an_author_that_is_not_utf_8_keeps_its_subject() {
 
     let status = env.run(&["status"]);
     let threads = &status["fixed"]["threads"];
-    assert_eq!(threads[0]["subject"], "fix the total", "{status}");
+    assert_eq!(threads[0]["subject"], "fix caf\u{fffd}", "{status}");
 }
 
 #[test]
@@ -279,16 +279,17 @@ fn a_subject_that_is_not_utf_8_shows_its_readable_part() {
     let status = env.run(&["status", "--full"]);
     assert!(status.to_string().contains("fix caf\u{fffd}"), "{status}");
     assert_eq!(top(&env, &[])["branch"], "feat");
-    let pull = env
-        .bin(&env.repo)
-        .args(["pr", "show", "--local", "feat"])
-        .output()
-        .unwrap();
-    assert!(
-        pull.stdout_text().contains("fix caf\u{fffd}"),
-        "{}",
-        pull.stderr_text()
-    );
+    for args in [
+        &["pr", "show", "--local", "feat"][..],
+        &["pr", "list", "--local"],
+    ] {
+        let output = env.bin(&env.repo).args(args).output().unwrap();
+        assert!(
+            output.stdout_text().contains("fix caf\u{fffd}"),
+            "{args:?}: {}",
+            output.stderr_text()
+        );
+    }
 }
 
 #[test]
