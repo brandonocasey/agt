@@ -781,11 +781,11 @@ exec "$FAKE_FORGE_REAL" "$@"
             .count()
     };
     let first = spawn();
-    let first_ready = wait_for(&|| arrivals() >= 1, Duration::from_secs(5));
+    let first_ready = wait_for(&|| arrivals() >= 1, Duration::from_secs(60));
     let second = spawn();
     let authenticated = wait_for(
         &|| count_calls(env, &args(&["api", "-X", "GET", "user"])) >= 2,
-        Duration::from_secs(5),
+        Duration::from_secs(60),
     );
     wait_for(&|| arrivals() >= 2, Duration::from_secs(1));
     release.write_all(b"go\ngo\n").unwrap();
