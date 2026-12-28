@@ -1,7 +1,6 @@
 //! Which commits and heads earlier passes of the repository's targets reviewed.
 
 use std::collections::{HashMap, HashSet};
-use std::iter;
 
 use serde_json::{Value, json};
 
@@ -230,10 +229,12 @@ pub(super) fn coverage<'a>(
     covered
 }
 
-/// A merge is reviewed once an ended pass in `runs` covers it.
+/// A merge is reviewed once an ended pass in `runs` covers it. `base` is where the history
+/// holding `merges` starts.
 pub(super) fn merge_origins<'a, 'h>(
     repo: &Repo,
     merges: &[&'h LogEntry],
+    base: Option<&str>,
     runs: &[EndedRun<'a>],
 ) -> Result<HashMap<&'h str, Vec<Origin<'a>>>> {
     let mut found: HashMap<&'h str, Vec<Origin<'a>>> = HashMap::new();
@@ -246,19 +247,13 @@ pub(super) fn merge_origins<'a, 'h>(
         revs.extend(pass.base.as_deref());
     }
     let known = repo.commit_ids(&revs)?;
-    for ended in runs {
-        for pass in ended.passes.iter().copied() {
-            let ends_known = iter::once(pass.head.as_str())
-                .chain(pass.base.as_deref())
-                .all(|rev| known.contains_key(rev));
-            if !ends_known {
-                continue;
-            }
-            // A pass covers a merge only if the merge lies in its `base..head` range.
-            // Ancestors of a reviewed head, tree matches and repairs do not count.
-            let inside = repo.merges(pass.base.as_deref(), &pass.head)?;
-            for merge in merges.iter().filter(|merge| inside.contains(&merge.sha)) {
-                found.entry(merge.sha.as_str()).or_default().push(Origin {
+    let ends: HashSet<&str> = known.values().map(String::as_str).collect();
+    let shas: Vec<&'h str> = merges.iter().map(|merge| merge.sha.as_str()).collect();
+    for (sha, tips) in repo.tips_reaching(&shas, &ends, base)? {
+        for ended in runs {
+            let holds = |pass: &&Pass| in_range(pass, &known, &tips);
+            for pass in ended.passes.iter().copied().filter(holds) {
+                found.entry(sha).or_default().push(Origin {
                     target: &ended.target.key,
                     run: &ended.run.id,
                     pass: Some(pass),
@@ -267,6 +262,15 @@ pub(super) fn merge_origins<'a, 'h>(
         }
     }
     Ok(found)
+}
+
+/// Whether a merge lies in the `base..head` range of `pass`, from the `tips` that reach it. A
+/// pass whose ends are not both `known` holds none. Ancestors of a reviewed head, tree matches
+/// and repairs do not count.
+fn in_range(pass: &Pass, known: &HashMap<&str, String>, tips: &HashSet<String>) -> bool {
+    let reaches = |rev: &str| known.get(rev).map(|id| tips.contains(id));
+    let base_reaches = pass.base.as_deref().map_or(Some(false), reaches);
+    reaches(&pass.head) == Some(true) && base_reaches == Some(false)
 }
 
 /// The changed merges no pass holds: they bring in code nobody reviewed.

@@ -2,6 +2,7 @@
 //! commits, what was fixed, and the `--all` summary. Piped output is JSON; the text renderers
 //! are unit-tested on fixed JSON.
 
+use std::fs;
 use std::process::Output;
 
 use serde_json::{Value, json};
@@ -388,6 +389,24 @@ fn the_summary_lists_open_mrs_oldest_first_then_local_targets() {
     let qa_only = success(&agt(&env, &["qa", "status"], &["--all"], &[]));
     assert_eq!(qa_only["targets"][1]["open"], 0);
     assert_eq!(qa_only["targets"][1]["qa"], Value::Null);
+}
+
+#[test]
+fn a_target_that_cannot_be_read_leaves_the_others_listed() {
+    let env = Env::with_branch().offline();
+    local_only(&env, "broken");
+    let tree = env.git(&["rev-parse", "HEAD^{tree}"]);
+    local_only(&env, "intact");
+    let object = format!(".git/objects/{}/{}", &tree[..2], &tree[2..]);
+    fs::remove_file(env.repo.join(object)).unwrap();
+
+    let summary = success(&agt(&env, &["status"], &["--all"], &[]));
+    let row = |branch: &str| {
+        let rows = summary["targets"].as_array().unwrap();
+        rows.iter().find(|row| row["branch"] == branch).unwrap()
+    };
+    assert!(row("broken")["error"].is_string(), "{summary}");
+    assert_eq!(row("intact")["unreviewed"], 1, "{summary}");
 }
 
 #[test]

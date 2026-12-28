@@ -3,9 +3,13 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::path::Path;
 use std::process::Output;
 
-use crate::support::Env;
+use serde_json::{Value, json};
+
+use crate::support::scenario::{end_first_pass, start_pass};
+use crate::support::{Env, numbered};
 
 /// The `git` calls that `agt <args>` made from a linked worktree on a branch.
 fn git_calls(args: &[&str]) -> Vec<String> {
@@ -42,17 +46,17 @@ fn run_counted(args: &[&str], detached: bool) -> (Output, Vec<String>) {
     }
     add.extend([&*linked_path, "topic"]);
     env.git(&add);
+    run_counted_in(&env, &linked, args)
+}
+
+/// Runs `agt <args>` in `dir`. Returns its output and the arguments of each `git` call it made.
+fn run_counted_in(env: &Env, dir: &Path, args: &[&str]) -> (Output, Vec<String>) {
     let log = env.path("git-calls.log");
     let path = env.git_wrapper(
         "counting-bin",
         &format!("echo \"$*\" >> '{}'\n", log.display()),
     );
-    let output = env
-        .bin(&linked)
-        .env("PATH", path)
-        .args(args)
-        .output()
-        .unwrap();
+    let output = env.bin(dir).env("PATH", path).args(args).output().unwrap();
     let calls = fs::read_to_string(log)
         .unwrap()
         .lines()
@@ -111,4 +115,61 @@ fn a_detached_head_is_read_in_one_git_call() {
         })
         .count();
     assert_eq!(head_reads, 1, "{calls:#?}");
+}
+
+/// The `git` calls of `agt review status` on a branch with `reviews` ended reviews, each with a
+/// fixed finding, and then a merge that nobody reviewed.
+fn status_calls_after(reviews: u32) -> Vec<String> {
+    let env = Env::with_branch().offline();
+    for review in 1..=reviews {
+        env.write("a.txt", &numbered(10, &[(3, &format!("three {review}"))]));
+        env.commit_all("change");
+        let run = start_pass(&env, r#"[{"model":"m","harness":"codex"}]"#, &[]);
+        let findings =
+            r#"[{"type":"bug","severity":"high","path":"a.txt","line":3,"scenario":"broken"}]"#;
+        let ended = end_first_pass(&env, &run, findings);
+        env.write("fix.txt", &format!("{review}\n"));
+        let fix = env.commit_all("fix");
+        env.run(&[
+            "resolve",
+            ended["added"][0].as_str().unwrap(),
+            "--fixed",
+            &fix,
+        ]);
+        env.run(&["run", "end", "--run", &run]);
+    }
+    env.git(&["switch", "-q", "main"]);
+    env.write("a.txt", &numbered(10, &[(3, "main")]));
+    env.commit_all("main change");
+    env.git(&["switch", "-q", "feat"]);
+    assert!(
+        !env.git_status(&["merge", "-q", "main"]),
+        "the merge conflicts"
+    );
+    env.write("a.txt", &numbered(10, &[(3, "both")]));
+    let merge = env.commit_all("merge main");
+
+    let (output, calls) = run_counted_in(&env, &env.repo, &["review", "status"]);
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["unreviewed_commits"], json!([merge]), "{status}");
+    let fixed = status["fixed"]["threads"].as_array().unwrap();
+    assert_eq!(fixed.len(), reviews as usize, "{status}");
+    assert!(
+        fixed.iter().all(|thread| thread["subject"] == "fix"),
+        "{status}"
+    );
+    calls
+}
+
+#[test]
+fn review_status_starts_no_git_process_per_past_review() {
+    // Each repaired head and each commit with a thread still costs one call of its own.
+    let batched = |reviews| {
+        status_calls_after(reviews)
+            .into_iter()
+            .filter(|call| !call.contains("--is-ancestor") && !call.contains("diff -U0"))
+            .collect::<Vec<_>>()
+    };
+    let (one, two) = (batched(1), batched(2));
+    assert_eq!(one.len(), two.len(), "{one:#?}\n{two:#?}");
 }

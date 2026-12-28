@@ -67,7 +67,8 @@ pub(super) fn run_reviews_at(ctx: &Ctx, target: &Target, run: &str, head: &str) 
     let merges = changed_merges(&ctx.repo, &history)?;
     let stored = ctx.store.targets(&ctx.dir)?;
     let all: Vec<&Target> = stored.iter().collect();
-    let origins = merge_origins(&ctx.repo, &merges, &ended_runs(&all, CODE_REVIEW))?;
+    let runs = ended_runs(&all, CODE_REVIEW);
+    let origins = merge_origins(&ctx.repo, &merges, base.as_deref(), &runs)?;
     if !unreviewed_merges(&merges, &origins).is_empty() {
         return Ok(0);
     }
@@ -87,20 +88,18 @@ pub(super) fn run_reviews_at(ctx: &Ctx, target: &Target, run: &str, head: &str) 
     Ok(count(&covered))
 }
 
-/// The stored targets of the repository other than `target`.
-pub(super) fn other_targets(ctx: &Ctx, target: Option<&Target>) -> Result<Vec<Target>> {
-    Ok(ctx
-        .store
-        .targets(&ctx.dir)?
-        .into_iter()
+/// The `stored` targets other than `target`.
+fn other_targets<'a>(stored: &'a [Target], target: Option<&Target>) -> Vec<&'a Target> {
+    stored
+        .iter()
         .filter(|other| Some(&other.key) != target.map(|target| &target.key))
-        .collect())
+        .collect()
 }
 
 /// The target and the repository's other targets, whose `review` passes can cover a head.
 struct Targets<'a> {
     target: Option<&'a Target>,
-    others: &'a [Target],
+    others: &'a [&'a Target],
     review: &'a str,
 }
 
@@ -116,8 +115,7 @@ impl<'a> Targets<'a> {
     ) -> Vec<Covered<'a>> {
         let own = ended_runs(self.target.as_slice(), self.review);
         let mut covered = coverage(&own, tree, range, head_id);
-        let others: Vec<&Target> = self.others.iter().collect();
-        for mut other in coverage(&ended_runs(&others, self.review), tree, range, head_id) {
+        for mut other in coverage(&ended_runs(self.others, self.review), tree, range, head_id) {
             other.matched.retain(|matched| *matched != "tree");
             let seen = covered
                 .iter()
@@ -140,10 +138,9 @@ impl<'a> Targets<'a> {
         // the branch's end point, an earlier branch target) are reviewed here too, by patch-id
         // and sha only.
         let own: Vec<&Target> = self.target.into_iter().collect();
-        let others: Vec<&Target> = self.others.iter().collect();
-        for (targets, own) in [(own, true), (others, false)] {
+        for (targets, own) in [(own.as_slice(), true), (self.others, false)] {
             // A repair counts for a review only if its run ended a pass of it.
-            for ended in ended_runs(&targets, self.review) {
+            for ended in ended_runs(targets, self.review) {
                 let (target, run) = (&ended.target.key, &ended.run.id);
                 if except != Some(run.as_str()) {
                     for pass in ended.passes {
@@ -251,7 +248,8 @@ pub(super) struct Requested<'a> {
 pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value> {
     let scope = requested.scope;
     let target = scope.existing.as_ref();
-    let others = other_targets(ctx, target)?;
+    let stored = ctx.store.targets(&ctx.dir)?;
+    let others = other_targets(&stored, target);
     let except = (requested.kind != PassKind::Full)
         .then_some(requested.run)
         .flatten();
@@ -266,14 +264,15 @@ pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value
     // in the requested commits' range count among the unreviewed entries. That range starts at
     // the pass's own base, which on the default branch or for a continuing pass is not the
     // range start.
-    let every: Vec<&Target> = target.into_iter().chain(&others).collect();
-    let unreviewed_in = |history: &[LogEntry]| -> Result<HashSet<String>> {
+    let every: Vec<&Target> = target.into_iter().chain(others.iter().copied()).collect();
+    let runs = ended_runs(&every, requested.review);
+    let unreviewed_in = |history: &[LogEntry], base: Option<&str>| -> Result<HashSet<String>> {
         if !history.iter().any(|entry| entry.parents.len() > 1) {
             return Ok(HashSet::new());
         }
         let reader = Repo::discover()?.read_only()?;
         let merges = changed_merges(&reader, history)?;
-        let origins = merge_origins(&ctx.repo, &merges, &ended_runs(&every, requested.review))?;
+        let origins = merge_origins(&ctx.repo, &merges, base, &runs)?;
         Ok(unreviewed_merges(&merges, &origins)
             .into_iter()
             .map(str::to_owned)
@@ -287,8 +286,9 @@ pub(super) fn already_reviewed(ctx: &Ctx, requested: &Requested) -> Result<Value
         narrow = ctx.repo.log(requested.base, &scope.head)?;
         &narrow
     };
-    let unreviewed_merge = unreviewed_in(history)?;
-    let merge_after = !unreviewed_merge.is_empty() || !unreviewed_in(&wide)?.is_empty();
+    let unreviewed_merge = unreviewed_in(history, requested.base)?;
+    let merge_after =
+        !unreviewed_merge.is_empty() || !unreviewed_in(&wide, requested.range_base)?.is_empty();
     // Only a head that is the whole range, one commit above the range start, may match by its
     // own patch-id: a fix check's lone commit says nothing about the commits before it.
     let head_patch_id = match requested.commits {
@@ -391,7 +391,11 @@ pub(super) fn status(ctx: &Ctx, head_arg: Option<&str>) -> Result<Value> {
 /// One `reviews` entry for `name`, present even without a pass; `code` gives the top-level fields.
 pub(super) fn review_entry(ctx: &Ctx, head_arg: Option<&str>, name: &str) -> Result<Value> {
     let scope = scope_at_head(ctx, head_arg)?;
-    let status = status_for(ctx, &scope, head_arg.is_some(), Some(name))?;
+    let wanted = Wanted {
+        head_given: head_arg.is_some(),
+        review: Some(name),
+    };
+    let status = status_for(ctx, &scope, &ctx.store.targets(&ctx.dir)?, &wanted)?;
     if name != CODE_REVIEW {
         return Ok(status["reviews"][name].clone());
     }
@@ -427,7 +431,9 @@ struct HeadView<'a> {
     commits: &'a [CommitInfo],
     history: &'a [LogEntry],
     merges: &'a [&'a LogEntry],
-    others: &'a [Target],
+    /// Every stored target, and those other than the reported one.
+    stored: &'a [Target],
+    others: &'a [&'a Target],
 }
 
 /// What one review (`code`, `writing`, ...) says about the head: the coverage of its own passes.
@@ -472,9 +478,13 @@ fn review_state<'a>(
     review: &'a str,
 ) -> Result<ReviewState<'a>> {
     let target = scope.existing.as_ref();
-    let last_reviewed = last_reviewed_head(ctx, view.head, review)?;
-    let every: Vec<&Target> = target.into_iter().chain(view.others).collect();
-    let origins = merge_origins(&ctx.repo, view.merges, &ended_runs(&every, review))?;
+    let last_reviewed = last_reviewed_head(&ctx.repo, view.stored, view.head, review)?;
+    let every: Vec<&Target> = target
+        .into_iter()
+        .chain(view.others.iter().copied())
+        .collect();
+    let runs = ended_runs(&every, review);
+    let origins = merge_origins(&ctx.repo, view.merges, scope.base.as_deref(), &runs)?;
     let merge_after = !unreviewed_merges(view.merges, &origins).is_empty();
     let targets = Targets {
         target,
@@ -540,12 +550,11 @@ fn named_reviews<'a>(
             .collect()
     };
     let own: Vec<&Target> = scope.existing.iter().collect();
-    let others: Vec<&Target> = view.others.iter().collect();
     // A review with a pass on the target always gets an entry.
     let mut names = named(&own);
     names.extend(requested.filter(|name| *name != CODE_REVIEW));
     // Another target's review gets an entry only if its pass can cover this head.
-    let elsewhere: Vec<&str> = named(&others).difference(&names).copied().collect();
+    let elsewhere: Vec<&str> = named(view.others).difference(&names).copied().collect();
     if !elsewhere.is_empty() {
         let (range, head_id) = head_ids(&ctx.repo, scope.base.as_deref(), view.head, view.commits)?;
         for name in elsewhere {
@@ -620,7 +629,7 @@ fn worktree_view<'a>(
 fn threads_view(
     ctx: &Ctx,
     scope: &Scope,
-    others: &[Target],
+    others: &[&Target],
     covering: Vec<&Covered>,
 ) -> ThreadViews {
     let target = scope.existing.as_ref();
@@ -669,18 +678,34 @@ fn records_at_head<'a>(
 
 /// `status` of `scope`. `head_given` means a head was passed, so the work tree is left out.
 pub(super) fn status_of(ctx: &Ctx, scope: &Scope, head_given: bool) -> Result<Value> {
-    status_for(ctx, scope, head_given, None)
+    let wanted = Wanted {
+        head_given,
+        review: None,
+    };
+    status_for(ctx, scope, &ctx.store.targets(&ctx.dir)?, &wanted)
 }
 
-/// [`status_of`], whose `reviews` also holds `requested`, even with no pass of that name.
-fn status_for(
-    ctx: &Ctx,
-    scope: &Scope,
+/// The status of the target `key`, for a caller that asks about several and has read `stored`,
+/// every stored target, once for all of them.
+pub(super) fn status_among(ctx: &Ctx, stored: &[Target], key: &str) -> Result<Value> {
+    let wanted = Wanted {
+        head_given: false,
+        review: None,
+    };
+    status_for(ctx, &ctx.scope_for_key(key)?, stored, &wanted)
+}
+
+/// What a status is asked for beyond its target.
+struct Wanted<'a> {
+    /// Whether it named the head, so the work tree is not the target's.
     head_given: bool,
-    requested: Option<&str>,
-) -> Result<Value> {
+    /// A review that `reviews` holds even with no pass of that name.
+    review: Option<&'a str>,
+}
+
+fn status_for(ctx: &Ctx, scope: &Scope, stored: &[Target], wanted: &Wanted) -> Result<Value> {
     if !scope.head_known {
-        return Ok(status_without_head(ctx, scope, requested));
+        return Ok(status_without_head(ctx, scope, wanted.review));
     }
     let target = scope.existing.as_ref();
     let head = scope.head.clone();
@@ -688,18 +713,19 @@ fn status_for(
     let commits = ctx.repo.commits(scope.base.as_deref(), &head)?;
     let history = ctx.repo.log(scope.base.as_deref(), &head)?;
     let merges = changed_merges(&ctx.repo, &history)?;
-    let others = other_targets(ctx, target)?;
+    let others = other_targets(stored, target);
     let view = HeadView {
         head: &head,
         tree: &head_tree,
         commits: &commits,
         history: &history,
         merges: &merges,
+        stored,
         others: &others,
     };
     let code = review_state(ctx, scope, &view, CODE_REVIEW)?;
-    let reviews = named_reviews(ctx, scope, &view, requested)?;
-    let (worktree, worktree_covered) = if work_tree_is_target(ctx, scope, head_given)? {
+    let reviews = named_reviews(ctx, scope, &view, wanted.review)?;
+    let (worktree, worktree_covered) = if work_tree_is_target(ctx, scope, wanted.head_given)? {
         worktree_view(
             ctx,
             scope,
@@ -890,8 +916,12 @@ pub(super) fn status_without_head(ctx: &Ctx, scope: &Scope, requested: Option<&s
 
 /// The nearest reviewed ancestor of `head`, from `review` passes and repairs of branch and
 /// range targets.
-pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str, review: &str) -> Result<Option<String>> {
-    let targets = ctx.store.targets(&ctx.dir)?;
+fn last_reviewed_head(
+    repo: &Repo,
+    targets: &[Target],
+    head: &str,
+    review: &str,
+) -> Result<Option<String>> {
     let mut candidates: Vec<Candidate> = Vec::new();
     for run in targets
         .iter()
@@ -925,15 +955,13 @@ pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str, review: &str) -> Result<
         }
     }
     let heads: Vec<&str> = candidates.iter().map(|candidate| candidate.head).collect();
-    let reachable = ctx.repo.ancestors_of(head, &heads)?;
+    let reachable = repo.ancestors_of(head, &heads)?;
     candidates.retain(|candidate| reachable.contains(candidate.head));
     // Each check is one git call, so they run on several threads.
     let descends = parallel(&candidates, workers(), |candidate| {
         match candidate.must_descend_from {
             // A reachable commit exists, so one that is its own required ancestor needs no check.
-            Some(earlier) if earlier != candidate.head => {
-                ctx.repo.is_ancestor(earlier, candidate.head)
-            }
+            Some(earlier) if earlier != candidate.head => repo.is_ancestor(earlier, candidate.head),
             _ => Ok(true),
         }
     });
@@ -946,8 +974,8 @@ pub(super) fn last_reviewed_head(ctx: &Ctx, head: &str, review: &str) -> Result<
     // A candidate that another descends from is never the nearest. Count distance only for the
     // rest.
     let mut best: Option<(u64, &str)> = None;
-    for tip in ctx.repo.independent(&eligible)? {
-        let distance = ctx.repo.distance(tip, head)?;
+    for tip in repo.independent(&eligible)? {
+        let distance = repo.distance(tip, head)?;
         if best.is_none_or(|(nearest, _)| distance < nearest) {
             best = Some((distance, tip));
         }

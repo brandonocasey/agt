@@ -273,13 +273,19 @@ impl Repo {
 
     /// Missing objects count as "not an ancestor", since stored commits may have been collected.
     pub fn is_ancestor(&self, ancestor: &str, commit: &str) -> Result<bool> {
-        self.succeeds(&[
+        let args = [
             "merge-base",
             "--is-ancestor",
             "--end-of-options",
             ancestor,
             commit,
-        ])
+        ];
+        // A "no" is asked again: a later fetch can bring the missing object.
+        let yes = self.remembered_ref_fact(&args, || {
+            let yes = self.succeeds(&args)?;
+            Ok((yes.then(String::new), yes))
+        })?;
+        Ok(yes.is_some())
     }
 
     /// Commits in `to` that `from` lacks (`git rev-list --count from..to`).
