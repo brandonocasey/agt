@@ -243,6 +243,19 @@ fn a_fix_by_an_author_git_prints_in_another_encoding_keeps_its_subject() {
 }
 
 #[test]
+fn an_accented_subject_reads_the_same_in_another_log_encoding() {
+    let env = Env::with_branch().offline();
+    env.write("a.txt", "a\n");
+    env.commit_all("fix café");
+    let review = env.run(&["status"]);
+    let branch = top(&env, &[]);
+    env.git(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+
+    assert_eq!(env.run(&["status"]), review);
+    assert_eq!(top(&env, &[]), branch);
+}
+
+#[test]
 fn a_branch_and_a_worktree_name_the_same_target() {
     let (env, _, _) = reviewed();
     env.git(&["switch", "-q", "main"]);

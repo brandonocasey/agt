@@ -25,12 +25,15 @@ impl Repo {
             // `git status` and friends would otherwise refresh and rewrite the index of a
             // worktree that is only being read.
             // A user's `log.showSignature` would put signature text ahead of every parsed field.
+            // Their `i18n.logOutputEncoding` would print text that is not UTF-8.
             .args([
                 "--no-optional-locks",
                 "-c",
                 "core.quotepath=false",
                 "-c",
                 "log.showSignature=false",
+                "-c",
+                "i18n.logOutputEncoding=UTF-8",
             ])
             .args(args)
             .envs(self.env.iter().map(|(key, value)| (key, value)));
