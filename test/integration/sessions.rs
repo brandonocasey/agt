@@ -583,6 +583,10 @@ fn replies_that_no_result_record_covers_keep_their_own_usage() {
     let (first, second) = (first_turn(), second_turn());
     let crash = || running_only(&json!({}));
     let zeroed = used(OPUS, 0, 0, 0.0);
+    let other_model = json!({
+        "claude-sonnet-4-5": used("claude-sonnet-4-5", 200, 2000, 0.0306)["claude-sonnet-4-5"],
+        HAIKU: used(HAIKU, 500, 100, 0.0001)[HAIKU],
+    });
     // The second reply adds 200 input tokens and its placeholder: 0.00082 USD.
     let with_second_reply = "claude-opus-5-6: 2, 300, 3001, 0.0612";
     assert_costs(&[
@@ -634,6 +638,19 @@ fn replies_that_no_result_record_covers_keep_their_own_usage() {
                 result(&second, &second),
             ],
             vec!["claude-opus-5-6: 2, 300, 2000, 0.0412"],
+        ),
+        (
+            "a run that was killed and went on with another model",
+            vec![
+                reply("m1", OPUS, 10_000),
+                reply("m2", "claude-sonnet-4-5-20250929", 200),
+                result(&other_model, &other_model),
+            ],
+            vec![
+                "claude-opus-5-6: 1, 10000, 1, 0.04",
+                "claude-sonnet-4-5-20250929: 1, 200, 2000, 0.0306",
+                "claude-haiku-5-5: 1, 500, 100, 0.0001",
+            ],
         ),
         (
             "a reply of a model that the record leaves out",

@@ -86,15 +86,9 @@ impl ModelTotal {
     /// Makes `replies` add up to this total, which goes on the first one. The others keep their
     /// usage if the cost is not known. A price can depend on the size of one prompt.
     fn apply_to_all(mut self, mut replies: Replies) {
-        let mut missing = self.tokens;
-        for (_, call) in &replies {
-            for (missing, own) in missing.iter_mut().zip(all_tokens(&call.usage)) {
-                *missing -= own;
-            }
-        }
         // The total misses killed replies whose session went on in the same log.
-        // The output tokens of a reply are left out, because they are not exact.
-        self.unpriced |= missing[..3].iter().any(|tokens| *tokens < 0);
+        self.unpriced |= !can_include(self.tokens, &replies);
+        let missing = without(self.tokens, &replies);
         let Some(((_, first), others)) = replies.split_first_mut() else {
             return;
         };
@@ -114,6 +108,21 @@ impl ModelTotal {
 
 /// Calls with their ids.
 type Replies<'a> = Vec<(&'a String, &'a mut Call)>;
+
+/// `tokens` without the usage of `replies`.
+fn without(mut tokens: [i64; 5], replies: &Replies) -> [i64; 5] {
+    for (_, call) in replies {
+        for (left, own) in tokens.iter_mut().zip(all_tokens(&call.usage)) {
+            *left -= own;
+        }
+    }
+    tokens
+}
+
+/// Whether `tokens` can include `replies`. Only the first three counts of a reply are exact.
+fn can_include(tokens: [i64; 5], replies: &Replies) -> bool {
+    without(tokens, replies)[..3].iter().all(|left| *left >= 0)
+}
 
 /// `model` without a suffix such as `[1m]`. Replies usually leave it out.
 fn without_suffix(model: &str) -> &str {
@@ -145,6 +154,7 @@ impl SessionTotal {
         // An earlier file can have counted one of them. The others then keep their own usage.
         let is_counted = |replies: &Replies| replies.iter().any(|(id, _)| seen.contains(*id));
         let mut added = Vec::new();
+        let mut added_tokens = [0; 5];
         for (name, total) in self.models {
             let is_own = |call: &Call| {
                 let model = without_suffix(&call.model);
@@ -152,6 +162,9 @@ impl SessionTotal {
             };
             let own: Replies = replies.extract_if(.., |(_, call)| is_own(call)).collect();
             if own.is_empty() {
+                for (sum, tokens) in added_tokens.iter_mut().zip(total.tokens) {
+                    *sum += tokens;
+                }
                 let model = total.requested.first().cloned().unwrap_or(name);
                 let id = key(&format!("{}/{model}", self.record).into());
                 let mut call = Call {
@@ -165,13 +178,14 @@ impl SessionTotal {
             }
         }
         // The added calls can include these replies, under a name that only a gateway knows.
+        if !can_include(added_tokens, &replies) {
+            return added;
+        }
         if is_counted(&replies) {
             return Vec::new();
         }
-        if !added.is_empty() {
-            for (_, call) in replies {
-                ModelTotal::default().apply_to(call);
-            }
+        for (_, call) in replies {
+            ModelTotal::default().apply_to(call);
         }
         added
     }
