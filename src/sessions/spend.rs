@@ -30,15 +30,15 @@ struct Group {
 }
 
 impl Group {
-    /// Counts `call` and prices it. Returns `None` for a model that neither the built-in
-    /// prices nor the user's file lists.
+    /// Counts `call` and prices it. Returns `None` if neither its log nor a price table knows
+    /// the cost.
     fn add(&mut self, call: &Call, prices: &Prices) -> Option<Parts> {
         self.calls += 1;
         self.tools += call.tools as i64;
         for (total, count) in self.tokens.iter_mut().zip(tokens(&call.usage)) {
             *total += count;
         }
-        let parts = prices.call(call)?;
+        let parts = prices.call_usd(call)?;
         for (sum, value) in self.usd.iter_mut().zip(parts.values()) {
             *sum += value;
         }

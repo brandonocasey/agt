@@ -1,6 +1,6 @@
-//! Token usage of one response, and of a whole run in a `stream-json` log.
+//! Token usage of one response, and of the sessions in a `stream-json` log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -34,13 +34,17 @@ pub fn context(usage: &Value) -> i64 {
     tokens(usage)[..3].iter().sum()
 }
 
-/// What one model used in a run.
+/// What one model used.
 #[derive(Default)]
 struct ModelTotal {
+    /// The name in the request. Some gateways repeat it in the reply.
+    requested: String,
     /// In the order of [`USAGE_KEYS`].
     tokens: [i64; 4],
     write_1h: i64,
     usd: f64,
+    /// Whether the log does not know a part of the cost.
+    unpriced: bool,
 }
 
 impl ModelTotal {
@@ -50,93 +54,168 @@ impl ModelTotal {
         }
         self.write_1h += count(entry, "cacheCreationEphemeral1hInputTokens");
         // Claude Code guesses the cost of a model it does not know.
-        if text(entry, "costBasis") != "unknown" {
-            self.usd += get(entry, "costUSD").as_f64().unwrap_or_default();
-        }
+        let known = text(entry, "costBasis") != "unknown";
+        let usd = get(entry, "costUSD").as_f64().filter(|_| known);
+        self.usd += usd.unwrap_or_default();
+        self.unpriced |= usd.is_none();
     }
 
-    /// One call to `model` with all of this usage.
-    fn into_call(self, model: String, speed: Value) -> Call {
+    fn subtract(&mut self, usage: &Value) {
+        for (total, used) in self.tokens.iter_mut().zip(tokens(usage)) {
+            *total -= used;
+        }
+        self.write_1h -= count(get(usage, "cache_creation"), "ephemeral_1h_input_tokens");
+    }
+
+    /// Replaces the usage of `call`.
+    fn apply_to(self, call: &mut Call) {
         let [input, written, read, output] = self.tokens;
-        Call {
-            usage: json!({
-                "input_tokens": input,
-                "cache_creation_input_tokens": written,
-                "cache_creation": {
-                    "ephemeral_5m_input_tokens": written - self.write_1h,
-                    "ephemeral_1h_input_tokens": self.write_1h,
-                },
-                "cache_read_input_tokens": read,
-                "output_tokens": output,
-                "speed": speed,
-            }),
-            model,
-            tools: 0,
-            usd: (self.usd > 0.0).then_some(self.usd),
-        }
-    }
-}
-
-/// What a run used by model. In a `stream-json` log, a reply's own output tokens are a placeholder:
-/// <https://code.claude.com/docs/en/agent-sdk/cost-tracking>.
-#[derive(Default)]
-pub struct RunTotals {
-    models: IndexMap<String, ModelTotal>,
-    /// The id of the last `result` record.
-    last_record: String,
-}
-
-impl RunTotals {
-    /// Takes a `result` record, which ends a turn.
-    pub fn take(&mut self, record: &Value) {
-        // `modelUsage` is a running total that includes a resumed session's earlier runs.
-        // The turn's own usage is exact but undocumented, so the total is the fallback.
-        let mut entries = object(record, "model_usage_since_last_result");
-        if entries.is_null() {
-            self.models.clear();
-            entries = object(record, "modelUsage");
-        }
-        for (model, entry) in entries.as_object().into_iter().flatten() {
-            // Replies name the model without a suffix such as `[1m]`.
-            let name = model.split('[').next().unwrap_or(model);
-            self.models.entry(name.to_owned()).or_default().add(entry);
-        }
-        self.last_record = text(record, "uuid").to_owned();
-    }
-
-    /// Moves all that a model used to its first call.
-    /// Adds a call for a model without a reply, such as a web page summarizer.
-    pub fn apply(mut self, calls: &mut IndexMap<String, Call>) {
-        if !self.cover(calls) {
-            return;
-        }
-        for call in calls.values_mut() {
-            let total = self.models.shift_remove(&call.model).unwrap_or_default();
-            *call = total.into_call(call.model.clone(), get(&call.usage, "speed").clone());
-        }
-        for (model, total) in self.models {
-            let id = key(&format!("{}/{model}", self.last_record).into());
-            calls.insert(id, total.into_call(model, Value::Null));
-        }
-    }
-
-    /// Whether the totals hold at least the context that `calls` read. A crash can leave zeros in a
-    /// `result` record.
-    fn cover(&self, calls: &IndexMap<String, Call>) -> bool {
-        let contexts = self.models.iter().map(|(model, total)| {
-            let context: i64 = total.tokens[..3].iter().sum();
-            (model.as_str(), context)
+        call.usage = json!({
+            "input_tokens": input,
+            "cache_creation_input_tokens": written,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": written - self.write_1h,
+                "ephemeral_1h_input_tokens": self.write_1h,
+            },
+            "cache_read_input_tokens": read,
+            "output_tokens": output,
+            "speed": get(&call.usage, "speed"),
         });
-        let mut left: HashMap<&str, i64> = contexts.collect();
-        for call in calls.values() {
-            let Some(left) = left.get_mut(call.model.as_str()) else {
-                return false;
-            };
-            *left -= context(&call.usage);
-            if *left < 0 {
-                return false;
+        call.usd = (!self.unpriced).then_some(self.usd);
+    }
+
+    /// Makes `replies` add up to this total, which goes on the first one. The others keep their
+    /// usage if the cost is not known. A price can depend on the size of one prompt.
+    fn apply_to_all(mut self, mut replies: Replies) {
+        for (_, call) in replies.iter_mut().skip(1) {
+            if self.unpriced {
+                self.subtract(&call.usage);
+            } else {
+                Self::default().apply_to(call);
             }
         }
-        true
+        if let Some((_, first)) = replies.first_mut() {
+            self.apply_to(first);
+        }
+    }
+}
+
+/// Calls with their ids.
+type Replies<'a> = Vec<(&'a String, &'a mut Call)>;
+
+/// Whether a reply of `model` can belong to `name`, which can miss the date.
+fn is_same_model(name: &str, model: &str) -> bool {
+    let Some(rest) = model.strip_prefix(name) else {
+        return false;
+    };
+    let date = rest.replace('-', "");
+    rest.is_empty() || (date.len() == 8 && date.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// What the `result` records of one session state.
+#[derive(Default)]
+struct SessionTotal {
+    models: IndexMap<String, ModelTotal>,
+    /// How many calls the log held before the last of these records.
+    covered: usize,
+    /// The id of that record.
+    record: String,
+}
+
+impl SessionTotal {
+    /// Makes `replies` add up to this total. Returns a call for each model without a reply, such
+    /// as a web page summarizer.
+    fn apply_to(self, mut replies: Replies, seen: &HashSet<String>) -> Vec<(String, Call)> {
+        // An earlier file can have counted one of them. The others then keep their own usage.
+        let is_counted = |replies: &Replies| replies.iter().any(|(id, _)| seen.contains(*id));
+        let mut added = Vec::new();
+        for (model, total) in self.models {
+            let is_own =
+                |call: &Call| is_same_model(&model, &call.model) || call.model == total.requested;
+            let own: Replies = replies.extract_if(.., |(_, call)| is_own(call)).collect();
+            if own.is_empty() {
+                let id = key(&format!("{}/{model}", self.record).into());
+                let mut call = Call {
+                    model,
+                    ..Call::default()
+                };
+                total.apply_to(&mut call);
+                added.push((id, call));
+            } else if !is_counted(&own) {
+                total.apply_to_all(own);
+            }
+        }
+        // The added calls can include these replies, under a name that only a gateway knows.
+        if is_counted(&replies) {
+            return Vec::new();
+        }
+        if !added.is_empty() {
+            for (_, call) in replies {
+                ModelTotal::default().apply_to(call);
+            }
+        }
+        added
+    }
+}
+
+/// What the sessions of a `stream-json` log used, by session id. A reply's own output tokens are a
+/// placeholder there: <https://code.claude.com/docs/en/agent-sdk/cost-tracking>.
+#[derive(Default)]
+pub struct LogTotals(IndexMap<String, SessionTotal>);
+
+impl LogTotals {
+    /// Takes a `result` record, which ends a turn. The log held `calls` calls before it.
+    pub fn take(&mut self, record: &Value, calls: usize) {
+        let turn = object(record, "model_usage_since_last_result");
+        // The docs only name this total. It includes the earlier runs of a resumed session.
+        let running = object(record, "modelUsage");
+        let is_running = turn.is_null();
+        let models = if is_running { running } else { turn };
+        // A crash can leave zeros.
+        let is_used = |entry: &Value| MODEL_USAGE_KEYS.iter().any(|name| count(entry, name) > 0);
+        let models = models.as_object().into_iter().flatten();
+        let used: Vec<_> = models.filter(|(_, entry)| is_used(entry)).collect();
+        if used.is_empty() {
+            return;
+        }
+        let session = self.0.entry(text(record, "session_id").to_owned());
+        let session = session.or_default();
+        if is_running {
+            session.models.clear();
+        }
+        for (name, entry) in used {
+            // Replies name the model without a suffix such as `[1m]`.
+            let requested = name.split('[').next().unwrap_or(name);
+            let model = match text(entry, "canonicalModel") {
+                "" => requested,
+                model => model,
+            };
+            let total = session.models.entry(model.to_owned()).or_default();
+            requested.clone_into(&mut total.requested);
+            total.add(entry);
+        }
+        session.covered = calls;
+        text(record, "uuid").clone_into(&mut session.record);
+    }
+
+    /// Makes the calls before each session's last record add up to its totals. Calls whose id is in
+    /// `seen` were counted from an earlier file.
+    pub fn apply_to(self, calls: &mut IndexMap<String, Call>, seen: &HashSet<String>) {
+        let mut replies: HashMap<String, Replies> = HashMap::new();
+        for (index, (id, call)) in calls.iter_mut().enumerate() {
+            let total = self.0.get(&call.session);
+            if total.is_some_and(|total| index < total.covered) {
+                replies
+                    .entry(call.session.clone())
+                    .or_default()
+                    .push((id, call));
+            }
+        }
+        let mut added = Vec::new();
+        for (session, total) in self.0 {
+            let replies = replies.remove(&session).unwrap_or_default();
+            added.extend(total.apply_to(replies, seen));
+        }
+        calls.extend(added);
     }
 }

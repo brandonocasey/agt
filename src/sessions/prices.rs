@@ -11,6 +11,7 @@ use crate::core::local;
 use crate::core::transcripts::Call;
 use crate::core::transcripts::json::{count, get, text};
 use crate::core::transcripts::usage::tokens;
+use crate::sessions::tools::{OUTPUT_WEIGHT, READ_WEIGHT, WRITE_WEIGHT};
 
 pub struct Prices {
     /// The user's file; searched first.
@@ -35,6 +36,17 @@ impl Parts {
 
     pub fn total(self) -> f64 {
         self.values().iter().fold(0.0, |sum, value| sum + value)
+    }
+
+    /// The parts relative to an input token, for a model without rates.
+    fn weighted(usage: &Value) -> Self {
+        let [input, written, read, output] = tokens(usage).map(|count| count as f64);
+        Self {
+            input,
+            write: written * WRITE_WEIGHT,
+            read: read * READ_WEIGHT,
+            output: output * OUTPUT_WEIGHT,
+        }
     }
 
     /// Scales the parts to a total of `usd`.
@@ -139,9 +151,13 @@ impl Prices {
     }
 
     /// Like [`Self::usd`] for one call. If its log states the cost, the rates only split it.
-    pub fn call(&self, call: &Call) -> Option<Parts> {
-        let parts = self.usd(&call.model, &call.usage)?;
-        Some(call.usd.map_or(parts, |usd| parts.of_total(usd)))
+    pub fn call_usd(&self, call: &Call) -> Option<Parts> {
+        let parts = self.usd(&call.model, &call.usage);
+        let Some(usd) = call.usd else {
+            return parts;
+        };
+        let parts = parts.unwrap_or_else(|| Parts::weighted(&call.usage));
+        Some(parts.of_total(usd))
     }
 
     /// USD parts of `usage`, or `None` for a model neither table prices.

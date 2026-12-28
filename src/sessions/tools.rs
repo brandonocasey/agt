@@ -138,10 +138,10 @@ pub(super) fn tool_key(name: &str, input: &Value, home: &Path) -> String {
 }
 
 /// Cost of a cache write, a cache read and an output token, relative to an input token.
-/// These estimate tool traffic's share of cost; per-model prices are not used.
-const WRITE_WEIGHT: f64 = 2.0;
-const READ_WEIGHT: f64 = 0.1;
-const OUTPUT_WEIGHT: f64 = 5.0;
+/// These estimate shares of a cost; per-model prices are not used.
+pub(super) const WRITE_WEIGHT: f64 = 2.0;
+pub(super) const READ_WEIGHT: f64 = 0.1;
+pub(super) const OUTPUT_WEIGHT: f64 = 5.0;
 
 /// About four characters per token.
 pub(super) fn est_text_tokens(text: &str) -> f64 {

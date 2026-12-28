@@ -12,17 +12,20 @@ use serde_json::Value;
 use super::codex::Adapter;
 use super::json::{display, get, key, object, text, truthy};
 use super::locate::Transcript;
-use super::usage::RunTotals;
+use super::usage::LogTotals;
 use crate::core::harness::Harness;
 
 /// One API response: its last record's usage and model, and how many tools it called.
-/// In a `stream-json` log, a model's first call holds its usage of the whole run.
+/// In a `stream-json` log, only the sum of a model's calls is exact.
+#[derive(Default)]
 pub struct Call {
     pub usage: Value,
     pub model: String,
     pub tools: usize,
     /// What the log says this usage cost.
     pub usd: Option<f64>,
+    /// The session in a `stream-json` log; empty in a transcript.
+    pub(super) session: String,
 }
 
 fn lines(path: &Path, mut each: impl FnMut(&Value)) {
@@ -93,14 +96,14 @@ pub struct Responses {
     calls: IndexMap<String, Call>,
     tools: IndexMap<String, HashSet<String>>,
     anonymous: usize,
-    totals: RunTotals,
+    totals: LogTotals,
 }
 
 impl Responses {
     /// Takes one record. A later record of the same response replaces its usage and model.
     pub fn take(&mut self, record: &Value) {
         if text(record, "type") == "result" {
-            self.totals.take(record);
+            self.totals.take(record, self.calls.len());
             return;
         }
         let message = object(record, "message");
@@ -123,8 +126,8 @@ impl Responses {
             Call {
                 usage: get(message, "usage").clone(),
                 model,
-                tools: 0,
-                usd: None,
+                session: text(record, "session_id").to_owned(),
+                ..Call::default()
             },
         );
         let used = self.tools.entry(name).or_default();
@@ -146,7 +149,7 @@ impl Responses {
             totals,
             ..
         } = self;
-        totals.apply(&mut calls);
+        totals.apply_to(&mut calls, seen);
         calls
             .into_iter()
             .filter(|(name, _)| {
@@ -186,8 +189,7 @@ impl Responses {
                 Call {
                     usage,
                     model,
-                    tools: 0,
-                    usd: None,
+                    ..Call::default()
                 },
             );
         }

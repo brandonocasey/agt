@@ -2433,7 +2433,8 @@ discovers transcripts once and parses each transcript once for the selected repo
 `cost` is USD by `--by` group (`agent`, `model`, `project`, `session`, `file`, `harness`; one
 session's cost is `--by session`, per-agent totals `--by agent`); `FILE...` prices those
 transcript or stream-json files instead of the roots. The tokens and USD of a stream-json file come
-from its `result` records. `time` splits wall-clock time by the same
+from its `result` records. Claude Code writes one at the end of each turn. Replies after the last one
+keep their own usage, whose output tokens are too low. `time` splits wall-clock time by the same
 `--by` groups: the time before each model response (`model`; a Codex response ends at its last
 item), before each tool result (`tools`, which includes permission prompts) and before each of your
 messages or answers to `AskUserQuestion` and `ExitPlanMode` (`you`; a wait over 30 minutes is idle
@@ -2493,7 +2494,8 @@ A model is looked up in the file first, so `claude-sonnet-4` there beats the bui
 `claude-sonnet-4-6`. The built-in table is used only when the file has no match. A built-in name also
 covers dated names, such as `claude-opus-5-6-20260101`. It does not cover another version. A cost that
 a stream-json file states wins over both. The rates then only split it by token type. A model with
-zero rates still costs zero. Models in neither source are reported as unpriced.
+zero rates still costs zero. A model in neither source is reported as unpriced, unless its file states
+a cost.
 
 The file is read once per report. A missing default file is fine. A missing `AGT_PRICES` file is an
 error. So is an unreadable or invalid file.

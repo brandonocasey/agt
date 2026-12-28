@@ -427,7 +427,7 @@ const HAIKU: &str = "claude-haiku-5-5";
 
 /// A reply as a `stream-json` log holds it. Its one output token is a placeholder.
 fn reply(id: &str, model: &str, input: i64) -> Value {
-    json!({"type": "assistant", "message": {
+    json!({"type": "assistant", "session_id": "one", "message": {
         "id": id, "model": model, "content": [],
         "usage": {"input_tokens": input, "output_tokens": 1},
     }})
@@ -440,8 +440,20 @@ fn used(model: &str, input: i64, output: i64, usd: f64) -> Value {
 
 /// The record that ends a turn, with what the turn used and the running total.
 fn result(turn: &Value, running: &Value) -> Value {
-    json!({"type": "result", "uuid": "last", "modelUsage": running,
-           "model_usage_since_last_result": turn})
+    let mut record = running_only(running);
+    record["model_usage_since_last_result"] = turn.clone();
+    record
+}
+
+/// The record that ends a turn, as older versions of Claude Code write it.
+fn running_only(total: &Value) -> Value {
+    json!({"type": "result", "session_id": "one", "uuid": "last", "modelUsage": total})
+}
+
+/// `record` in another session.
+fn in_session(id: &str, mut record: Value) -> Value {
+    record["session_id"] = json!(id);
+    record
 }
 
 /// The cost report of `records`, written as one file each, with the built-in prices.
@@ -469,26 +481,35 @@ fn cost_rows(command: Command) -> Vec<String> {
     .collect()
 }
 
+/// A name, the records of one log, and the rows of its cost report.
+type CostCase<'a> = (&'a str, Vec<Value>, Vec<&'a str>);
+
+fn assert_costs(cases: &[CostCase]) {
+    let env = Env::new();
+    for (name, records, wanted) in cases {
+        assert_eq!(cost_rows(cost_report(&env, &[records])), *wanted, "{name}");
+    }
+}
+
+// Per million tokens, Opus 5.6 costs 4 USD (input) and 20 USD (output).
+fn first_turn() -> Value {
+    used(OPUS, 100, 3000, 0.0604)
+}
+
+fn second_turn() -> Value {
+    used(OPUS, 200, 2000, 0.0408)
+}
+
 #[test]
 fn a_stream_json_log_costs_what_its_result_records_say() {
-    let env = Env::new();
-    // Opus 5.6 costs 4 USD per million input tokens and 20 USD per million output tokens.
-    let first = used(OPUS, 100, 3000, 0.0604);
-    let second = used(OPUS, 200, 2000, 0.0408);
+    let (first, second) = (first_turn(), second_turn());
     let both = used(OPUS, 300, 5000, 0.1012);
-    let running_only = |total: &Value| json!({"type": "result", "modelUsage": total});
-
     // Prompts above 100,000 tokens cost more, so the totals alone do not give Haiku's price.
     let haiku = used(HAIKU, 150_010, 3000, 0.0785);
     let side_call = json!({OPUS: first[OPUS], HAIKU: used(HAIKU, 500, 100, 0.0001)[HAIKU]});
-    let suffixed = used("claude-sonnet-4-5-20250929[1m]", 100, 3000, 0.0453);
-    let mut guessed = used(OPUS, 100, 3000, 9.0);
-    guessed[OPUS]["costBasis"] = json!("unknown");
-    guessed[OPUS]["cacheCreationInputTokens"] = json!(2000);
-    guessed[OPUS]["cacheCreationEphemeral1hInputTokens"] = json!(1000);
-    let zeroed = used(OPUS, 0, 0, 0.0);
-
-    let cases: [(&str, Vec<Value>, Vec<&str>); 8] = [
+    let free = used(OPUS, 100, 3000, 0.0);
+    let new_model = used("claude-next", 100, 3000, 0.5);
+    assert_costs(&[
         (
             "two prices for one model",
             vec![
@@ -524,6 +545,16 @@ fn a_stream_json_log_costs_what_its_result_records_say() {
             vec!["claude-opus-5-6: 2, 300, 5000, 0.1012"],
         ),
         (
+            "running totals that start over in a second session",
+            vec![
+                reply("m1", OPUS, 100),
+                running_only(&first),
+                in_session("two", reply("m2", OPUS, 200)),
+                in_session("two", running_only(&second)),
+            ],
+            vec!["claude-opus-5-6: 2, 300, 5000, 0.1012"],
+        ),
+        (
             "a model without a reply in the log",
             vec![reply("m1", OPUS, 100), result(&side_call, &side_call)],
             vec![
@@ -532,47 +563,219 @@ fn a_stream_json_log_costs_what_its_result_records_say() {
             ],
         ),
         (
-            "a model name with a suffix",
+            "a model that costs nothing here",
+            vec![reply("m1", OPUS, 100), result(&free, &free)],
+            vec!["claude-opus-5-6: 1, 100, 3000, 0.0"],
+        ),
+        (
+            "a model that no price table knows",
             vec![
-                reply("m1", "claude-sonnet-4-5-20250929", 100),
-                result(&suffixed, &suffixed),
+                reply("m1", "claude-next", 100),
+                result(&new_model, &new_model),
             ],
-            vec!["claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453"],
+            vec!["claude-next: 1, 100, 3000, 0.5"],
         ),
+    ]);
+}
+
+#[test]
+fn replies_that_no_result_record_covers_keep_their_own_usage() {
+    let (first, second) = (first_turn(), second_turn());
+    let crash = || running_only(&json!({}));
+    let zeroed = used(OPUS, 0, 0, 0.0);
+    // The second reply adds 200 input tokens and its placeholder: 0.00082 USD.
+    let with_second_reply = "claude-opus-5-6: 2, 300, 3001, 0.0612";
+    assert_costs(&[
         (
-            // 0.0004 input, 0.06 output, 0.005 for 5-minute and 0.008 for 1-hour cache writes.
-            "a cost that Claude Code guessed",
-            vec![reply("m1", OPUS, 100), result(&guessed, &guessed)],
-            vec!["claude-opus-5-6: 1, 100, 3000, 0.0734"],
-        ),
-        (
-            "a crash that zeroed the totals",
+            "a crash in the only turn",
             vec![reply("m1", OPUS, 100), result(&zeroed, &zeroed)],
             vec!["claude-opus-5-6: 1, 100, 1, 0.0004"],
         ),
-    ];
-    for (name, records, wanted) in cases {
-        assert_eq!(cost_rows(cost_report(&env, &[&records])), wanted, "{name}");
-    }
+        (
+            "a crash before the first reply",
+            vec![result(&zeroed, &zeroed)],
+            vec![],
+        ),
+        (
+            "a crash in the second turn",
+            vec![
+                reply("m1", OPUS, 100),
+                result(&first, &first),
+                reply("m2", OPUS, 200),
+                crash(),
+            ],
+            vec![with_second_reply],
+        ),
+        (
+            "a crash in the second turn, with running totals only",
+            vec![
+                reply("m1", OPUS, 100),
+                running_only(&first),
+                reply("m2", OPUS, 200),
+                crash(),
+            ],
+            vec![with_second_reply],
+        ),
+        (
+            "a run that was killed in its second turn",
+            vec![
+                reply("m1", OPUS, 100),
+                result(&first, &first),
+                reply("m2", OPUS, 200),
+            ],
+            vec![with_second_reply],
+        ),
+        (
+            "a reply of a model that the record leaves out",
+            vec![
+                reply("m1", OPUS, 100),
+                reply("m2", HAIKU, 10_000),
+                result(&first, &first),
+            ],
+            vec![
+                "claude-opus-5-6: 1, 100, 3000, 0.0604",
+                "claude-haiku-5-5: 1, 10000, 1, 0.001",
+            ],
+        ),
+        (
+            "a run that was killed before another session in the same log",
+            vec![
+                reply("m1", OPUS, 100),
+                in_session("two", reply("m2", OPUS, 200)),
+                in_session("two", result(&second, &second)),
+            ],
+            vec!["claude-opus-5-6: 2, 300, 2001, 0.0412"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_result_record_can_name_a_model_differently_than_its_reply() {
+    const DATED: &str = "claude-sonnet-4-5-20250929";
+    const PROVIDER: &str = "us.anthropic.claude-opus-5-6-v1";
+    let one_turn =
+        |replied: &str, total: &Value| vec![reply("m1", replied, 100), result(total, total)];
+    // Per million tokens, Sonnet 4.5 costs 3 USD (input) and 15 USD (output).
+    let long_context = used("claude-sonnet-4-5-20250929[1m]", 100, 3000, 0.0453);
+    let undated = used("claude-sonnet-4-5", 100, 3000, 0.0453);
+    let mut provider = used(PROVIDER, 100, 3000, 0.0604);
+    provider[PROVIDER]["canonicalModel"] = json!(OPUS);
+    let alias = used("my-gateway-model", 100, 3000, 0.0604);
+    let versions = json!({
+        "claude-opus-5": used("claude-opus-5", 200, 1000, 0.026)["claude-opus-5"],
+        OPUS: first_turn()[OPUS],
+    });
+    assert_costs(&[
+        (
+            "a suffix",
+            one_turn(DATED, &long_context),
+            vec!["claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453"],
+        ),
+        (
+            "no date",
+            one_turn(DATED, &undated),
+            vec!["claude-sonnet-4-5-20250929: 1, 100, 3000, 0.0453"],
+        ),
+        (
+            "the name of a provider",
+            one_turn(OPUS, &provider),
+            vec!["claude-opus-5-6: 1, 100, 3000, 0.0604"],
+        ),
+        (
+            "the name of a provider, also in the reply",
+            one_turn(PROVIDER, &provider),
+            vec!["us.anthropic.claude-opus-5-6-v1: 1, 100, 3000, 0.0604"],
+        ),
+        (
+            "a name that only a gateway knows",
+            one_turn(OPUS, &alias),
+            vec![
+                "my-gateway-model: 1, 100, 3000, 0.0604",
+                "claude-opus-5-6: 1, 0, 0, 0.0",
+            ],
+        ),
+        (
+            "another version is another model",
+            vec![
+                reply("m1", OPUS, 100),
+                reply("m2", "claude-opus-5", 200),
+                result(&versions, &versions),
+            ],
+            vec![
+                "claude-opus-5-6: 1, 100, 3000, 0.0604",
+                "claude-opus-5: 1, 200, 1000, 0.026",
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn a_cost_that_claude_code_guessed_comes_from_the_price_tables() {
+    let mut long_run = used(HAIKU, 120_000, 3000, 9.0);
+    long_run[HAIKU]["costBasis"] = json!("unknown");
+    let mut writes = used(OPUS, 100, 3000, 9.0);
+    writes[OPUS]["costBasis"] = json!("unknown");
+    writes[OPUS]["cacheCreationInputTokens"] = json!(3000);
+    writes[OPUS]["cacheCreationEphemeral1hInputTokens"] = json!(1000);
+    let mut writes_1h = reply("m2", OPUS, 0);
+    writes_1h["message"]["usage"]["cache_creation_input_tokens"] = json!(1000);
+    writes_1h["message"]["usage"]["cache_creation"] =
+        json!({"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 1000});
+    assert_costs(&[
+        (
+            // 0.0004 input, 0.06 output, 0.01 for 5-minute and 0.008 for 1-hour cache writes.
+            "cache writes",
+            vec![reply("m1", OPUS, 100), result(&writes, &writes)],
+            vec!["claude-opus-5-6: 1, 100, 3000, 0.0784"],
+        ),
+        (
+            "cache writes of a second reply",
+            vec![reply("m1", OPUS, 100), writes_1h, result(&writes, &writes)],
+            vec!["claude-opus-5-6: 2, 100, 3000, 0.0784"],
+        ),
+        (
+            // Only prompts above 100,000 tokens cost more: 0.012 input and 0.0015 output.
+            "short prompts in a long run",
+            vec![
+                reply("m1", HAIKU, 60_000),
+                reply("m2", HAIKU, 60_000),
+                result(&long_run, &long_run),
+            ],
+            vec!["claude-haiku-5-5: 2, 120000, 3000, 0.0135"],
+        ),
+    ]);
 }
 
 #[test]
 fn a_session_in_a_log_and_a_transcript_is_counted_once() {
     let env = Env::new();
+    let mut transcript = [reply("m1", OPUS, 100)];
+    transcript[0]["message"]["usage"]["output_tokens"] = json!(3000);
+    let first = "claude-opus-5-6: 1, 100, 3000, 0.0604";
+
     let totals = json!({
-        OPUS: used(OPUS, 100, 3000, 0.0604)[OPUS],
+        OPUS: first_turn()[OPUS],
         HAIKU: used(HAIKU, 500, 100, 0.0001)[HAIKU],
     });
     let log = [reply("m1", OPUS, 100), result(&totals, &totals)];
-    let mut transcript = [reply("m1", OPUS, 100)];
-    transcript[0]["message"]["usage"]["output_tokens"] = json!(3000);
-    let wanted = [
-        "claude-opus-5-6: 1, 100, 3000, 0.0604",
-        "claude-haiku-5-5: 1, 500, 100, 0.0001",
-    ];
     for files in [[&log[..], &transcript], [&transcript, &log], [&log, &log]] {
+        let wanted = [first, "claude-haiku-5-5: 1, 500, 100, 0.0001"];
         assert_eq!(cost_rows(cost_report(&env, &files)), wanted, "{files:?}");
     }
+
+    let both = used(OPUS, 300, 5000, 0.1012);
+    let with_subagent = [
+        reply("m1", OPUS, 100),
+        reply("m2", OPUS, 200),
+        result(&both, &both),
+    ];
+    let rows = cost_rows(cost_report(&env, &[&transcript, &with_subagent]));
+    assert_eq!(rows, ["claude-opus-5-6: 2, 300, 3001, 0.0612"]);
+
+    let alias = used("my-gateway-model", 100, 3000, 0.0604);
+    let through_gateway = [reply("m1", OPUS, 100), result(&alias, &alias)];
+    let rows = cost_rows(cost_report(&env, &[&transcript, &through_gateway]));
+    assert_eq!(rows, [first]);
 }
 
 #[test]

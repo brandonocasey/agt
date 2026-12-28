@@ -241,6 +241,7 @@ fn compact(record: &serde_json::Value, needs: Needs, home: &Path) -> Option<serd
         "type": kind,
         "subtype": get(record, "subtype"),
         "timestamp": get(record, "timestamp"),
+        "session_id": get(record, "session_id"),
         "typed": typed,
         "message": message_summary,
     });
