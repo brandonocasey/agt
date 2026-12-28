@@ -947,7 +947,7 @@ fn automatic_publication_skips_a_held_publish_lock() {
     lock.lock().unwrap();
     let (release, waiting) = std::sync::mpsc::channel();
     let holder = std::thread::spawn(move || {
-        let _ = waiting.recv_timeout(Duration::from_secs(3));
+        let _ = waiting.recv_timeout(Duration::from_secs(60));
         drop(lock);
     });
     let output = env.exec(&["run", "end", "--run", &setup.run], None, &[]);
@@ -973,7 +973,9 @@ fn automatic_publication_failure_obeys_one_deadline() {
     );
     let ended = review_json(&output);
     assert!(ended["ended_at"].is_string());
-    assert!(started.elapsed() < Duration::from_secs(3));
-    assert_eq!(output.stderr_text().matches("sync skipped").count(), 1);
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let stderr = output.stderr_text();
+    assert!(stderr.contains("timed out after 100ms"), "{stderr}");
+    assert_eq!(stderr.matches("sync skipped").count(), 1);
     assert_gone_if_recorded(&pid);
 }

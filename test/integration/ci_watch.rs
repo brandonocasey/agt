@@ -14,13 +14,14 @@ pub(crate) const GITHUB_TARGET: &str = "owner/repo#42";
 const GITLAB_TARGET: &str = "group/sub/project!7";
 const GITLAB_PROJECT: &str = "projects/group%2Fsub%2Fproject";
 const FORGEJO_TARGET: &str = "https://codeberg.org/o/r/pulls/5";
+/// Polls every 1 to 2 ms. The 60-second limit leaves a busy machine room to finish.
 const FAST: [&str; 6] = [
     "--interval",
     "0.001",
     "--max-interval",
     "0.002",
     "--timeout",
-    "2",
+    "60",
 ];
 
 fn failing(includes: &str, stderr: &str) -> Step {
@@ -898,18 +899,7 @@ fn a_new_head_does_not_inherit_the_idle_clock_of_the_old_one() {
     let outcome = watch(
         &steps,
         GITHUB_TARGET,
-        &[
-            "--until",
-            "checks_done",
-            "--on",
-            "checks",
-            "--interval",
-            "0.001",
-            "--max-interval",
-            "0.002",
-            "--timeout",
-            "60",
-        ],
+        &["--until", "checks_done", "--on", "checks"],
         &[("AGT_ROLLUP_GRACE_SECS", "1")],
     );
     assert_eq!(outcome.status, 0, "{} {:?}", outcome.stderr, outcome.events);

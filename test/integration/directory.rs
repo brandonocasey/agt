@@ -112,9 +112,9 @@ fn a_relative_directory_resolves_against_the_working_directory() {
 fn wait_runs_its_check_in_the_directory_and_leaves_arguments_after_the_separator_alone() {
     let env = repo_with_commit();
     let outside = elsewhere(&env);
-    let wait = |args: &[&str]| {
+    let wait = |seconds: &str, args: &[&str]| {
         env.bin(&outside)
-            .args(["wait", "--timeout", "1", "--interval", "1"])
+            .args(["wait", "--timeout", seconds, "--interval", "1"])
             .args(args)
             .output()
             .unwrap()
@@ -122,11 +122,17 @@ fn wait_runs_its_check_in_the_directory_and_leaves_arguments_after_the_separator
             .code()
     };
     let dir = env.repo.to_str().unwrap();
-    assert_eq!(wait(&["-C", dir, "--", "test", "-e", "a.txt"]), Some(0));
-    assert_eq!(wait(&["--", "test", "-e", "a.txt"]), Some(3));
+    assert_eq!(
+        wait("60", &["-C", dir, "--", "test", "-e", "a.txt"]),
+        Some(0)
+    );
+    assert_eq!(wait("1", &["--", "test", "-e", "a.txt"]), Some(3));
     // `-C` after `--` belongs to the check, not to agt.
     assert_eq!(
-        wait(&["-C", dir, "--", "sh", "-c", r#"test "$1" = -C"#, "x", "-C"]),
+        wait(
+            "60",
+            &["-C", dir, "--", "sh", "-c", r#"test "$1" = -C"#, "x", "-C"]
+        ),
         Some(0)
     );
 }

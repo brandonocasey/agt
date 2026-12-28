@@ -227,17 +227,17 @@ mod tests {
             .map(|key| (key, sandbox.path().display().to_string()))
             .collect(),
         };
-        set_deadline(Duration::from_millis(1500));
+        set_deadline(Duration::from_millis(2500));
         let started = Instant::now();
         let first = tool.run(&["-c", "sleep 1"], None);
-        let second = tool.run(&["-c", "sleep 3"], None);
+        let second = tool.run(&["-c", "sleep 60"], None);
         let elapsed = started.elapsed();
         let exhausted = tool.run(&["-c", "exit 0"], None);
         clear_deadline();
         assert!(first.is_ok(), "{first:?}");
-        assert!(second.unwrap_err().message.contains("timed out after 1.5s"));
+        assert!(second.unwrap_err().message.contains("timed out after 2.5s"));
         assert!(exhausted.is_err());
-        assert!(elapsed < Duration::from_millis(2500), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(3500), "{elapsed:?}");
     }
 
     #[test]

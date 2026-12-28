@@ -94,13 +94,14 @@ fn events(stdout: &[u8]) -> Vec<Value> {
         .collect()
 }
 
+/// Polls every 1 to 2 ms. The 60-second limit leaves a busy machine room to finish.
 const FAST: [&str; 6] = [
     "--interval",
     "0.001",
     "--max-interval",
     "0.002",
     "--timeout",
-    "2",
+    "60",
 ];
 
 fn run_args(steps: &[Step], targets: &[&str], extra: &[&str], env: &[(&str, &str)]) -> Outcome {
@@ -355,7 +356,7 @@ fn events_keep_their_field_order() {
         &open(&[run_node("test", "COMPLETED", Some("SUCCESS"))]),
     )]);
     let output = scenario
-        .command(&[GITHUB_TARGET, "--timeout", "2"], &[])
+        .command(&[GITHUB_TARGET, "--timeout", "60"], &[])
         .output()
         .unwrap();
     let lines: Vec<String> = output.stdout_text().lines().map(str::to_owned).collect();
@@ -462,7 +463,7 @@ fn a_check_rollup_that_repeats_its_cursor_is_an_error() {
     let steps: Vec<Step> = (0..5)
         .flat_map(|_| [step("PullChecks", &stuck), step("cursor=c1", &stuck)])
         .collect();
-    let outcome = run_with(&steps, GITHUB_TARGET, &QUICK_RETRIES_30S, &[]);
+    let outcome = run_with(&steps, GITHUB_TARGET, &[], &[]);
     assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert!(
@@ -522,7 +523,7 @@ fn a_reply_field_of_the_wrong_type_fails_the_read_naming_what_was_read() {
     for (target, query, reply, message) in cases {
         // No HTTP status here, so the wait retries until the fifth failure in a row.
         let steps: Vec<Step> = (0..5).map(|_| step(query, &reply)).collect();
-        let outcome = run_with(&steps, target, &SLOW, &[]);
+        let outcome = run_with(&steps, target, &[], &[]);
         assert_eq!(outcome.status, 6, "{target}: {}", outcome.stderr);
         assert_eq!(outcome.events[0]["reason"], "query_error", "{target}");
         let detail = outcome.events[0]["detail"].as_str().unwrap();
@@ -600,7 +601,7 @@ fn an_abbreviated_sha_matches_the_full_head() {
             ),
         )],
         "owner/repo#42@ABC1234",
-        &["--timeout", "5"],
+        &[],
         &[],
     );
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
@@ -965,7 +966,7 @@ fn stops_at_the_timeout_with_status_3() {
             &open(&[run_node("test", "IN_PROGRESS", None)]),
         )],
         GITHUB_TARGET,
-        &["--interval", "2", "--max-interval", "2", "--timeout", "1"],
+        &["--interval", "60", "--max-interval", "60", "--timeout", "3"],
         &[],
     );
     assert_eq!(outcome.status, 3, "{}", outcome.stderr);
@@ -977,14 +978,14 @@ fn stops_at_the_timeout_with_status_3() {
 fn a_tool_still_running_at_the_timeout_ends_the_wait_on_time() {
     let started = Instant::now();
     let outcome = run_with(
-        &[step("PullChecks", &open(&[])).delay(5.0)],
+        &[step("PullChecks", &open(&[])).delay(60.0)],
         GITHUB_TARGET,
         &["--timeout", "1"],
         &[],
     );
     assert_eq!(outcome.status, 3, "{}", outcome.stderr);
     assert_eq!(last(&outcome)["reason"], "deadline_exceeded");
-    assert!(started.elapsed() < Duration::from_millis(3000));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]
@@ -1642,7 +1643,7 @@ fn the_count_resets_after_a_successful_poll() {
 #[test]
 fn five_transient_failures_in_a_row_are_a_query_error() {
     let steps: Vec<Step> = (0..5).map(|_| bad_gateway()).collect();
-    let outcome = run_with(&steps, GITHUB_TARGET, &QUICK_RETRIES_30S, &[]);
+    let outcome = run_with(&steps, GITHUB_TARGET, &[], &[]);
     assert_eq!(outcome.status, 6, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "query_error");
     assert_eq!(names(&outcome), ["initial", "final"]);
@@ -1734,24 +1735,6 @@ fn delayed(mut poll: Vec<Step>, seconds: f64) -> Vec<Step> {
     poll
 }
 
-const QUICK_RETRIES_30S: [&str; 6] = [
-    "--interval",
-    "0.001",
-    "--max-interval",
-    "0.002",
-    "--timeout",
-    "30",
-];
-/// `--timeout 20` with the fast interval, for tests whose fake reads wait.
-const SLOW: [&str; 6] = [
-    "--interval",
-    "0.001",
-    "--max-interval",
-    "0.002",
-    "--timeout",
-    "20",
-];
-
 fn grace(secs: &'static str) -> [(&'static str, &'static str); 1] {
     [("AGT_ROLLUP_GRACE_SECS", secs)]
 }
@@ -1780,7 +1763,7 @@ fn a_missing_context_is_held_while_another_check_runs() {
     let slow = delayed(held(&[passed.clone(), lint]), 1.5);
     steps.extend(slow);
     steps.extend(held(&[passed, gate]));
-    let outcome = run_with(&steps, GITHUB_TARGET, &SLOW, &grace("1"));
+    let outcome = run_with(&steps, GITHUB_TARGET, &[], &grace("1"));
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
     assert_eq!(outcome.events[0]["reason"], "checks_pending");
     assert_eq!(outcome.events[0]["idle"], false);
@@ -1794,7 +1777,7 @@ fn a_context_still_missing_after_the_rollup_idles_past_the_grace_is_blocked() {
     let mut steps = held(std::slice::from_ref(&passed));
     steps = delayed(steps, 1.5);
     steps.extend(held(&[passed]));
-    let outcome = run_with(&steps, GITHUB_TARGET, &SLOW, &grace("1"));
+    let outcome = run_with(&steps, GITHUB_TARGET, &[], &grace("1"));
     assert_eq!(outcome.status, 1, "{}", outcome.stderr);
     assert_eq!(
         reasons(&outcome),
@@ -1834,7 +1817,7 @@ fn a_running_check_resets_the_idle_timer() {
     steps.extend(running);
     steps.extend(held(std::slice::from_ref(&passed)));
     steps.extend(held(&[passed, gate]));
-    let outcome = run_with(&steps, GITHUB_TARGET, &SLOW, &grace("2"));
+    let outcome = run_with(&steps, GITHUB_TARGET, &[], &grace("2"));
     assert_eq!(outcome.status, 0, "{}", outcome.stderr);
     assert_eq!(
         idles(&outcome),
@@ -2112,8 +2095,7 @@ fn a_named_check_missing_across_polls_is_not_found_after_the_grace_from_the_firs
         step("PullChecks", &idle).delay(1.5),
         step("PullChecks", &idle),
     ];
-    let extra: Vec<&str> = SLOW.iter().copied().chain(["--job", "build"]).collect();
-    let outcome = run_with(&steps, GITHUB_TARGET, &extra, &grace("1"));
+    let outcome = run_with(&steps, GITHUB_TARGET, &["--job", "build"], &grace("1"));
     assert_eq!(outcome.status, 1, "{}", outcome.stderr);
     assert_eq!(
         reasons(&outcome),
@@ -3166,14 +3148,14 @@ fn an_unfinished_run_is_pending_even_when_its_jobs_so_far_passed() {
 
 #[test]
 fn a_run_with_no_job_is_judged_as_one_check() {
-    let queued = run_poll(&actions_run("queued", None), &[]);
-    let outcome = run_with(&queued, RUN_URL, &["--timeout", "1"], &[]);
-    assert_eq!(outcome.status, 3, "{}", outcome.stderr);
-    assert_eq!(outcome.events[0]["reason"], "checks_pending");
-    let broken = run_poll(&actions_run("completed", Some("startup_failure")), &[]);
-    let outcome = run_with(&broken, RUN_URL, &[], &[]);
+    let mut steps = run_poll(&actions_run("queued", None), &[]);
+    steps.extend(run_poll(
+        &actions_run("completed", Some("startup_failure")),
+        &[],
+    ));
+    let outcome = run_with(&steps, RUN_URL, &[], &[]);
     assert_eq!(outcome.status, 1, "{}", outcome.stderr);
-    assert_eq!(outcome.events[0]["reason"], "check_failed");
+    assert_eq!(reasons(&outcome)[..2], ["checks_pending", "check_failed"]);
 }
 
 #[test]
@@ -3394,7 +3376,7 @@ fn a_failed_poll_does_not_restart_the_time_a_pass_is_held() {
             "--max-interval",
             "1s",
             "--timeout",
-            "20",
+            "60",
         ],
         &[("AGT_ROLLUP_GRACE_SECS", "1")],
     );

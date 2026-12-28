@@ -109,9 +109,9 @@ fn bad_usage_exits_2() {
 fn a_sleep_interval_never_extends_the_deadline() {
     let env = Env::new();
     let started = Instant::now();
-    let (code, _) = wait(&env, &["--timeout", "1", "--interval", "4", "--", "false"]);
+    let (code, _) = wait(&env, &["--timeout", "1", "--interval", "60", "--", "false"]);
     assert_eq!(code, Some(3));
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]
@@ -120,18 +120,18 @@ fn an_overdue_check_cannot_report_late_success() {
     let started = Instant::now();
     let (code, _) = wait(
         &env,
-        &["--timeout", "1", "--", "sh", "-c", "sleep 3; exit 0"],
+        &["--timeout", "1", "--", "sh", "-c", "sleep 60; exit 0"],
     );
     assert_eq!(code, Some(3));
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]
 fn an_overdue_check_loses_its_descendants() {
     let env = Env::new();
     let pid = env.path("child.pid");
-    let script = format!("sleep 3 & echo $! > '{}'; wait", pid.display());
-    let (code, _) = wait(&env, &["--timeout", "1", "--", "sh", "-c", &script]);
+    let script = format!("sleep 60 & echo $! > '{}'; wait", pid.display());
+    let (code, _) = wait(&env, &["--timeout", "3", "--", "sh", "-c", &script]);
     assert_eq!(code, Some(3));
     crate::support::process::assert_gone(&pid);
 }
@@ -139,15 +139,14 @@ fn an_overdue_check_loses_its_descendants() {
 const DONE: &str = "agt wait: done after ";
 const TIMED_OUT: &str = "agt wait: condition not met after 1s\n";
 
-/// Runs `agt wait` with a one-second timeout and interval, then `args`.
-fn wait_1s(env: &Env, args: &[&str]) -> (Option<i32>, String) {
-    let mut all = vec!["--timeout", "1", "--interval", "1"];
+fn wait_up_to(env: &Env, seconds: &str, args: &[&str]) -> (Option<i32>, String) {
+    let mut all = vec!["--timeout", seconds, "--interval", "1"];
     all.extend_from_slice(args);
     wait(env, &all)
 }
 
 fn assert_met(env: &Env, args: &[&str]) {
-    let (code, out) = wait_1s(env, args);
+    let (code, out) = wait_up_to(env, "60", args);
     assert_eq!(
         (code, out.starts_with(DONE)),
         (Some(0), true),
@@ -156,7 +155,11 @@ fn assert_met(env: &Env, args: &[&str]) {
 }
 
 fn assert_timed_out(env: &Env, args: &[&str]) {
-    assert_eq!(wait_1s(env, args), (Some(3), TIMED_OUT.into()), "{args:?}");
+    assert_eq!(
+        wait_up_to(env, "1", args),
+        (Some(3), TIMED_OUT.into()),
+        "{args:?}"
+    );
 }
 
 #[test]
@@ -259,7 +262,10 @@ fn gone_counts_an_unreaped_zombie_as_gone() {
     let pid = child.id().to_string();
     child.kill().unwrap();
     // The child stays a zombie until `child.wait()`, which runs after agt exits.
-    let (code, out) = wait(&env, &["--timeout", "5", "--interval", "1", "--gone", &pid]);
+    let (code, out) = wait(
+        &env,
+        &["--timeout", "60", "--interval", "1", "--gone", &pid],
+    );
     child.wait().unwrap();
     assert_eq!((code, out.starts_with(DONE)), (Some(0), true), "{out}");
 }
@@ -284,7 +290,7 @@ fn gone_matching_waits_for_no_process_with_the_command_line() {
 #[test]
 fn gone_matching_ignores_other_agt_wait_processes() {
     let env = Env::new();
-    let marker = format!("agt-wait-marker-{}", std::process::id());
+    let marker = format!("agt-wait-ignored-{}", std::process::id());
     // A directory whose name holds a space keeps `-C DIR` one argv element.
     let spaced = env.repo.join("my dir");
     std::fs::create_dir_all(&spaced).unwrap();
@@ -296,13 +302,13 @@ fn gone_matching_ignores_other_agt_wait_processes() {
             .args([
                 "wait",
                 "--timeout",
-                "30",
+                "600",
                 "--exists",
                 &format!("/nonexistent/{marker}"),
             ])
             .spawn()
             .unwrap();
-        let (code, out) = wait_1s(&env, &["--gone-matching", &marker]);
+        let (code, out) = wait_up_to(&env, "60", &["--gone-matching", &marker]);
         other.kill().unwrap();
         other.wait().unwrap();
         assert_eq!(

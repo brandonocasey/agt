@@ -781,11 +781,11 @@ exec "$FAKE_FORGE_REAL" "$@"
             .count()
     };
     let first = spawn();
-    let first_ready = wait_for(&|| arrivals() >= 1, Duration::from_secs(5));
+    let first_ready = wait_for(&|| arrivals() >= 1, Duration::from_secs(60));
     let second = spawn();
     let authenticated = wait_for(
         &|| count_calls(env, &args(&["api", "-X", "GET", "user"])) >= 2,
-        Duration::from_secs(5),
+        Duration::from_secs(60),
     );
     wait_for(&|| arrivals() >= 2, Duration::from_secs(1));
     release.write_all(b"go\ngo\n").unwrap();
@@ -1080,8 +1080,8 @@ fn github_the_footer_leaves_out_the_reviewers_of_a_named_pass() {
         let pass = named["pass"]["id"].as_str().unwrap();
         env.run(&["pass", "end", "--run", run, "--pass", pass]);
     });
-    assert!(summary.contains("m1"), "{summary}");
-    assert!(!summary.contains("m2"), "{summary}");
+    // Random run IDs can contain a bare `m2`.
+    assert!(summary.contains(" · 1 reviewer, m1 · "), "{summary}");
 }
 
 /// A run holding only passes of another review is not a code review to publish.

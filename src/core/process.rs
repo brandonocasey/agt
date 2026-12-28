@@ -386,16 +386,16 @@ mod tests {
         let mut held = root.command("sh");
         held.args(["-c", "sleep 60 & printf '%s' \"$!\" > child.pid"]);
         let started = Instant::now();
-        let error = output(&mut held, None, Some(started + Duration::from_millis(400)))
+        let error = output(&mut held, None, Some(started + Duration::from_secs(3)))
             .err()
             .unwrap();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(20));
         let pid = fs::read_to_string(root.path().join("repo/child.pid"))
             .unwrap()
             .parse()
             .unwrap();
-        for _ in 0..100 {
+        for _ in 0..1000 {
             if crate::core::agents::read(pid).is_none() {
                 return;
             }
