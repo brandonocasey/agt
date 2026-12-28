@@ -90,6 +90,9 @@ fn log_tail_limits_the_lines_and_a_short_log_prints_whole() {
     );
     assert!(output.status.success(), "{}", output.stderr_text());
     assert_eq!(output.stdout_text(), "");
+    respond(&env, &glab_get(GITLAB_TRACE), "line 1\n\n");
+    let output = ci(&env, &["log", GITLAB_JOB, "--tail", "1"]);
+    assert_eq!(output.stdout_text(), "");
     let output = ci(&env, &["log", GITLAB_JOB, "--tail", "0"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(

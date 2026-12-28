@@ -1,6 +1,7 @@
 //! `agt ci log` prints one job's log. `agt ci retry` retries a job or the failed jobs of a run or
 //! pipeline. It also retries every job of a GitHub run or a Forgejo job or run.
 
+use std::borrow::Borrow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -277,11 +278,12 @@ fn matching_lines(text: &str, pattern: &Regex, context: usize) -> Vec<String> {
     found
 }
 
-fn last_lines<L: AsRef<str>>(lines: &[L], count: usize) -> String {
-    lines[lines.len().saturating_sub(count)..]
-        .iter()
-        .flat_map(|line| [line.as_ref(), "\n"])
-        .collect()
+fn last_lines<L: Borrow<str>>(lines: &[L], count: usize) -> String {
+    let mut out = lines[lines.len().saturating_sub(count)..].join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
 }
 
 /// Refuses a write to `host`/`repo` when its tracker's `push` was set to `off`. `agt pr` writes

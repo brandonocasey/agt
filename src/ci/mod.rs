@@ -233,8 +233,8 @@ enum Command {
         #[arg(long, value_name = "N", default_value_t = 200, value_parser = at_least_one)]
         tail: usize,
         /// Print only the lines of the whole log that match this regular expression, with
-        /// their line numbers. `(?i)` at its start ignores case. `^` rarely helps on GitHub,
-        /// where each line starts with a timestamp.
+        /// their line numbers. `(?i)` at its start ignores case. `^` can miss: GitHub starts each
+        /// line with a timestamp, and GitLab can too.
         #[arg(long = "match", value_name = "REGEX")]
         pattern: Option<Regex>,
         /// With --match, how many lines to print before and after each match.
